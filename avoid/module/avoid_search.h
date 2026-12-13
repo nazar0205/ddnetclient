@@ -150,6 +150,12 @@ inline CandidateList Generate(Action a, const Options &o)
 		b = a;
 		b.jump = 1;
 		add({b, 3});
+		if(o.horizon > 8)
+		{
+			Candidate delayed{b, 3};
+			delayed.second = std::clamp(o.horizon / 3, 5, 16);
+			add(delayed);
+		}
 	}
 	return list;
 }

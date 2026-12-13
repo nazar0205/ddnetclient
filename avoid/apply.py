@@ -21,7 +21,9 @@ try:
     replace(cc,anchor,'''	CNetObj_PlayerInput EffectiveInput = m_aInputData[g_Config.m_ClDummy];
 	bool Applied = false;
 	if(g_Config.m_ClAvoid && !g_Config.m_DbgStress && (EffectiveInput.m_PlayerFlags & PLAYERFLAG_PLAYING) &&
-		!GameClient()->m_Snap.m_SpecInfo.m_Active && GameClient()->m_Snap.m_pLocalCharacter && Client()->State() == IClient::STATE_ONLINE)
+		!GameClient()->m_Snap.m_SpecInfo.m_Active && GameClient()->m_Snap.m_pLocalCharacter &&
+		GameClient()->m_Snap.m_pGameInfoObj && !(GameClient()->m_Snap.m_pGameInfoObj->m_GameStateFlags & (GAMESTATEFLAG_PAUSED | GAMESTATEFLAG_GAMEOVER)) &&
+		Client()->State() == IClient::STATE_ONLINE)
 	{
 		const int Lead = Client()->PredGameTick(g_Config.m_ClDummy) - Client()->GameTick(g_Config.m_ClDummy);
 		Applied = m_Avoid.Override(GameClient()->m_PredictedWorld, GameClient()->m_Snap.m_LocalClientId,

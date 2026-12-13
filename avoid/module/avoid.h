@@ -24,18 +24,18 @@ class CAvoid
 		Freeze = 1, Death = 2, Deep = 4, Live = 8, Pull = 16, Push = 32,
 		Hammer = 64, Speedup = 128, Fall = 256, Fly = 512, Multi = 1024
 	};
-	enum class Scenario { Hold, Release, Reverse, Split, Hit, Approach };
+	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Approach };
 	struct Path
 	{
 		std::array<vec2, 51> points{};
 		std::array<bool, 51> gap{};
 		int n = 0;
-		vec2 tip{};
+		vec2 tip{}, firstVelocity{};
 		bool hook = false;
 	};
 	struct Context
 	{
-		int id, nearCount = 0, pulls = 0, hammer = -1;
+		int id, nearCount = 0, pulls = 0, hammer = -1, secondHammer = -1;
 		bool impact = false;
 		Clock::time_point deadline{};
 		int runs = 0, limit = 0;
@@ -248,7 +248,7 @@ class CAvoid
 		cfg.m_PredictEvents = false;
 		cfg.m_PredictDDRace = cfg.m_PredictTiles = true;
 		cfg.m_PredictFreeze = 1;
-		if(scenario == Scenario::Hit) cfg.m_PredictWeapons = true;
+		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit) cfg.m_PredictWeapons = true;
 		auto *p = m_Sim.GetCharacterById(ctx.id);
 		if(!p) return {};
 		p->m_CanMoveInFreeze = false;
@@ -257,7 +257,7 @@ class CAvoid
 		int peak = 0;
 		const int margin = g_Config.m_ClAvoidSafetyMargin;
 		const bool momentum = g_Config.m_ClAvoidMomentumControl;
-		const bool uncertain = ctx.impact || ctx.nearCount || ctx.pulls || scenario != Scenario::Hold;
+		bool uncertain = ctx.impact || ctx.nearCount || ctx.pulls || scenario != Scenario::Hold;
 		for(int t = 0; t < horizon; ++t)
 		{
 			if(Clock::now() >= ctx.deadline) return {};
@@ -267,13 +267,18 @@ class CAvoid
 			Write(in, avoid::At(plan, t));
 			m_Sim.m_AvoidTeleport = false;
 			p->OnDirectInput(&in);
-			PeerInputs(m_Sim, *p, scenario, t, ctx.hammer);
+			if(scenario == Scenario::SecondHit)
+				PeerInputs(m_Sim, *p, Scenario::Hit, t, ctx.secondHammer);
+			else
+				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer);
 			++m_Sim.m_GameTick;
 			p->OnPredictedInput(&in);
 			m_Sim.Tick(); // TickDeferred performs Move and Quantize in upstream order.
 			p = m_Sim.GetCharacterById(ctx.id);
 			if(!p) return {t, true, Death, 0, true};
 			k = p->Core();
+			if(!t) m_Work.firstVelocity = k->m_Vel;
+			uncertain |= m_Sim.m_AvoidTeleport || k->m_NewHook;
 			m_Work.gap[m_Work.n] = m_Sim.m_AvoidTeleport;
 			m_Work.points[m_Work.n++] = k->m_Pos;
 			if(in.m_Hook && (k->m_HookState == HOOK_FLYING || k->m_HookState == HOOK_GRABBED))
@@ -285,7 +290,17 @@ class CAvoid
 			if(m_Sim.m_AvoidHammerHit) causes |= Hammer;
 			if(!k->m_AttachedPlayers.empty()) causes |= Pull;
 			if(k->m_AttachedPlayers.size() > 1) causes |= Multi;
-			const auto hazard = Hazard(*p);
+			auto hazard = Hazard(*p);
+			// DDNet handles tiles before deferred movement. At the final position,
+			// check the next tile contact even when no further physics tick fits.
+			if(!hazard && t+1 == horizon && !k->m_Invincible && !k->m_Super)
+			{
+				auto *map = m_Sim.Collision();
+				const int at = map->GetPureMapIndex(k->m_Pos);
+				unsigned contact = Tile(map->GetTileIndex(at)) | Tile(map->GetFrontTileIndex(at));
+				if(k->m_FreezeStart >= m_Sim.GameTick()+1-m_Sim.GameTickSpeed()) contact &= ~Freeze;
+				if(contact) { hazard = contact; uncertain = true; }
+			}
 			const bool unknown = uncertain || m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport;
 			if(hazard)
 				return {t, true, hazard | causes | (k->m_Vel.y > 0.5f ? Fall : Fly), peak, unknown};
@@ -333,6 +348,7 @@ public:
 	const char *Performance() const { return m_Perf; }
 	void Reset()
 	{
+		if(m_LastId < 0 && !m_Drawing) return;
 		m_HavePlan = m_Drawing = false;
 		m_LastId = -1;
 		m_Sim.Clear();
@@ -351,10 +367,11 @@ public:
 		}
 		const auto *k = local->Core();
 		const Action manual = Read(input);
+		m_Base.hook = m_Selected.hook = false;
 		const bool next = id == m_LastId && source.GameTick() == m_LastTick+1;
 		Context ctx{id};
 		ctx.impact = next && distance(m_Expected, k->m_Vel) > 5.f;
-		float nearest = 84.f;
+		float nearest = 84.f, second = 84.f;
 		for(int j = 0; j < MAX_CLIENTS; ++j)
 		{
 			auto *p = source.GetCharacterById(j);
@@ -362,10 +379,20 @@ public:
 			if(p->Core()->HookedPlayer() == id) ++ctx.pulls;
 			const float dist = distance(p->Core()->m_Pos, k->m_Pos);
 			if(dist < 112.f) ++ctx.nearCount;
-			if(dist < nearest && p->GetActiveWeapon() == WEAPON_HAMMER && !p->HammerHitDisabled())
+			if(dist < second && p->GetActiveWeapon() == WEAPON_HAMMER && !p->HammerHitDisabled())
 			{
-				nearest = dist;
-				ctx.hammer = j;
+				if(dist < nearest)
+				{
+					second = nearest;
+					ctx.secondHammer = ctx.hammer;
+					nearest = dist;
+					ctx.hammer = j;
+				}
+				else
+				{
+					second = dist;
+					ctx.secondHammer = j;
+				}
 			}
 		}
 		avoid::Options o;
@@ -417,7 +444,7 @@ public:
 				o.reuse = false;
 		}
 
-		std::array<Scenario, 6> scenarios{Scenario::Hold};
+		std::array<Scenario, 7> scenarios{Scenario::Hold};
 		int count = 1;
 		auto include = [&](Scenario s) { if(count < ctx.limit) scenarios[count++] = s; };
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
@@ -427,6 +454,7 @@ public:
 			if(o.mode != 0) include(Scenario::Reverse);
 		}
 		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer) include(Scenario::Hit);
+		if(ctx.secondHammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0) include(Scenario::SecondHit);
 		if(ctx.nearCount && g_Config.m_ClAvoidAntiPush && o.mode != 0) include(Scenario::Approach);
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
@@ -436,12 +464,14 @@ public:
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
 			bool uncertain = false;
+			vec2 expected = k->m_Vel;
 			for(int i = 0; i < count; ++i)
 			{
 				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx);
 				if(!v.complete || Clock::now() >= ctx.deadline) return {};
 				uncertain |= v.uncertain;
 				if(!index && !i) m_Base = m_Work;
+				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
 					worst = v;
@@ -449,6 +479,7 @@ public:
 				}
 			}
 			worst.uncertain |= uncertain;
+			m_Worst.firstVelocity = expected;
 			if(!index)
 			{
 				m_Base = m_Worst;
@@ -483,7 +514,7 @@ public:
 		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
 		if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		m_Expected = path.n > 1 && !path.gap[1] ? path.points[1]-path.points[0] : k->m_Vel;
+		m_Expected = path.n > 1 && !path.gap[1] ? path.firstVelocity : k->m_Vel;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";

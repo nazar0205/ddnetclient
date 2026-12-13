@@ -67,7 +67,7 @@ public:
 		manual.m_PlayerFlags = PLAYERFLAG_PLAYING;
 		Row(0, TILE_SOLID); Row(18, TILE_SOLID);
 		Column(0, TILE_SOLID); Column(W-1, TILE_SOLID);
-		int vx = 0, vy = 0, y = 562;
+		int vx = 0, vy = 0, y = 561;
 		auto fall = [&] { y = 336; vy = 9; Row(14, TILE_FREEZE); };
 		auto rush = [&] { vx = 14; manual.m_Direction = 1; Column(15, TILE_FREEZE); };
 		switch(which)
@@ -76,14 +76,23 @@ public:
 		case 1: rush(); break;
 		case 2: rush(); Row(16, TILE_SOLID); break;
 		case 3: y = 336; Row(9, TILE_FREEZE); Row(11, TILE_FREEZE); Column(9, TILE_FREEZE); Column(11, TILE_FREEZE); break;
-		case 4: manual.m_Direction = 1; Row(14, TILE_FREEZE); Row(17, TILE_FREEZE); y = 410; duration = 50; break;
+		case 4:
+			// A 210-unit wall exceeds the height of one ground jump. No steering
+			// or hook alternative for the current planner on this trace.
+			vx = 10; manual.m_Direction = 1; duration = 50;
+			for(int row = 11; row <= 17; ++row) tiles[row*W+21].m_Index = TILE_FREEZE;
+			g_Config.m_ClAvoidAutoHook = g_Config.m_ClAvoidAutoMove = g_Config.m_ClAvoidAutoBrake = 0;
+			g_Config.m_ClAvoidAutoPrediction = 0;
+			g_Config.m_ClAvoidPrediction = 46;
+			g_Config.m_ClAvoidReactionThreshold = 44;
+			break;
 		case 5: fall(); Row(7, TILE_SOLID); g_Config.m_ClAvoidAutoJump = 0; break;
-		case 6: case 7: Column(12, TILE_FREEZE); break;
+		case 6: case 7: Column(11, TILE_FREEZE); break;
 		case 8: hammer = true; Row(15, TILE_FREEZE); break;
-		case 9: Column(12, TILE_FREEZE); break;
+		case 9: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		case 10: rush(); Column(15, TILE_DEATH); break;
 		case 11: rush(); vx = 0; speed[17*W+11].m_Force = 255; speed[17*W+11].m_Type = TILE_SPEED_BOOST_OLD; speed[17*W+11].m_MaxSpeed = 100; break;
-		case 12: rush(); tele[17*W+12].m_Type = TILE_TELEIN; tele[17*W+12].m_Number = 1; map.m_TeleOuts[0].push_back(vec2(700, 562)); break;
+		case 12: rush(); tele[17*W+12].m_Type = TILE_TELEIN; tele[17*W+12].m_Number = 1; map.m_TeleOuts[0].push_back(vec2(700, 561)); break;
 		case 13: fall(); tuning[0].m_Gravity = 0.9f; tuning[0].m_AirControlAccel = 0.55f; break;
 		case 14: rush(); lead = 10; break;
 		case 15: rush(); loss = true; break;
@@ -93,6 +102,7 @@ public:
 		case 19: rush(); Column(15, TILE_LFREEZE); break;
 		}
 		auto *p = Spawn(0, 336, y, vx, vy);
+		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
 		if(which == 5)
 		{
 			auto core = p->GetCore();
@@ -100,7 +110,7 @@ public:
 			p->SetCore(core);
 		}
 		if(which == 6 || which == 7) Spawn(1, 600, y, 0, 0, true);
-		if(which == 7) Spawn(2, 185, y-60, -3, 0, true);
+		if(which == 7) Spawn(2, 253, y-35, -1, 0, true);
 		if(which == 8) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
 		// In the playback world only, enable the same local tile transfer as
@@ -131,7 +141,8 @@ int AvoidBench()
 			AvoidFixture f(s);
 			CAvoid advanced;
 			CLegacy previous;
-			int n = 0, changes = 0, jumps = 0, hooks = 0;
+			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
+			bool teleported = false;
 			CNetObj_PlayerInput sent = f.manual;
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
@@ -177,13 +188,24 @@ int AvoidBench()
 				++world.m_GameTick;
 				p->OnPredictedInput(&sent);
 				world.Tick();
+				ground += !!(p->Core()->m_TriggeredEvents & COREEVENT_GROUND_JUMP);
+				air += !!(p->Core()->m_TriggeredEvents & COREEVENT_AIR_JUMP);
+				teleported |= world.m_AvoidTeleport;
 			}
 			const bool lost = f.Lost();
-			if(!variant) baseline[s] = lost;
+			if(!variant)
+			{
+				baseline[s] = lost;
+				if(s == 12) Require(teleported, "teleport not reached");
+				if(s == 1 || s == 2 || s == 4 || s == 10 || s == 11 || s == 18 || s == 19)
+					Require(lost, "missing baseline hazard");
+			}
+			if(s == 4 && variant == 2 && !lost) Require(ground && air, "missing double jump");
+			if(s == 5 && variant == 2 && !lost) Require(hooks && !jumps, "missing hook");
 			threats += baseline[s];
 			saves += baseline[s] && !lost;
 			regressions += !baseline[s] && lost;
-			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks);
+			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d ground=%d air=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks, ground, air);
 		}
 		std::printf("RESULT %d saved=%d/%d regressions=%d false=%d/%d\n", variant, saves, threats, regressions, falseActions, safeTicks);
 		for(auto *times : {&timings, &idle})
