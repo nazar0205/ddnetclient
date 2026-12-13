@@ -1,0 +1,201 @@
+#include <game/client/avoid/avoid.h>
+#include <game/mapbugs.h>
+#include "legacy.h"
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+static void Require(bool ok, const char *what)
+{
+	if(!ok) { std::fprintf(stderr, "FAILED %s\n", what); std::exit(1); }
+}
+class AvoidFixture
+{
+public:
+	static constexpr int W = 32, H = 22;
+	CTile tiles[W*H]{}, front[W*H]{};
+	CSpeedupTile speed[W*H]{};
+	CTeleTile tele[W*H]{};
+	CCollision map;
+	CTuningParams tuning[256]{};
+	CMapBugs bugs;
+	CGameWorld w;
+	CNetObj_PlayerInput manual{};
+	int duration = 32;
+	int lead = 0;
+	bool loss = false, hammer = false;
+	void Row(int y, int type)
+	{
+		for(int x = 1; x < W-1; ++x) tiles[y*W+x].m_Index = type;
+	}
+	void Column(int x, int type)
+	{
+		for(int y = 1; y < H-1; ++y) tiles[y*W+x].m_Index = type;
+	}
+	CCharacter *Spawn(int id, int x, int y, int vx, int vy, bool pull = false)
+	{
+		CNetObj_Character snap{};
+		snap.m_X = x; snap.m_Y = y;
+		snap.m_VelX = vx * 256; snap.m_VelY = vy * 256;
+		snap.m_HookedPlayer = pull ? 0 : -1;
+		snap.m_HookState = pull ? HOOK_GRABBED : HOOK_IDLE;
+		snap.m_HookX = 336; snap.m_HookY = y;
+		snap.m_Weapon = hammer ? WEAPON_HAMMER : WEAPON_GUN;
+		snap.m_AmmoCount = 10;
+		auto *p = new CCharacter(&w, id, &snap);
+		p->m_IsLocal = id == 0;
+		p->m_GameTeam = 0;
+		w.InsertEntity(p);
+		return p;
+	}
+	explicit AvoidFixture(int which)
+	{
+		map.m_Width = W; map.m_Height = H;
+		map.m_pTiles = tiles; map.m_pFront = front;
+		map.m_pSpeedup = speed; map.m_pTele = tele;
+		map.m_HasHookTeleIns = false;
+		w.Init(&map, tuning, &bugs);
+		w.m_LocalClientId = 0;
+		w.m_GameTick = 500;
+		w.m_WorldConfig = {};
+		auto &cfg = w.m_WorldConfig;
+		cfg.m_IsDDRace = cfg.m_PredictTiles = cfg.m_PredictDDRace = cfg.m_PredictWeapons = true;
+		cfg.m_PredictFreeze = 1;
+		cfg.m_InfiniteAmmo = true;
+		w.m_Core.InitSwitchers(0);
+		manual.m_TargetX = 200;
+		manual.m_PlayerFlags = PLAYERFLAG_PLAYING;
+		Row(0, TILE_SOLID); Row(18, TILE_SOLID);
+		Column(0, TILE_SOLID); Column(W-1, TILE_SOLID);
+		int vx = 0, vy = 0, y = 562;
+		auto fall = [&] { y = 336; vy = 9; Row(14, TILE_FREEZE); };
+		auto rush = [&] { vx = 14; manual.m_Direction = 1; Column(15, TILE_FREEZE); };
+		switch(which)
+		{
+		case 0: fall(); break;
+		case 1: rush(); break;
+		case 2: rush(); Row(16, TILE_SOLID); break;
+		case 3: y = 336; Row(9, TILE_FREEZE); Row(11, TILE_FREEZE); Column(9, TILE_FREEZE); Column(11, TILE_FREEZE); break;
+		case 4: manual.m_Direction = 1; Row(14, TILE_FREEZE); Row(17, TILE_FREEZE); y = 410; duration = 50; break;
+		case 5: fall(); Row(7, TILE_SOLID); g_Config.m_ClAvoidAutoJump = 0; break;
+		case 6: case 7: Column(12, TILE_FREEZE); break;
+		case 8: hammer = true; Row(15, TILE_FREEZE); break;
+		case 9: Column(12, TILE_FREEZE); break;
+		case 10: rush(); Column(15, TILE_DEATH); break;
+		case 11: rush(); vx = 0; speed[17*W+11].m_Force = 255; speed[17*W+11].m_Type = TILE_SPEED_BOOST_OLD; speed[17*W+11].m_MaxSpeed = 100; break;
+		case 12: rush(); tele[17*W+12].m_Type = TILE_TELEIN; tele[17*W+12].m_Number = 1; map.m_TeleOuts[0].push_back(vec2(700, 562)); break;
+		case 13: fall(); tuning[0].m_Gravity = 0.9f; tuning[0].m_AirControlAccel = 0.55f; break;
+		case 14: rush(); lead = 10; break;
+		case 15: rush(); loss = true; break;
+		case 16: duration = 10000; break;
+		case 17: manual.m_Direction = 1; break;
+		case 18: rush(); Column(15, TILE_DFREEZE); break;
+		case 19: rush(); Column(15, TILE_LFREEZE); break;
+		}
+		auto *p = Spawn(0, 336, y, vx, vy);
+		if(which == 5)
+		{
+			auto core = p->GetCore();
+			core.m_Jumped = 2; core.m_JumpedTotal = 1;
+			p->SetCore(core);
+		}
+		if(which == 6 || which == 7) Spawn(1, 600, y, 0, 0, true);
+		if(which == 7) Spawn(2, 185, y-60, -3, 0, true);
+		if(which == 8) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
+		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
+		// In the playback world only, enable the same local tile transfer as
+		// in trials. The stock predictor lacks player teleports.
+		if(which == 12) w.m_AvoidTargetId = 0;
+	}
+	bool Lost()
+	{
+		auto *p = w.GetCharacterById(0);
+		auto k = p->Core();
+		return p->m_FreezeTime || k->m_LiveFrozen || k->m_DeepFrozen || k->m_IsInFreeze || p->GameLayerClipped(k->m_Pos);
+	}
+};
+int AvoidBench()
+{
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live"};
+	g_Config.m_SvFreezeDelay = 3;
+	g_Config.m_SvTeam = 0;
+	for(int variant = 0; variant < 3; ++variant)
+	{
+		std::vector<double> timings, idle;
+		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
+		static bool baseline[20]{};
+		for(int s = 0; s < 20; ++s)
+		{
+#include "defaults.h"
+			g_Config.m_ClAvoid = 1;
+			AvoidFixture f(s);
+			CAvoid advanced;
+			CLegacy previous;
+			int n = 0, changes = 0, jumps = 0, hooks = 0;
+			CNetObj_PlayerInput sent = f.manual;
+			for(; n < f.duration && !f.Lost(); ++n)
+			{
+				auto in = f.manual;
+				if(s == 16) in.m_Direction = (n/40)%2 ? 1 : -1;
+				auto &world = f.w;
+				auto *p = world.GetCharacterById(0);
+				const auto before = p->Core()->m_Pos;
+				const auto velocity = p->Core()->m_Vel;
+				auto *peer = world.GetCharacterById(1);
+				const vec2 other = peer ? peer->Core()->m_Vel : vec2(0,0);
+				auto start = std::chrono::steady_clock::now();
+				bool changed = variant == 1 ? previous.Override(world, 0, in) :
+					variant == 2 && advanced.Override(world, 0, in, f.lead);
+				auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now()-start).count();
+				if(variant) (s < 16 || s > 17 ? timings : idle).push_back(elapsed);
+				Require(world.m_GameTick == 500+n && world.m_pChild == nullptr && !p->m_pChild &&
+					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
+					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
+				if(changed) ++changes;
+				if(s == 16 || s == 17) { ++safeTicks; falseActions += changed; }
+				if(!f.loss || n%3 != 2)
+				{
+					jumps += in.m_Jump && !sent.m_Jump;
+					hooks += in.m_Hook && !sent.m_Hook;
+					sent = in;
+				}
+				p->OnDirectInput(&sent);
+				if(f.hammer)
+				{
+					for(int id = 1; id <= 2; ++id)
+					{
+						auto *q = world.GetCharacterById(id);
+						auto hit = q->AvoidInput();
+						hit.m_TargetX = (int)(before.x-q->Core()->m_Pos.x);
+						hit.m_TargetY = (int)(before.y-q->Core()->m_Pos.y);
+						const bool fire = n == 1 + (id-1)*3 || n == 17 + (id-1)*3;
+						hit.m_Fire = (q->AvoidFire() + ((q->AvoidFire() & 1) != (int)fire)) & INPUT_STATE_MASK;
+						q->OnDirectInput(&hit);
+						q->OnPredictedInput(&hit);
+					}
+				}
+				++world.m_GameTick;
+				p->OnPredictedInput(&sent);
+				world.Tick();
+			}
+			const bool lost = f.Lost();
+			if(!variant) baseline[s] = lost;
+			threats += baseline[s];
+			saves += baseline[s] && !lost;
+			regressions += !baseline[s] && lost;
+			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks);
+		}
+		std::printf("RESULT %d saved=%d/%d regressions=%d false=%d/%d\n", variant, saves, threats, regressions, falseActions, safeTicks);
+		for(auto *times : {&timings, &idle})
+		{
+			if(times->empty()) continue;
+			std::sort(times->begin(), times->end());
+			double total = 0;
+			for(auto v : *times) total += v;
+			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
+				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
+		}
+		if(variant == 2) Require(saves > 0 && !falseActions, "rescue and safe manual regression");
+	}
+	return 0;
+}

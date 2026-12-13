@@ -17,4 +17,32 @@ int main(){
  std::cout<<"PASS all mode budgets\n";
  o.horizon=500;d=Search(manual,o,[](Candidate,int,int h){assert(h==50);return Outcome{h,true,0};});assert(d.index==0);std::cout<<"PASS horizon clamp\n";
  Candidate twice{{1,1,0,100,0},3};assert(At(twice,0).jump&& !At(twice,1).jump&&At(twice,2).jump&&!At(twice,3).jump);std::cout<<"PASS double jump input sequence\n";
+
+ Options mixed{};
+ mixed.mode=2; mixed.cap=64; mixed.brakeDir=-1;
+ mixed.anchors[0]={0,0,1,0,-200};mixed.count=1;
+ d=Search(manual,mixed,[](Candidate c,int,int h){
+  if(At(c,0).dir==-1 && At(c,3).dir==0)return Outcome{h,true,0};
+  return Outcome{At(c,0).dir==-1?5:3,true,1};
+ });
+ assert(d.index && d.best.safe==20 && d.choice.turn<=3);
+ std::cout<<"PASS beam refines steering after braking\n";
+ d=Search(manual,mixed,[](Candidate c,int,int h){
+  if(c.action.dir==-1)return Outcome{h,true,0,300};
+  if(c.action.dir==0)return Outcome{h,true,0,5};
+  return Outcome{1,true,1};
+ });
+ assert(d.index && !d.choice.action.dir);
+ std::cout<<"PASS terminal risk and minimal intervention\n";
+ Candidate sequence{{-1,1,1,0,-300},3,4,0,5,3,6,150,-150};
+ for(int t=1;t<=9;++t){
+   assert(Same(At(sequence,t),At(Shift(sequence),t-1)));
+ }
+ Candidate remaining=sequence;
+ for(int t=0;t<10;++t){assert(Same(At(sequence,t),At(remaining,0)));remaining=Shift(remaining);}
+ std::cout<<"PASS rolling double jump and rehook timings\n";
+ mixed.cap=1;
+ d=Search(manual,mixed,[](Candidate,int,int){return Outcome{1,true,1};});
+ assert(!d.index && d.simulations==1);
+ std::cout<<"PASS hard one-run budget\n";
 }

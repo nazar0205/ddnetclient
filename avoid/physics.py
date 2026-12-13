@@ -22,7 +22,7 @@ def install(get, replace, changes):
     assert clone.count(old) == 1
     clone = clone.replace(old, '''	m_pParent = nullptr;
 	m_pChild = nullptr;
-	m_LocalClientId = pFrom->m_LocalClientId;
+	m_LocalClientId = -1;
 	m_AvoidTeleport = m_AvoidAmbiguous = m_AvoidPush = m_AvoidHammerHit = false;''')
     old = '''				pCopy->m_pParent = pEnt;
 				pEnt->m_pChild = pCopy;'''

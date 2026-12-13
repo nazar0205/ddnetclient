@@ -102,3 +102,28 @@ jobs:
         name: ddnet-avoid-android
         path: upstream/artifacts
 
+  physics:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: 318537df62d0ad8906049ffb2ed24a86cace3915
+        path: previous
+        persist-credentials: false
+    - name: Prepare offline DDNet fixtures
+      run: |
+        sudo apt-get update -y
+        sudo apt-get install -y ninja-build libfreetype6-dev libglew-dev libnotify-dev libpng-dev libsdl2-dev libsqlite3-dev libcurl4-openssl-dev libopusfile-dev libwavpack-dev time
+        rustup default 1.92.0
+        bash avoid/prepare.sh upstream
+    - name: Replay DDNet worlds with manual, previous and current controls
+      run: bash avoid/tests/run-world.sh
+    - uses: actions/upload-artifact@v6
+      if: always() && hashFiles('results.txt') != ''
+      with:
+        name: avoid-physics
+        path: results.txt
