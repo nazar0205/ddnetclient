@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [avoid-android]
-    paths: ['avoid/prepare.sh']
+    paths: ['avoid/**', '.github/workflows/avoid-android.yml']
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,7 @@ jobs:
     steps:
     - uses: actions/checkout@v5
       with:
-        submodules: recursive
+        persist-credentials: false
 
     - name: Prepare modified DDNet source
       working-directory: .
@@ -60,16 +60,41 @@ jobs:
     - name: Build Android app
       env:
         TW_KEY_NAME: /home/runner/DDNet.jks
-        TW_KEY_ALIAS: DDNet-Key
+        SIGNING_STORE: ${{ secrets.AVOID_KEYSTORE_BASE64 }}
+        SIGNING_ALIAS: ${{ secrets.AVOID_KEY_ALIAS }}
+        SIGNING_PASS: ${{ secrets.AVOID_KEY_PASSWORD }}
       run: |
-        export TW_KEY_PW="$(openssl rand -base64 32)"
-        keytool -genkey -v -keystore "$TW_KEY_NAME" -keyalg RSA -keysize 2048 -validity 10000 -alias "$TW_KEY_ALIAS" -storepass "$TW_KEY_PW" -dname "CN=DDNet CI, OU=DDNet, O=DDNet"
+        set -euo pipefail
+        umask 077
+        trap 'rm -f "$TW_KEY_NAME"' EXIT
+        export TW_VERSION_CODE=$((10000000 + GITHUB_RUN_NUMBER))
+        if [[ -n "$SIGNING_STORE$SIGNING_ALIAS$SIGNING_PASS" ]]; then
+          : "${SIGNING_STORE:?}" "${SIGNING_ALIAS:?}" "${SIGNING_PASS:?}"
+          printf '%s' "$SIGNING_STORE" | base64 --decode > "$TW_KEY_NAME"
+          export TW_KEY_ALIAS="$SIGNING_ALIAS" TW_KEY_PW="$SIGNING_PASS"
+          echo "Using configured signing certificate"
+        else
+          echo "::warning::Temporary signing certificate. This APK cannot update an older build."
+          export TW_KEY_ALIAS=DDNet-Key TW_KEY_PW="$(openssl rand -hex 32)"
+          echo "::add-mask::$TW_KEY_PW"
+          keytool -genkeypair -keystore "$TW_KEY_NAME" -keyalg RSA -keysize 2048 -validity 10000 -alias "$TW_KEY_ALIAS" -storepass:env TW_KEY_PW -dname "CN=Avoid test"
+        fi
+        unset SIGNING_STORE SIGNING_PASS SIGNING_ALIAS
         export ANDROID_HOME="/home/runner/Android/Sdk"
         unset ANDROID_SDK_ROOT
         export PATH=/home/runner/cmake/bin:$PATH
         scripts/android/cmake_android.sh arm64 DDNetAvoid org.ddnet.avoid Release build-android
         mkdir artifacts
         mv build-android/DDNetAvoid.apk artifacts
+        sdk_tools="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+        cd artifacts
+        "$sdk_tools" verify --verbose --print-certs DDNetAvoid.apk | tee signature.txt
+        "$(dirname "$sdk_tools")/aapt" dump badging DDNetAvoid.apk > manifest.txt
+        grep -F "package: name='org.ddnet.avoid'" manifest.txt
+        grep -E "^native-code: 'arm64-v8a' *$" manifest.txt
+        sha256sum DDNetAvoid.apk | tee SHA256SUMS
+        printf '%s\n' "$GITHUB_SHA" > revision.txt
+        git rev-parse HEAD >> revision.txt
 
     - name: Upload Artifacts
       uses: actions/upload-artifact@v6
