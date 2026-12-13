@@ -145,14 +145,17 @@ class CAvoid
 		}
 		return risk;
 	}
-	static void Anchors(CCharacter &c, avoid::Options &o, Clock::time_point deadline)
+	static void Anchors(CCharacter &c, avoid::Options &o, Clock::time_point deadline, unsigned cause)
 	{
 		if(!o.aim || !o.hook) return;
 		const auto *k = c.Core();
 		const float reach = std::clamp((float)k->m_Tuning.m_HookLength, 0.f, 1600.f);
 		const float speed = std::max(1.f, (float)k->m_Tuning.m_HookFireSpeed);
 		const vec2 pos = k->m_Pos;
-		const float bias = std::atan2(-k->m_Vel.x, std::max(4.f, k->m_Vel.y));
+		const bool lift = (cause & Hammer) || k->m_Vel.y < -4.f;
+		const float bias = std::atan2(-k->m_Vel.x, lift ? -std::max(4.f, -k->m_Vel.y) : std::max(4.f, k->m_Vel.y));
+		const float launch = CCharacterCore::PhysicalSize() * 1.5f;
+		if(reach <= launch) return;
 		std::array<float, 10> scores{}, angles{};
 		const int rays = o.smart ? (o.emergency ? 32 : (o.mode == 0 ? 10 : 20)) : 4;
 		const float step = 6.2831853f / rays;
@@ -161,13 +164,13 @@ class CAvoid
 			const vec2 dir(std::sin(angle), -std::cos(angle));
 			vec2 hit;
 			int tele = 0;
-			const int tile = c.Collision()->IntersectLineTeleHook(pos, pos + dir*reach, &hit, nullptr, &tele);
+			const int tile = c.Collision()->IntersectLineTeleHook(pos + dir*launch, pos + dir*reach, &hit, nullptr, &tele);
 			if(tile != TILE_SOLID && tile != TILE_TELEINHOOK) return;
 			const float dist = distance(hit, pos);
 			if(dist < 1.f || dist > reach) return;
-			const float flight = std::ceil(std::max(0.f, dist-42.f) / speed);
+			const float flight = std::ceil(std::max(0.f, dist-launch) / speed);
 			if(flight > o.horizon) return;
-			float score = flight * 2 + dir.y * 6 + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
+			float score = flight * 2 + dir.y * (lift ? -14.f : 6.f) + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
 			for(int i = 0; i < o.count; ++i)
 				if(std::cos(angle - angles[i]) > 0.993f)
 				{
@@ -428,7 +431,15 @@ public:
 				(k->m_Vel.y > 2 ? 2 : 0) + leadTicks - (busy ? 4 : 0);
 			o.horizon = std::clamp(depth[o.mode] + extra, 5, 50);
 		}
-		const int react = std::clamp(g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
+		// Releasing a rescue hook can look safe just because climbing reduces
+		// the next adaptive horizon. Verify free flight for a longer interval
+		// before relinquishing it. A safe baseline still returns immediately.
+		const bool releasing = next && m_HavePlan && m_Plan.action.hook && !manual.hook &&
+			g_Config.m_ClAvoidSmartHookRelease && g_Config.m_ClAvoidAutoHook &&
+			k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
+		const int releaseGuard = releasing && g_Config.m_ClAvoidAutoPrediction ? 8 : 0;
+		o.horizon = std::min(50, o.horizon + releaseGuard);
+		const int react = std::clamp(releaseGuard + g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
 			leadTicks + (o.mode == 2 ? 6 : o.mode == 0 ? -4 : 0) + (pressure ? 2 : 0), 1, 50);
 		o.reuse = m_HavePlan && next && !ctx.impact && avoid::Same(manual, m_Manual);
 		if(o.reuse)
@@ -500,7 +511,7 @@ public:
 				ctx.deadline = start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500));
 			}
 			options.cap = std::max(1, ctx.limit / count);
-			if(options.cap > 1) Anchors(*local, options, ctx.deadline);
+			if(options.cap > 1) Anchors(*local, options, ctx.deadline, cause);
 		};
 		const auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; });
 		m_Sim.Clear();

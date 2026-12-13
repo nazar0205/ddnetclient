@@ -124,11 +124,44 @@ public:
 		return p->m_FreezeTime || k->m_LiveFrozen || k->m_DeepFrozen || k->m_IsInFreeze || p->GameLayerClipped(k->m_Pos);
 	}
 };
+static void CheckControls()
+{
+#include "defaults.h"
+	AvoidFixture f(1);
+	CAvoid bot;
+	auto manual = f.manual;
+	Require(!bot.Override(f.w, 0, manual), "default enabled");
+	g_Config.m_ClAvoid = 1;
+	g_Config.m_ClAvoidAntiFreeze = 0;
+	Require(!bot.Override(f.w, 0, manual), "disabled freeze protection");
+	g_Config.m_ClAvoidAntiFreeze = 1;
+	g_Config.m_ClAvoidSimulationBudget = 1;
+	Require(!bot.Override(f.w, 0, manual), "one-run budget must preserve controls");
+	g_Config.m_ClAvoidSimulationBudget = 32;
+	g_Config.m_ClAvoidAutoMove = g_Config.m_ClAvoidAutoBrake = 0;
+	g_Config.m_ClAvoidAutoJump = 0;
+	g_Config.m_ClAvoidAutoHook = g_Config.m_ClAvoidSmartHookRelease = 0;
+	Require(!bot.Override(f.w, 0, manual), "disabled actions");
+	Require(!std::memcmp(&manual, &f.manual, sizeof(manual)), "manual input changed");
+#include "defaults.h"
+	g_Config.m_ClAvoid = 1;
+	AvoidFixture hook(5);
+	auto shoot = hook.manual;
+	shoot.m_Fire = 1;
+	bot.Override(hook.w, 0, shoot);
+	Require(shoot.m_Fire == 1 && shoot.m_TargetX == hook.manual.m_TargetX && shoot.m_TargetY == hook.manual.m_TargetY, "automatic aim during fire");
+	shoot.m_Fire = 2;
+	bot.Override(hook.w, 0, shoot, 0, 0.016f, true);
+	Require(shoot.m_Fire == 2 && shoot.m_TargetX == hook.manual.m_TargetX && shoot.m_TargetY == hook.manual.m_TargetY, "automatic aim on fire edge");
+	std::puts("PASS disabled controls, one-run fallback and manual fire");
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	CheckControls();
 	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;

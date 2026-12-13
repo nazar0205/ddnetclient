@@ -98,6 +98,16 @@ inline CandidateList Generate(Action a, const Options &o)
 	auto add = [&](Candidate p) { list.add(p, o.horizon); };
 	add({a});
 	if(o.reuse) add(o.prior);
+	// Delay a change of direction only when a fully replayed braking
+	// sequence remains viable. Do not spend emergency slots on deferral.
+	if(!o.emergency && o.move && a.dir && o.horizon >= 6)
+	{
+		Candidate coast{a};
+		coast.turn = 2;
+		coast.direction = 0;
+		add(coast);
+		if(o.brake && o.brakeDir) { coast.direction = o.brakeDir; add(coast); }
+	}
 	Action b = a;
 	if(o.brake && o.brakeDir)
 	{
@@ -194,7 +204,11 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		if(!v.complete) { r.aborted = true; return; }
 		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.release != 0) +
 			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
-		if(o.reuse && !o.emergency) cost += Cost(p.action, o.prior.action);
+		if(o.reuse && !o.emergency)
+		{
+			cost += Cost(p.action, o.prior.action);
+			if(o.prior.action.hook && !p.action.hook) cost += 3;
+		}
 		const bool survives = v.safe >= o.horizon && !v.reasons;
 		const int score = (survives ? 100000 : v.safe * 160) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
