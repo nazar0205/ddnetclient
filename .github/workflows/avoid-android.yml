@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [avoid-android]
-    paths: ['avoid/**']
+    paths: ['avoid/prepare.sh']
 permissions:
   contents: read
 jobs:
@@ -25,6 +25,8 @@ jobs:
 
     - name: Validate Gradle Wrapper
       uses: gradle/actions/wrapper-validation@v5
+      with:
+        min-wrapper-count: 1
 
     - name: Prepare Linux
       run: |
