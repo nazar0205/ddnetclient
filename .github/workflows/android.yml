@@ -1,0 +1,93 @@
+name: Avoid Lab Android
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: 'DDNet upstream commit SHA or branch (recorded in artifacts)'
+        required: true
+        default: master
+      arch:
+        description: Android architecture
+        type: choice
+        options: [arm64, all, arm, x86_64]
+        default: arm64
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_HTTP_MULTIPLEXING: 'false'
+      ARCH: ${{ inputs.arch || 'arm64' }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Extract project and test decision policy
+        run: |
+          unzip -q ddnet-avoid-lab-source.zip
+          cd ddnet-avoid-lab
+          bash tests/run.sh
+      - name: Checkout DDNet
+        uses: actions/checkout@v5
+        with:
+          repository: ddnet/ddnet
+          ref: ${{ inputs.upstream_ref || 'master' }}
+          path: ddnet
+          submodules: recursive
+          persist-credentials: false
+      - name: Apply integration
+        run: |
+          git -C ddnet rev-parse HEAD | tee upstream-commit.txt
+          python3 ddnet-avoid-lab/apply.py ddnet
+          git -C ddnet diff --check
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v5
+      - name: Prepare Linux and Android SDK
+        working-directory: ddnet
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y ninja-build openjdk-21-jdk openssl
+          curl --fail --location --retry 3 -o /tmp/cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.22.1/cmake-3.22.1-Linux-x86_64.tar.gz
+          mkdir -p "$HOME/cmake"
+          tar --strip-components 1 -C "$HOME/cmake" -xf /tmp/cmake.tar.gz
+          rustup default 1.92.0
+          cargo install cargo-ndk --locked
+          rustup target add armv7-linux-androideabi i686-linux-android aarch64-linux-android x86_64-linux-android
+          scripts/android/download_android_sdk.sh "$HOME"
+      - name: Install Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.3.296.0
+          cache: true
+      - name: Build APK and verify signature
+        working-directory: ddnet
+        shell: bash
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$HOME/cmake/bin:$PATH"
+          export ANDROID_HOME="$HOME/Android/Sdk"
+          unset ANDROID_SDK_ROOT
+          export TW_KEY_NAME="$RUNNER_TEMP/avoid-lab.jks"
+          export TW_KEY_ALIAS=avoid-lab
+          export TW_KEY_PW="$(openssl rand -hex 24)"
+          keytool -genkeypair -keystore "$TW_KEY_NAME" -keyalg RSA -keysize 2048 -validity 3650 -alias "$TW_KEY_ALIAS" -storepass "$TW_KEY_PW" -keypass "$TW_KEY_PW" -dname "CN=Avoid Lab CI"
+          scripts/android/cmake_android.sh "$ARCH" AvoidLab org.ddnet.avoidlab Release build-android
+          test -s build-android/AvoidLab.apk
+          mkdir -p ../artifacts
+          cp build-android/AvoidLab.apk ../artifacts/
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
+          test -n "$apksigner"
+          "$apksigner" verify --verbose --print-certs ../artifacts/AvoidLab.apk
+          cp ../upstream-commit.txt ../artifacts/
+          git diff > ../artifacts/upstream-changes.patch
+          cp src/game/client/avoid_{lab,policy}.h src/game/client/avoid_menu.inc ../artifacts/
+          (cd ../artifacts && sha256sum AvoidLab.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@v6
+        with:
+          name: avoid-lab-${{ env.ARCH }}
+          path: artifacts/
+          if-no-files-found: error
+          
