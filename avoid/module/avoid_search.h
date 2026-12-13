@@ -56,6 +56,9 @@ struct Outcome
 	unsigned reasons = 0;
 	int risk = 0;
 	bool uncertain = false;
+	// In peer trials keep the unmodified-input outcome separate from
+	// hypothetical strikes or releases, even when both share a worst case.
+	int nominal = 0, passed = 0, totalTicks = 0;
 };
 struct Options
 {
@@ -210,13 +213,19 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 			if(o.prior.action.hook && !p.action.hook) cost += 3;
 		}
 		const bool survives = v.safe >= o.horizon && !v.reasons;
-		const int score = (survives ? 100000 : v.safe * 160) -
+		const int score = (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};
 		for(auto &slot : beam) if(n.score > slot.score) std::swap(n, slot);
-		if(score <= bestScore || (!survives && v.safe <= r.baseline.safe)) return;
-		if(!survives && !o.emergency && v.safe == r.baseline.safe + 1) return;
+		if(score <= bestScore || v.safe < r.baseline.safe) return;
+		// Avoid sacrificing an already viable path for a speculative threat.
+		// When an unavoidable branch ties the worst time, still save other
+		// branches if the observed trajectory is at least as good.
+		const auto &base = r.baseline;
+		if(!survives && base.nominal == o.horizon && v.nominal < o.horizon) return;
+		const bool broader = v.passed > base.passed && v.nominal >= base.nominal && v.totalTicks > base.totalTicks;
+		if(!survives && !broader && v.safe <= base.safe + (o.emergency ? 0 : 1)) return;
 		bestScore = score;
 		r.index = i;
 		r.choice = p;

@@ -115,7 +115,7 @@ public:
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
 		// In the playback world only, enable the same local tile transfer as
 		// in trials. The stock predictor lacks player teleports.
-		if(which == 12) w.m_AvoidTargetId = 0;
+		if(which == 12 || hammer) w.m_AvoidTargetId = 0;
 	}
 	bool Lost()
 	{
@@ -176,6 +176,7 @@ int AvoidBench()
 			CLegacy previous;
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
 			bool teleported = false;
+			int hits = 0;
 			CNetObj_PlayerInput sent = f.manual;
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
@@ -203,6 +204,7 @@ int AvoidBench()
 					hooks += in.m_Hook && !sent.m_Hook;
 					sent = in;
 				}
+				world.m_AvoidHammerHit = false;
 				p->OnDirectInput(&sent);
 				if(f.hammer)
 				{
@@ -224,6 +226,7 @@ int AvoidBench()
 				ground += !!(p->Core()->m_TriggeredEvents & COREEVENT_GROUND_JUMP);
 				air += !!(p->Core()->m_TriggeredEvents & COREEVENT_AIR_JUMP);
 				teleported |= world.m_AvoidTeleport;
+				hits += world.m_AvoidHammerHit;
 			}
 			const bool lost = f.Lost();
 			if(!variant)
@@ -233,6 +236,7 @@ int AvoidBench()
 				if(s == 1 || s == 2 || s == 4 || s == 10 || s == 11 || s == 18 || s == 19)
 					Require(lost, "missing baseline hazard");
 			}
+			if(f.hammer) std::printf("HAMMER %d ticks_with_hit=%d\n", variant, hits);
 			if(s == 4 && variant == 2 && !lost) Require(ground && air, "missing double jump");
 			if(s == 5 && variant == 2 && !lost) Require(hooks && !jumps, "missing hook");
 			threats += baseline[s];

@@ -474,6 +474,7 @@ public:
 		bool emergency = false;
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
+			int nominal = 0, passed = 0, total = 0;
 			bool uncertain = false;
 			vec2 expected = k->m_Vel;
 			for(int i = 0; i < count; ++i)
@@ -481,6 +482,9 @@ public:
 				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx);
 				if(!v.complete || Clock::now() >= ctx.deadline) return {};
 				uncertain |= v.uncertain;
+				if(!i) nominal = v.safe;
+				passed += v.safe == horizon && !v.reasons;
+				total += v.safe;
 				if(!index && !i) m_Base = m_Work;
 				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
@@ -490,6 +494,9 @@ public:
 				}
 			}
 			worst.uncertain |= uncertain;
+			worst.nominal = nominal;
+			worst.passed = passed;
+			worst.totalTicks = total;
 			m_Worst.firstVelocity = expected;
 			if(!index)
 			{

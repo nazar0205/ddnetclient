@@ -45,4 +45,18 @@ int main(){
  d=Search(manual,mixed,[](Candidate,int,int){return Outcome{1,true,1};});
  assert(!d.index && d.simulations==1);
  std::cout<<"PASS hard one-run budget\n";
+
+ mixed.cap=16;
+ d=Search(manual,mixed,[](Candidate c,int,int h){
+  if(c.action.dir==-1)return Outcome{3,true,1,0,true,h,1,h+3};
+  return Outcome{3,true,1,0,true,5,0,8};
+ });
+ assert(d.index && d.best.safe==3 && d.best.passed==1);
+ std::cout<<"PASS improve other scenarios on tied worst case\n";
+ d=Search(manual,mixed,[](Candidate c,int,int h){
+  if(c.action.dir==-1)return Outcome{8,true,1,0,true,8,1,h+8};
+  return Outcome{3,true,1,0,true,h,1,h+3};
+ });
+ assert(!d.index);
+ std::cout<<"PASS preserve viable observed path against speculative risk\n";
 }
