@@ -4,6 +4,7 @@
 using namespace avoid;
 int main(){
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
+ o.anchors[0]={0,0,1,0,-200};o.count=1;
  auto d=Search(manual,o,[](Candidate,int,int h){return Outcome{h,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS safe manual input is untouched\n";
  d=Search(manual,o,[](Candidate c,int,int h){return c.action.dir==-1?Outcome{h,true,0}:Outcome{3,true,1};});assert(d.choice.action.dir==-1&&d.best.safe==20);std::cout<<"PASS selects safer counter-movement\n";
  d=Search(manual,o,[](Candidate c,int,int h){return c.action.hook&&c.action.y<0?Outcome{h,true,0}:Outcome{1,true,1};});assert(d.choice.action.hook&&d.choice.action.y<0);std::cout<<"PASS selects alternate hook direction\n";

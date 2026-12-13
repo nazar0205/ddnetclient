@@ -1,0 +1,109 @@
+"""One definition drives config limits, defaults, reset and the Android menu."""
+import re
+
+FLAGS = [
+    ['AutoPrediction', 'AutoMove', 'AutoBrake', 'AutoJump', 'SmartDoubleJump',
+     'AutoHook', 'SmartHook', 'AutoAim', 'SmartHookRelease', 'MomentumControl',
+     'PingCompensation', 'EmergencyEscape'],
+    ['AntiPull', 'MultiPullDefense', 'AntiHammer', 'AntiPush', 'AntiFall',
+     'AntiFly', 'AntiFreeze', 'AntiDeepFreeze', 'AntiLiveFreeze', 'AntiDeath',
+     'AntiSpeedup'],
+    ['DrawPrediction', 'PerformanceHud']
+]
+SLIDERS = [
+    ('Prediction', 20, 1, 50, 'Prediction (ticks)'),
+    ('Sensitivity', 50, 0, 100, 'Sensitivity'),
+    ('SafetyMargin', 20, 0, 96, 'Margin (units)'),
+    ('ReactionThreshold', 16, 1, 50, 'React (ticks)'),
+    ('SimulationBudget', 32, 1, 96, 'Simulation budget'),
+    ('BudgetUs', 3500, 500, 10000, 'Time (us)'),
+    ('ButtonOpacity', 65, 10, 100, 'Button opacity %'),
+]
+def label(name):
+    return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
+
+def install(replace, changes, mc):
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS
+    for group in FLAGS:
+        for name in group:
+            options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
+    config = []
+    for name, default, low, high, desc in options:
+        cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
+        config.append(f'MACRO_CONFIG_INT(ClAvoid{name}, {cmd}, {default}, {low}, {high}, CFGFLAG_CLIENT | CFGFLAG_SAVE, "{desc}")')
+    anchor = 'MACRO_CONFIG_INT(UiSettingsPage, ui_settings_page, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Interface settings page")'
+    replace('src/engine/shared/config_variables.h', anchor, anchor.replace('0, 0, 10,','0, 0, 11,') + '\n' + '\n'.join(config))
+    menu = '''
+void CMenus::RenderSettingsAvoid(CUIRect MainView)
+{
+	static int s_Page = 0;
+	static CButtonContainer s_aTabs[3], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense"};
+	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
+	CUIRect Tabs, Button, Left, Right;
+	MainView.HSplitTop(32.0f, &Tabs, &MainView);
+	for(int i = 0; i < 3; ++i)
+	{
+		Tabs.VSplitLeft(MainView.w / 3.0f, &Button, &Tabs);
+		Button.Margin(2.0f, &Button);
+		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
+			s_Page = i;
+	}
+	MainView.HSplitTop(10.0f, nullptr, &MainView);
+	MainView.VSplitMid(&Left, &Right, 12.0f);
+	auto Check = [&](CUIRect &Column, int &Value, const char *pLabel) {
+		Column.HSplitTop(32.0f, &Button, &Column);
+		if(DoButton_CheckBox(&Value, pLabel, Value, &Button))
+			Value ^= 1;
+	};
+	Check(Left, g_Config.m_ClAvoid, "Avoid ON/OFF");
+	Right.HSplitTop(29.0f, &Button, &Right);
+	if(DoButton_Menu(&s_Mode, apModes[g_Config.m_ClAvoidMode], 0, &Button))
+		g_Config.m_ClAvoidMode = (g_Config.m_ClAvoidMode + 1) % 5;
+	Right.HSplitTop(3.0f, nullptr, &Right);
+	if(s_Page == 0)
+	{
+'''
+    for i, (name, _, low, high, title) in enumerate(SLIDERS):
+        col = 'Left' if i < 4 else 'Right'
+        menu += f'''		{col}.HSplitTop(32.0f, &Button, &{col});
+		Ui()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});
+'''
+    menu += '''		Check(Right, g_Config.m_ClAvoidAutoPrediction, "Auto Prediction");
+		Check(Left, g_Config.m_ClAvoidDrawPrediction, "Draw Prediction");
+		Check(Right, g_Config.m_ClAvoidPerformanceHud, "Performance HUD");
+		Left.HSplitTop(30.0f, &Button, &Left);
+		if(DoButton_Menu(&s_Reset, "Reset Avoid", 0, &Button))
+		{
+'''
+    for name, default, *_ in options:
+        menu += f'			g_Config.m_ClAvoid{name} = {default};\n'
+    menu += '		}\n	}\n'
+    for i, group in enumerate([FLAGS[0][1:], FLAGS[1]], 1):
+        menu += f'	else if(s_Page == {i})\n	{{\n'
+        for j, name in enumerate(group):
+            col = 'Left' if j < 6 else 'Right'
+            menu += f'		Check({col}, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
+        menu += '	}\n'
+    changes[mc] += menu + '}\n'
+    tp = 'src/game/client/components/touch_controls.cpp'
+    command = 'toggle cl_avoid 0 1'
+    anchor = 'CTouchControls::CButtonLabel CTouchControls::CBindTouchButtonBehavior::GetLabel() const\n{'
+    replace(tp, anchor, anchor + '''
+	if(m_Command == "toggle cl_avoid 0 1")
+		return {CButtonLabel::EType::PLAIN, g_Config.m_ClAvoid ? "Avoid ON" : "Avoid OFF"};''')
+    anchor = 'void CTouchControls::CBindTouchButtonBehavior::OnUpdate()\n{'
+    replace(tp, anchor, anchor + f'\n	if(m_Command == "{command}")\n		return;')
+    # Identify the command, not the translated text or a user's custom label.
+    th = tp[:-3] + 'h'
+    anchor = 'virtual CButtonLabel GetLabel() const = 0;'
+    replace(th, anchor, anchor + '\n		virtual bool IsAvoid() const { return false; }')
+    anchor = 'class CBindTouchButtonBehavior : public CTouchButtonBehavior\n	{'
+    replace(th, anchor, anchor + '\n		bool IsAvoid() const override { return m_Command == "toggle cl_avoid 0 1"; }')
+    anchor = 'if(!Selected.value_or(true))\n		ButtonColor = m_pTouchControls->m_BackgroundColorInactive;'
+    replace(tp, anchor, anchor + '''
+	if(m_pBehavior->IsAvoid() && !m_pTouchControls->m_EditingActive)
+	{
+		const float Alpha = g_Config.m_ClAvoidButtonOpacity * 0.01f;
+		ButtonColor = g_Config.m_ClAvoid ? ColorRGBA(0.04f, 0.53f, 0.37f, Alpha) : ColorRGBA(0.12f, 0.16f, 0.22f, Alpha);
+	}''')

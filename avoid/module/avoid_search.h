@@ -1,43 +1,276 @@
 #pragma once
-#include <array>
+
 #include <algorithm>
-#include <cstdlib>
+#include <array>
+#include <cmath>
 
 namespace avoid {
 struct Action { int dir, jump, hook, x, y; };
-inline bool Same(const Action &a,const Action &b) { return a.dir==b.dir && a.jump==b.jump && a.hook==b.hook && a.x==b.x && a.y==b.y; }
-struct Options { int horizon=20, mode=1; bool move=true,jump=true,hook=true,aim=true; };
-struct Candidate { Action action; int release=0; }; // 1: release after tick 0; 2: press at tick 1; 3: press/release/press
-struct Outcome { int safe=0; bool complete=false; unsigned reasons=0; };
-inline int Cost(const Action &a,const Action &b) { return 3*std::abs(a.dir-b.dir)+2*(a.jump!=b.jump)+3*(a.hook!=b.hook)+(a.x!=b.x||a.y!=b.y); }
-struct CandidateList { std::array<Candidate, 96> data{}; int size=0;
- void add(Action a,int release=0) { for(int i=0;i<size;i++) if(Same(data[i].action,a)&&data[i].release==release)return; if(size<(int)data.size())data[size++]={a,release}; }
-};
-inline CandidateList Generate(Action a,Options o) {
- CandidateList l; l.add(a);
- const int dirs[]={a.dir,-1,1,0};
- for(int d:dirs){if(!o.move&&d!=a.dir)continue; Action b=a;b.dir=d;l.add(b);if(o.jump){b.jump=1;l.add(b,1);l.add(b,3);b.jump=0;l.add(b,2);}}
- for(int d:dirs){if(!o.move&&d!=a.dir)continue;Action b=a;b.dir=d;if(o.hook){b.hook=0;l.add(b);if(o.jump){b.jump=1;l.add(b,1);} b=a;b.dir=d;b.hook=1;l.add(b);if(o.jump){b.jump=1;l.add(b,1);}}}
- if(o.hook&&o.aim){constexpr int aims[][2]={{0,-100},{-71,-71},{71,-71},{-100,0},{100,0},{-71,71},{71,71},{0,100}};for(auto &xy:aims){for(int d:dirs){if(!o.move&&d!=a.dir)continue;Action b=a;b.dir=d;b.hook=1;b.x=xy[0];b.y=xy[1];l.add(b);if(o.jump){b.jump=1;l.add(b,1);}}}}
- return l;
+inline bool Same(Action a, Action b)
+{
+	return a.dir == b.dir && a.jump == b.jump && a.hook == b.hook && a.x == b.x && a.y == b.y;
 }
-inline Action At(Candidate c,int tick){if(c.release==1&&tick>0)c.action.jump=0;if(c.release==2&&tick>0)c.action.jump=1;if(c.release==3)c.action.jump=(tick==0||tick==2);return c.action;}
-struct Decision { Candidate choice{}; Outcome baseline{},best{}; int index=0, simulations=0; };
-// Evaluator must report incomplete when deadline expires. Never use an incomplete candidate.
-template<class Eval> Decision Search(Action manual,Options o,Eval eval){
- o.horizon=std::clamp(o.horizon,1,50);o.mode=std::clamp(o.mode,0,2);
- const auto list=Generate(manual,o);Decision r;r.choice=list.data[0];r.baseline=r.best=eval(r.choice,0,o.horizon);r.simulations=1;
- if(!r.baseline.complete||r.baseline.safe>=o.horizon||!r.baseline.reasons)return r;
- const int cap[]={12,28,64};
- // Sample the hook sector early, so a mobile time limit does not always exclude aiming.
- int bestCost=0; for(int k=1;k<list.size&&r.simulations<cap[o.mode];k++){
-  int i=k; // interleave early movement variants and late hook-aim variants
-  if(list.size>32){i=(k%2)?(k+1)/2:list.size-k/2; if(i>=list.size)continue;}
-  const auto c=list.data[i];const auto v=eval(c,i,o.horizon);++r.simulations;if(!v.complete)break;
-  int cost=Cost(manual,c.action)+(c.release!=0);
-  if(v.safe>r.best.safe||(v.safe==r.best.safe&&r.index!=0&&cost<bestCost)){r.best=v;r.choice=c;r.index=i;bestCost=cost;}
-  if(r.best.safe==o.horizon&&o.mode==0)break;
- }
- return r;
+
+// A prefix, a second steering phase, and independently timed jump/hook edges.
+struct Candidate
+{
+	Action action{};
+	int release = 0; // 1 pulse, 2 release/press, 3 double pulse
+	int turn = 51, direction = 0, second = 2, drop = 51, refire = 51;
+	int aimX = 0, aimY = 0;
+};
+inline Action At(const Candidate &p, int t)
+{
+	Action a = p.action;
+	if(t >= p.turn) a.dir = p.direction;
+	if(p.release == 1) a.jump = t == 0;
+	if(p.release == 2) a.jump = t == 1;
+	if(p.release == 3) a.jump = (t == 0 && p.action.jump) || t == p.second;
+	if(t >= p.drop) a.hook = 0;
+	if(t >= p.refire)
+	{
+		a.hook = 1;
+		a.x = p.aimX;
+		a.y = p.aimY;
+	}
+	return a;
+}
+inline Candidate Shift(Candidate p)
+{
+	p.action = At(p, 1);
+	if(p.release == 3 && p.second > 1)
+	{
+		--p.second;
+		p.release = p.second == 1 ? 2 : 3;
+	}
+	else p.release = p.release == 2 ? 1 : 0;
+	if(--p.turn <= 0) p.turn = 51;
+	if(--p.drop <= 0) p.drop = 51;
+	if(--p.refire <= 0) p.refire = 51;
+	return p;
+}
+struct Outcome
+{
+	int safe = 0;
+	bool complete = false;
+	unsigned reasons = 0;
+	int risk = 0;
+	bool uncertain = false;
+};
+struct Options
+{
+	int horizon = 20, mode = 1;
+	bool move = true, jump = true, hook = true, aim = true;
+	bool brake = true, twice = true, smart = true, release = true, momentum = true;
+	bool emergency = false, reuse = false;
+	int cap = 0, brakeDir = 0, sensitivity = 50;
+	Candidate prior{};
+	std::array<Action, 10> anchors{};
+	int count = 0;
+};
+inline int Cost(Action a, Action b)
+{
+	return 3 * std::abs(a.dir - b.dir) + 4 * (a.jump != b.jump) +
+		5 * (a.hook != b.hook) + 2 * (a.x != b.x || a.y != b.y);
+}
+struct CandidateList
+{
+	std::array<Candidate, 96> data{};
+	int size = 0;
+	bool add(Candidate p, int horizon)
+	{
+		for(int i = 0; i < size; i++)
+		{
+			if(!Same(At(data[i], 0), At(p, 0))) continue;
+			int t = 1;
+			while(t < horizon && Same(At(data[i], t), At(p, t))) ++t;
+			if(t == horizon) return false;
+		}
+		if(size == (int)data.size()) return false;
+		data[size++] = p;
+		return true;
+	}
+};
+
+inline CandidateList Generate(Action a, const Options &o)
+{
+	CandidateList list;
+	auto add = [&](Candidate p) { list.add(p, o.horizon); };
+	add({a});
+	if(o.reuse) add(o.prior);
+	Action b = a;
+	if(o.brake && o.brakeDir)
+	{
+		b.dir = o.brakeDir;
+		add({b});
+		if(o.jump) { b.jump = 1; add({b, 1}); }
+	}
+	if(o.release && a.hook) { b = a; b.hook = 0; add({b}); }
+	auto anchor = [&](int i) {
+		if(!o.hook || !o.aim || i >= o.count) return;
+		b = a;
+		b.hook = 1;
+		b.x = o.anchors[i].x;
+		b.y = o.anchors[i].y;
+		if(a.hook)
+		{
+			if(!o.release) return;
+			Candidate retry{a};
+			retry.action.hook = 0;
+			retry.refire = 1;
+			retry.aimX = b.x;
+			retry.aimY = b.y;
+			add(retry);
+		}
+		else add({b});
+	};
+	for(int d : {a.dir, 0, -1, 1})
+	{
+		if(!o.move && d != a.dir) continue;
+		b = a;
+		b.dir = d;
+		add({b});
+		if(o.jump)
+		{
+			b.jump = 1;
+			add({b, 1});
+			b.jump = 0;
+			add({b, 2});
+		}
+		if(d == a.dir)
+		{
+			if(o.hook) { b = a; b.hook = 1; add({b}); }
+			anchor(0);
+			anchor(1);
+		}
+	}
+	for(int i = 2; i < o.count; i++) anchor(i);
+	if(o.jump && o.twice)
+	{
+		b = a;
+		b.jump = 1;
+		add({b, 3});
+	}
+	return list;
+}
+
+struct Decision
+{
+	Candidate choice{};
+	Outcome baseline{}, best{};
+	int index = 0, simulations = 0;
+	bool aborted = false;
+};
+
+// Refine a small beam of complete rollouts. The caller retains the path only
+// when a new incumbent wins. Never compare a truncated prefix to a full run.
+template<class Eval, class Prepare, class Save>
+Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
+{
+	o.horizon = std::clamp(o.horizon, 1, 50);
+	Decision r;
+	r.choice = {manual};
+	r.baseline = r.best = eval(r.choice, 0, o.horizon);
+	r.simulations = 1;
+	r.aborted = !r.baseline.complete;
+	if(r.aborted || r.baseline.safe >= o.horizon || !r.baseline.reasons) return r;
+	prepare(o, r.baseline);
+	const int caps[] = {12, 28, 64, 36, 48};
+	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 96);
+	auto list = Generate(manual, o);
+	struct Node { int score = -1000000; Candidate plan{}; };
+	std::array<Node, 4> beam{};
+	int bestScore = -1000000;
+	auto run = [&](int i) {
+		const Candidate p = list.data[i];
+		const Outcome v = eval(p, i, o.horizon);
+		++r.simulations;
+		if(!v.complete) { r.aborted = true; return; }
+		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.release != 0) +
+			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
+		if(o.reuse && !o.emergency) cost += Cost(p.action, o.prior.action);
+		const bool survives = v.safe >= o.horizon && !v.reasons;
+		const int score = (survives ? 100000 : v.safe * 160) -
+			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
+			(v.uncertain ? 75 : 0);
+		Node n{score, p};
+		for(auto &slot : beam) if(n.score > slot.score) std::swap(n, slot);
+		if(score <= bestScore || (!survives && v.safe <= r.baseline.safe)) return;
+		if(!survives && !o.emergency && v.safe == r.baseline.safe + 1) return;
+		bestScore = score;
+		r.index = i;
+		r.choice = p;
+		r.best = v;
+		save();
+	};
+	const int original = list.size;
+	const int seed = std::min(list.size, std::max(5, cap * 2 / 3));
+	auto room = [&]() { return !r.aborted && r.simulations < cap; };
+	for(int i = 1; i < seed && room(); ++i) run(i);
+	auto expand = [&](Candidate p) {
+		if(room() && list.add(p, o.horizon)) run(list.size - 1);
+	};
+	for(int round = 0; round < (o.emergency ? 3 : 2) && room(); ++round)
+	{
+		const auto parents = beam;
+		const int split = std::clamp((r.baseline.safe + 1) / (round + 2), 1, 12);
+		for(const Node &node : parents)
+		{
+			if(!room() || node.score == -1000000) break;
+			Candidate p = node.plan;
+			if(o.move)
+			{
+				p.turn = split;
+				p.direction = round == 0 ? 0 : (p.action.dir ? -p.action.dir : o.brakeDir);
+				expand(p);
+			}
+			p = node.plan;
+			if(o.jump && o.twice)
+			{
+				p.release = 3;
+				p.action.jump = 1;
+				p.second = std::max(2, split + 1);
+				expand(p);
+			}
+			p = node.plan;
+			if(p.action.hook && o.release)
+			{
+				p.drop = split;
+				expand(p);
+				if(o.smart && o.aim && o.hook && o.count)
+				{
+					p.refire = split + 1;
+					const auto aim = o.anchors[(round + 1) % o.count];
+					p.aimX = aim.x;
+					p.aimY = aim.y;
+					expand(p);
+				}
+			}
+			p = node.plan;
+			if(o.hook && !p.action.hook)
+			{
+				p.action.hook = 1;
+				if(o.aim && o.count)
+				{
+					auto aim = o.anchors[round % o.count];
+					p.action.x = aim.x;
+					p.action.y = aim.y;
+				}
+				expand(p);
+			}
+			if(o.jump) { p.action.jump = 1; p.release = 1; expand(p); }
+		}
+	}
+	for(int i = seed; i < original && room(); ++i)
+	{
+		// Expansions have already been evaluated.
+		run(i);
+	}
+	return r;
+}
+template<class Eval>
+Decision Search(Action a, Options o, Eval eval)
+{
+	return Search(a, o, eval, [](Options &, Outcome) {}, [] {});
 }
 }
