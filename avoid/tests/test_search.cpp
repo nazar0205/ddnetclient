@@ -222,4 +222,52 @@ int main(){
   auto out=At(plans.data[i],j);assert(out.x==manual.x && out.y==manual.y);
  }
  std::cout<<"PASS all manual fire aim coordinates preserved\n";
+ // The priority is an invariant, not a score bonus. Even an emergency
+ // that can only be solved by releasing must preserve the manual hook.
+ const Action held{1,0,1,80,-90};
+ Options priority{};
+ priority.manualHookPriority=true;
+ priority.horizon=24;priority.cap=96;priority.mode=4;
+ priority.emergency=priority.lifting=priority.recast=priority.combo=true;
+ priority.anchors[0]={0,0,1,0,-400};priority.anchors[1]={0,0,1,-400,0};priority.count=2;
+ priority.reuse=true;priority.prior={held};priority.prior.drop=2;
+ auto locked=Generate(held,priority);
+ bool steering=false,jumping=false;
+ for(int i=0;i<locked.size;i++){
+  const auto p=locked.data[i];
+  assert(KeepsManualHook(p,held));
+  for(int t=0;t<80;t++){
+   const auto a=At(p,t);
+   assert(a.hook==1 && a.x==held.x && a.y==held.y);
+   steering|=a.dir!=held.dir;jumping|=a.jump!=held.jump;
+  }
+ }
+ assert(steering && jumping);
+ for(int horizon=1;horizon<=50;++horizon){
+  priority.horizon=horizon;
+  d=Search(held,priority,[&](Candidate p,int,int h){
+   assert(KeepsManualHook(p,held));
+   return p.action.dir==-1 ? Outcome{h,true,0} : Outcome{0,true,1};
+  });
+  assert(d.index && d.best.safe==horizon && KeepsManualHook(d.choice,held));
+ }
+ d=Search(held,priority,[&](Candidate p,int,int h){
+  return !p.action.hook ? Outcome{h,true,0}:Outcome{0,true,1};
+ });
+ assert(!d.index && At(d.choice,0).hook==1);
+ priority.manualHookPriority=false;
+ priority.combo=priority.recast=false;priority.reuse=false;priority.cap=96;
+ d=Search(held,priority,[](Candidate p,int,int h){
+  return !p.action.hook?Outcome{h,true,0}:Outcome{0,true,1};
+ });
+ assert(d.index && !At(d.choice,0).hook);
+ // Releasing the button lifts the restriction immediately.
+ priority.manualHookPriority=true;
+ const Action released{1,0,0,80,-90};
+ assert(KeepsManualHook({{1,0,1,0,-400}},released));
+ d=Search(released,priority,[](Candidate p,int,int h){
+  return p.action.hook?Outcome{h,true,0}:Outcome{0,true,1};
+ });
+ assert(d.index && At(d.choice,0).hook);
+ std::cout<<"PASS manual hook priority: full plans, emergency, steering, jumping, release and toggle\n";
 }

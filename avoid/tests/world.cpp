@@ -291,6 +291,26 @@ int AvoidBench()
 	CheckHammer();
 	CheckHookAim();
 	CheckDummyAI();
+	// Opt-in priority holds actual outgoing input and preserves manual aim.
+	{
+#include "defaults.h"
+		g_Config.m_ClAvoid=1;
+		g_Config.m_ClAvoidManualHookPriority=1;
+		g_Config.m_ClAvoidMode=4;
+		for(int scenario : {0, 5, 6, 8, 24, 58})
+		{
+			AvoidFixture f(scenario);
+			CAvoid planner;
+			auto in=f.manual;
+			in.m_Hook=1;
+			const int x=in.m_TargetX,y=in.m_TargetY;
+			planner.Override(f.w,0,in);
+			Require(in.m_Hook==1 && in.m_TargetX==x && in.m_TargetY==y,
+				"manual hook priority preserves actual input");
+		}
+		g_Config.m_ClAvoidManualHookPriority=0;
+		std::puts("PASS manual hook priority in prediction world");
+	}
 	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;

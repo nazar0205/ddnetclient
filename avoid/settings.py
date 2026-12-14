@@ -11,7 +11,7 @@ FLAGS = [
     ['DrawPrediction', 'PerformanceHud']
 ]
 HOOK = ['HookLock', 'SmartRehook', 'HookBrake', 'AntiSwing', 'AntiCeiling', 'AntiCeilingHook',
-        'HookReserve', 'CounterHook', 'EmergencyHook', 'HookPrediction']
+        'HookReserve', 'CounterHook', 'EmergencyHook', 'HookPrediction', 'ManualHookPriority']
 HOOK_SLIDERS = [
     ('HookAccuracy', 48, 8, 96, 'Hook accuracy (rays)'),
     ('HookBudget', 500, 100, 2000, 'Hook search (us)'),
@@ -43,7 +43,7 @@ def install(replace, changes, mc):
     options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV'), ('DummyMode', 0, 0, 2, 'Dummy AI Off Aggressive Guardian'), ('DummyFollow', 300, 100, 700, 'Guardian follow distance'), ('DummyRange', 800, 200, 2000, 'Dummy target range'), ('DummyHorizon', 14, 6, 24, 'Dummy prediction ticks'), ('DummyBudget', 3000, 500, 6000, 'Dummy search budget us')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
-            options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
+            options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1, label(name)))
     config = []
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')

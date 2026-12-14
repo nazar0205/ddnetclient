@@ -548,6 +548,13 @@ public:
 		o.smart = g_Config.m_ClAvoidSmartHook;
 		o.rehook = g_Config.m_ClAvoidSmartRehook;
 		o.lock = g_Config.m_ClAvoidHookLock;
+		o.manualHookPriority = g_Config.m_ClAvoidManualHookPriority && manual.hook;
+		if(o.manualHookPriority)
+		{
+			// Keep movement, braking and jumping available; remove all
+			// automatic hook actions while the user's input is held.
+			o.hook = o.aim = o.release = o.rehook = o.smart = false;
+		}
 		o.attached = k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
 		o.reserve = g_Config.m_ClAvoidHookReserve;
 		o.stability = g_Config.m_ClAvoidHookStability;
@@ -598,7 +605,8 @@ public:
 			o.prior = avoid::Shift(m_Plan);
 			auto &a = o.prior.action;
 			if(!a.hook) { a.x = manual.x; a.y = manual.y; }
-			if(((!o.rehook || !o.aim || !o.hook || !o.release) && (o.prior.third < 50 || o.prior.refire < 50)) ||
+			if((o.manualHookPriority && !avoid::KeepsManualHook(o.prior, manual)) ||
+				((!o.rehook || !o.aim || !o.hook || !o.release) && (o.prior.third < 50 || o.prior.refire < 50)) ||
 				(!o.move && (a.dir != manual.dir || o.prior.turn < 50 || o.prior.settle < 50)) ||
 				(!o.jump && (a.jump != manual.jump || o.prior.release)) ||
 				(!o.twice && o.prior.release == 3) ||
@@ -910,6 +918,14 @@ public:
 					returning = true;
 				}
 			}
+		}
+		// Last-line invariant: never send an incompatible plan, even if a
+		// future planner branch bypasses the candidate filters.
+		if(o.manualHookPriority && !avoid::KeepsManualHook(d.choice, manual))
+		{
+			d.choice = {manual};
+			d.index = 0;
+			d.best = d.baseline;
 		}
 		m_Sim.Clear();
 		m_Drawing = true;

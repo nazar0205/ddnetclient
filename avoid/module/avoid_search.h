@@ -51,6 +51,14 @@ inline Action At(const Candidate &p, int t)
 	}
 	return a;
 }
+// A held manual hook must never be released, re-fired or re-aimed by
+// the planner, even after the first tick of a multi-stage candidate.
+inline bool KeepsManualHook(const Candidate &p, Action manual)
+{
+	return !manual.hook || (p.action.hook == manual.hook &&
+		p.action.x == manual.x && p.action.y == manual.y &&
+		p.drop == 51 && p.refire == 51 && p.detach == 51 && p.third == 51);
+}
 inline Candidate Shift(Candidate p)
 {
 	p.action = At(p, 1);
@@ -89,6 +97,7 @@ struct Options
 	bool move = true, jump = true, hook = true, aim = true;
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
+	bool manualHookPriority = false;
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
@@ -132,7 +141,9 @@ struct CandidateList
 inline CandidateList Generate(Action a, const Options &o)
 {
 	CandidateList list;
-	auto add = [&](Candidate p) { list.add(p, o.horizon); };
+	auto add = [&](Candidate p) {
+		if(!o.manualHookPriority || KeepsManualHook(p, a)) list.add(p, o.horizon);
+	};
 	add({a});
 	if(o.reuse) add(o.prior);
 	if(o.lock && o.attached && !a.hook && o.hook && !o.combo)
@@ -479,6 +490,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	int bestScore = -1000000;
 	auto run = [&](int i) {
 		const Candidate p = list.data[i];
+		if(o.manualHookPriority && !KeepsManualHook(p, manual)) return;
 		const Outcome v = eval(p, i, o.horizon);
 		++r.simulations;
 		if(v.discarded) { if(!o.constrained) --r.simulations; return; }
@@ -571,6 +583,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	}
 	for(int i = direct; i < seed && room(); ++i) run(i);
 	auto expand = [&](Candidate p) {
+		if(o.manualHookPriority && !KeepsManualHook(p, manual)) return;
 		if(room() && list.add(p, o.horizon)) run(list.size - 1);
 	};
 	for(int round = 0; round < (wide ? 6 : o.emergency ? 3 : 2) && room(); ++round)
