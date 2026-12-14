@@ -12,22 +12,51 @@ class CAirHold
 	using Clock=std::chrono::steady_clock;
 	CGameWorld m_Sim;
 	vec2 m_Goal=vec2(0,0);
-	int m_Id=-1,m_Tick=-1;
+	int m_Id=-1,m_Tick=-1,m_ManualDir=0,m_ClimbDir=0;
+	float m_ClimbUntilX=0.f;
 	avoid::Action m_Action{};
 	bool m_Active=false,m_Valid=false;
 	const char *m_Status="HOLD OFF";
+	static bool Hazard(CCollision &map,vec2 pos)
+	{
+		for(float x:{-13.f,13.f})for(float y:{-13.f,13.f})
+		{
+			const int idx=map.GetPureMapIndex(pos+vec2(x,y));
+			for(int tile:{map.GetTileIndex(idx),map.GetFrontTileIndex(idx)})
+				if(tile==TILE_FREEZE||tile==TILE_DFREEZE||tile==TILE_LFREEZE||tile==TILE_DEATH)return true;
+		}
+		return false;
+	}
+	static bool Clear(CCollision &map,vec2 pos)
+	{
+		return pos.x>=16.f && pos.y>=16.f &&
+			pos.x<map.GetWidth()*32.f-16.f && pos.y<map.GetHeight()*32.f-16.f &&
+			!map.TestBox(pos,CCharacterCore::PhysicalSizeVec2()) && !Hazard(map,pos);
+	}
+	// Find the first accessible height above a forward obstruction.
+	// This is a geometric hint; every outgoing action still needs a
+	// completed physics rollout, so an unreachable ledge is not a teleport.
+	static bool ClimbGoal(CCollision &map,vec2 pos,int dir,float &height)
+	{
+		if(!dir)return false;
+		const vec2 ahead(dir*48.f,0.f);
+		if(Clear(map,pos+ahead*0.5f) && Clear(map,pos+ahead))return false;
+		for(int lift=16;lift<=192;lift+=16)
+		{
+			const vec2 upper=pos-vec2(0.f,(float)lift);
+			if(!Clear(map,upper))break;
+			if(Clear(map,upper+ahead*0.5f) && Clear(map,upper+ahead) &&
+				Clear(map,upper+vec2(dir*80.f,0.f)))
+			{height=upper.y;return true;}
+		}
+		return false;
+	}
 	static bool Unsafe(CCharacter &p)
 	{
 		const auto *k=p.Core();
 		if(p.m_FreezeTime || k->m_DeepFrozen || k->m_LiveFrozen || k->m_IsInFreeze ||
 			p.GameLayerClipped(k->m_Pos))return true;
-		for(float x:{-9.f,9.f})for(float y:{-9.f,9.f})
-		{
-			const int idx=p.Collision()->GetPureMapIndex(k->m_Pos+vec2(x,y));
-			for(int tile:{p.Collision()->GetTileIndex(idx),p.Collision()->GetFrontTileIndex(idx)})
-				if(tile==TILE_FREEZE||tile==TILE_DFREEZE||tile==TILE_LFREEZE||tile==TILE_DEATH)return true;
-		}
-		return false;
+		return Hazard(*p.Collision(),k->m_Pos);
 	}
 	static void Write(CNetObj_PlayerInput &in,avoid::Action a)
 	{
@@ -46,6 +75,11 @@ class CAirHold
 		cfg.m_PredictFreeze=1;
 		float total=0.f;
 		bool attached=false;
+		const float speed=(float)g_Config.m_ClAvoidAirHoldMoveSpeed;
+		const bool travel=m_ManualDir!=0;
+		const auto initial=m_Sim.GetCharacterById(id);
+		if(!initial)return false;
+		const vec2 start=initial->Core()->m_Pos;
 		for(int t=0;t<horizon;++t)
 		{
 			if(Clock::now()>=deadline)return false;
@@ -62,19 +96,30 @@ class CAirHold
 			{score=1e20f;return true;}
 			const auto *k=p->Core();
 			attached|=k->m_HookState==HOOK_GRABBED;
-			const float error=distance(k->m_Pos,m_Goal);
-			total+=std::max(0.f,error-g_Config.m_ClAvoidAirHoldTolerance)*0.45f+
-				length(k->m_Vel)*0.25f;
+			const float yerr=std::abs(k->m_Pos.y-m_Goal.y);
+			// Horizontal target follows the requested direction while the
+			// saved vertical line remains fixed until a climb is selected.
+			const float desiredX=travel?start.x+m_ManualDir*speed*(t+1):m_Goal.x;
+			const float xerr=std::abs(k->m_Pos.x-desiredX);
+			const float vxerr=std::abs(k->m_Vel.x-(travel?m_ManualDir*speed:0.f));
+			const float tol=(float)g_Config.m_ClAvoidAirHoldTolerance;
+			total+=std::max(0.f,yerr-tol)*0.9f+xerr*0.35f+
+				std::abs(k->m_Vel.y)*0.4f+vxerr*0.2f;
 			if(t==horizon-1)
-				total+=error*2.f+length(k->m_Vel)*3.f;
+				total+=yerr*3.f+xerr*1.1f+std::abs(k->m_Vel.y)*2.f+vxerr;
+			if(travel && m_ClimbDir && k->m_Pos.y>m_Goal.y+tol)
+				total+=std::max(0.f,k->m_Vel.y)*1.5f;
 		}
 		score=total+(attached?0.f:12.f);
 		return true;
 	}
 public:
-	void Reset(){m_Sim.Clear();m_Active=m_Valid=false;m_Id=m_Tick=-1;m_Status="HOLD OFF";}
+	void Reset(){m_Sim.Clear();m_Active=m_Valid=false;m_Id=m_Tick=-1;m_ManualDir=m_ClimbDir=0;m_ClimbUntilX=0.f;m_Status="HOLD OFF";}
 	const char *Status()const{return m_Status;}
-	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,bool eligible)
+	vec2 Goal()const{return m_Goal;}
+	bool Active()const{return m_Active;}
+	bool Climbing()const{return m_ClimbDir!=0;}
+	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,bool eligible,int manualDir=0)
 	{
 		if(!enabled){if(m_Active)Reset();return false;}
 		auto *p=world.GetCharacterById(id);
@@ -85,25 +130,51 @@ public:
 			Reset();m_Active=true;m_Id=id;m_Goal=k->m_Pos;
 		}
 		if(!eligible){m_Valid=false;m_Tick=-1;m_Status="HOLD: paused";return false;}
-		if(distance(k->m_Pos,m_Goal)>384.f){m_Valid=false;m_Status="HOLD: out of reach";return false;}
 		const int tick=world.GameTick();
-		if(tick==m_Tick)
+		manualDir=std::clamp(manualDir,-1,1);
+		if(tick==m_Tick && manualDir==m_ManualDir)
 		{
 			if(m_Valid)Write(in,m_Action);
 			return m_Valid;
 		}
-		m_Tick=tick;m_Valid=false;
-		const auto deadline=Clock::now()+std::chrono::microseconds(2500);
-		const float reach=std::clamp((float)world.GetTuning(p->GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const auto pos=k->m_Pos;
+		const int previousDir=m_ManualDir;
+		m_ManualDir=manualDir;
+		m_Tick=tick;m_Valid=false;
+		if(manualDir)
+		{
+			m_Goal.x=pos.x+manualDir*48.f;
+			if(m_ClimbDir && (m_ClimbDir!=manualDir ||
+				(pos.x-m_ClimbUntilX)*m_ClimbDir>=0.f))m_ClimbDir=0;
+			if(g_Config.m_ClAvoidAirHoldClimb && !m_ClimbDir)
+			{
+				float height=pos.y;
+				if(ClimbGoal(*world.Collision(),pos,manualDir,height))
+				{
+					m_Goal.y=std::min(m_Goal.y,height);
+					m_ClimbDir=manualDir;m_ClimbUntilX=pos.x+manualDir*96.f;
+				}
+			}
+		}
+		else if(previousDir)
+		{
+			// Releasing left/right captures a new horizontal hold point,
+			// without recapturing the vertical line.
+			m_Goal.x=pos.x;m_ClimbDir=0;
+		}
+		if(std::abs(pos.y-m_Goal.y)>384.f)
+		{m_Status="HOLD: height out of reach";return false;}
+		const auto deadline=Clock::now()+std::chrono::microseconds(4000);
+		const float reach=std::clamp((float)world.GetTuning(p->GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const float error=m_Goal.x-pos.x;
-		const int steer=error-k->m_Vel.x*4.f>1.f?1:error-k->m_Vel.x*4.f<-1.f?-1:0;
-		std::array<vec2,5> anchors{};
+		const int steer=manualDir?manualDir:error-k->m_Vel.x*4.f>1.f?1:error-k->m_Vel.x*4.f<-1.f?-1:0;
+		std::array<vec2,8> anchors{};
 		int n=0;
 		// Prefer a current terrain attachment. Never use players as anchors.
 		const bool wall=k->m_HookState==HOOK_GRABBED && k->HookedPlayer()<0;
 		if(wall)anchors[n++]=k->m_HookPos-pos;
-		for(float angle:{0.f,-0.25f,0.25f,-0.55f,0.55f,-0.9f,0.9f})
+		const float side=manualDir<0?-1.f:1.f;
+		for(float angle:{0.f,side*0.35f,side*0.7f,side*1.05f,-side*0.35f,-side*0.7f,-side*1.05f,side*1.25f})
 		{
 			if(n==(int)anchors.size() || Clock::now()>=deadline)break;
 			const vec2 dir(std::sin(angle),-std::cos(angle));
@@ -114,9 +185,9 @@ public:
 			if(length(aim)<1.f)continue;
 			anchors[n++]=aim;
 		}
-		if(!n){m_Status="HOLD: no anchor";return false;}
+		if(!n && !m_ClimbDir){m_Status="HOLD: no anchor";return false;}
 		float best=1e20f;
-		constexpr int horizon=12;
+		constexpr int horizon=14;
 		auto evaluate=[&](avoid::Candidate plan)
 		{
 			float score;
@@ -124,29 +195,49 @@ public:
 			if(score<best){best=score;m_Action=avoid::At(plan,0);m_Valid=true;}
 			return true;
 		};
-		// Evaluate release and braking before exploring timed hook pulses.
+		// Screen each distinct anchor with forward motion before using
+		// the remaining budget for pulse/brake/refire refinements.
 		avoid::Action base{steer,0,0,in.m_TargetX,in.m_TargetY};
 		evaluate({base});
+		if(m_ClimbDir)
+		{
+			avoid::Candidate jump{{steer,1,0,in.m_TargetX,in.m_TargetY}};
+			jump.release=1;
+			evaluate(jump);
+		}
+		for(int i=0;i<n && Clock::now()<deadline;++i)
+		{
+			if(wall && i>0)continue; // a held hook cannot change anchor
+			const auto aim=normalize(anchors[i])*400.f;
+			avoid::Candidate hold{{steer,0,1,(int)aim.x,(int)aim.y}};
+			if(!evaluate(hold))break;
+		}
 		for(int i=0;i<n && Clock::now()<deadline;++i)
 		{
 			const auto aim=normalize(anchors[i])*400.f;
+			if(g_Config.m_ClAvoidAirHoldRehook && k->m_HookState!=HOOK_IDLE && (!wall || i>0))
+			{
+				avoid::Candidate rehook{{steer,0,0,(int)aim.x,(int)aim.y}};
+				rehook.refire=2;rehook.aimX=(int)aim.x;rehook.aimY=(int)aim.y;
+				if(!evaluate(rehook))break;
+			}
+			if(wall && i>0)continue;
 			for(int dir:{steer,0,-steer})
 			{
 				avoid::Candidate hold{{dir,0,1,(int)aim.x,(int)aim.y}};
-				if(!evaluate(hold))break;
-				// Release partway through a rollout to counter upward pull.
 				hold.drop=3;
 				if(!evaluate(hold))break;
-				if(!wall && k->m_HookState!=HOOK_IDLE && g_Config.m_ClAvoidAirHoldRehook)
+				hold.drop=6;
+				if(!evaluate(hold))break;
+				if(m_ClimbDir)
 				{
-					hold.action.hook=0;hold.drop=51;hold.refire=2;
-					hold.aimX=(int)aim.x;hold.aimY=(int)aim.y;
+					hold.action.jump=1;hold.release=1;hold.drop=51;
 					if(!evaluate(hold))break;
 				}
 			}
 		}
 		m_Sim.Clear();
-		m_Status=m_Valid?"HOLD: stabilizing":"HOLD: no safe plan";
+		m_Status=m_Valid?(m_ClimbDir?"HOLD: climb":manualDir?"HOLD: glide":"HOLD: stabilizing"):"HOLD: no safe plan";
 		if(m_Valid)Write(in,m_Action);
 		return m_Valid;
 	}

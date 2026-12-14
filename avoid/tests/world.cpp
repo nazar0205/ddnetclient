@@ -322,10 +322,26 @@ int AvoidBench()
 		Require(!hold.Apply(f.w,0,in,false,true),"air hold disabled");
 		const auto before=f.w.GetCharacterById(0)->GetPos();
 		hold.Apply(f.w,0,in,true,true);
+		const float savedY=hold.Goal().y;
+		hold.Apply(f.w,0,in,true,true,1);
+		Require(hold.Active() && hold.Goal().x>before.x && hold.Goal().y==savedY,"hold moves horizontally without cancelling");
+		hold.Apply(f.w,0,in,true,true,-1);
+		Require(hold.Active() && hold.Goal().x<before.x && hold.Goal().y==savedY,"hold reverses on same tick");
+		hold.Apply(f.w,0,in,true,true,0);
+		Require(hold.Active() && hold.Goal().x==before.x,"hold stops at new horizontal point");
 		Require(f.w.GetCharacterById(0)->GetPos()==before,"air hold detached simulation");
 		Require(!hold.Apply(f.w,0,in,false,true),"air hold toggle off");
 		Require(!hold.Apply(f.w,-1,in,true,true),"air hold missing character");
-		std::puts("PASS air hold toggle and isolated world");
+		auto *local=f.w.GetCharacterById(0);
+		auto core=local->GetCore();
+		core.m_Pos=vec2(336.f,320.f);core.m_Vel=vec2(0,0);
+		local->SetCore(core);
+		for(int y=9;y<=11;++y)f.tiles[y*AvoidFixture::W+12].m_Index=TILE_SOLID;
+		g_Config.m_ClAvoidAirHoldClimb=1;
+		hold.Apply(f.w,0,in,true,true,1);
+		Require(hold.Active() && hold.Climbing() && hold.Goal().y<320.f,"hold raises target above a forward wall");
+		hold.Reset();
+		std::puts("PASS air hold glide, same-tick reversal, climb goal and isolated world");
 	}
 	// Opt-in priority holds actual outgoing input and preserves manual aim.
 	{
