@@ -1,3 +1,13 @@
+# Avoid Advanced v13.3 · сборка №20
+
+[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49218814403/artifacts/16720545594) · [Результаты физики](https://github.com/nazar0205/ddnetclient/actions/runs/49218814403/artifacts/16720157649) · [Все сравнения](COMPARISON.md)
+
+ARM64, org.ddnet.avoid, versionCode 10000020. Подпись v2 временная. Сохраните раскладку перед удалением прошлой версии. SHA-256 файла DDNetAvoid.apk `f3e4cd6559b9e644974d4ba5b05e27906e59d37a56371d5e7e9b849745699a76`.
+
+[Изменения v13.3](https://github.com/nazar0205/ddnetclient/compare/4ddf424a07fc3e091b5b3df16a8eec7b0e7ada84...69d94f788822bae93a7790de388b3bf131d3c03f) включают проверку обеих групп при отпускании встречных крюков, дополнительный сценарий смены направления при длительном затягивании с достаточным бюджетом, короткие поправки в обе стороны и проверяемый возврат на земле. На Android запуск и FPS не проверялись.
+
+---
+
 # Avoid Advanced · сборка №12
 
 [APK в архиве](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200/artifacts/16708498342) · [Результаты](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200/artifacts/16708767412) · [Сборка](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200)

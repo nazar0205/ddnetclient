@@ -2,7 +2,11 @@
 
 Экспериментальный клиент для своего сервера и площадок с разрешённой автоматизацией. По умолчанию Avoid выключен. Для обычной игры оставьте его выключенным.
 
-[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200/artifacts/16708498342) · [Сборка №12](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200) · [Результаты, ограничения и история](RESULTS.md)
+[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49218814403/artifacts/16720545594) · [v13.3 · сборка №20](https://github.com/nazar0205/ddnetclient/actions/runs/49218814403) · [Результаты, ограничения и история](RESULTS.md)
+
+[Сравнение по сценариям](COMPARISON.md) · [Код v13.3](https://github.com/nazar0205/ddnetclient/tree/69d94f788822bae93a7790de388b3bf131d3c03f)
+
+В Defense включите Anti Pull, Anti Drag и Multi Pull Defense. В Precision включите Position Hold, Micro Counter и Auto Return. Для возврата нужны Auto Move и Auto Brake. После отпускания крюка оставьте управление нейтральным. Движение, прыжок, крюк и выстрел отменяют возврат. Вблизи других игроков, при смене высоты и неопределённом прогнозе возврат может не выполняться.
 
 ## Установка с телефона
 
