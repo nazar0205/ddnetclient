@@ -40,7 +40,7 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
             options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
@@ -54,14 +54,14 @@ def install(replace, changes, mc):
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[5], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook"};
+	static CButtonContainer s_aTabs[6], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 5; ++i)
+	for(int i = 0; i < 6; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 5.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 6.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -118,6 +118,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
         menu += f'\t\t{col}.HSplitTop(29.0f, &Button, &{col});\n'
         menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
     menu += '\t}\n'
+    menu += '\telse if(s_Page == 5)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAutoHammer, "Auto Hammer 360");\n\t\tCheck(Left, g_Config.m_ClAvoidIgnoreFrozen, "Ignore Frozen");\n\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'
