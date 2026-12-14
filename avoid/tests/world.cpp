@@ -2,6 +2,7 @@
 #include <game/client/avoid/hammer.h>
 #include <game/client/avoid/hook_aim.h>
 #include <game/client/avoid/dummy_ai.h>
+#include <game/client/avoid/air_hold.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -305,6 +306,18 @@ int AvoidBench()
 	CheckHammer();
 	CheckHookAim();
 	CheckDummyAI();
+	{
+		AvoidFixture f(16);
+		CAirHold hold;
+		auto in=f.manual;
+		Require(!hold.Apply(f.w,0,in,false,true),"air hold disabled");
+		const auto before=f.w.GetCharacterById(0)->GetPos();
+		hold.Apply(f.w,0,in,true,true);
+		Require(f.w.GetCharacterById(0)->GetPos()==before,"air hold detached simulation");
+		Require(!hold.Apply(f.w,0,in,false,true),"air hold toggle off");
+		Require(!hold.Apply(f.w,-1,in,true,true),"air hold missing character");
+		std::puts("PASS air hold toggle and isolated world");
+	}
 	// Opt-in priority holds actual outgoing input and preserves manual aim.
 	{
 #include "defaults.h"

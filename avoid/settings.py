@@ -40,7 +40,7 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV'), ('DummyMode', 0, 0, 2, 'Dummy AI Off Aggressive Guardian'), ('DummyFollow', 300, 100, 700, 'Guardian follow distance'), ('DummyRange', 800, 200, 2000, 'Dummy target range'), ('DummyHorizon', 14, 6, 24, 'Dummy prediction ticks'), ('DummyBudget', 3000, 500, 6000, 'Dummy search budget us'), ('DummyPower', 1, 0, 2, 'Combat power Normal Strong Extreme'), ('DummyAggression', 90, 0, 100, 'Combat aggression'), ('DummyCombatHorizon', 32, 6, 50, 'Combat prediction ticks'), ('DummyCombatPredict', 1, 0, 1, 'Combat reaction prediction'), ('DummyFreezeIntel', 1, 0, 1, 'Combat freeze intelligence'), ('DummyCombo', 1, 0, 1, 'Combat multi-stage plans'), ('DummyCounter', 1, 0, 1, 'Combat counter prediction'), ('DummyNavigation', 1, 0, 1, 'Combat local navigation'), ('DummyLearning', 1, 0, 1, 'Combat session adaptation'), ('DummyAdaptive', 1, 0, 1, 'Combat adaptive CPU budget')]
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV'), ('DummyMode', 0, 0, 2, 'Dummy AI Off Aggressive Guardian'), ('DummyFollow', 300, 100, 700, 'Guardian follow distance'), ('DummyRange', 800, 200, 2000, 'Dummy target range'), ('DummyHorizon', 14, 6, 24, 'Dummy prediction ticks'), ('DummyBudget', 3000, 500, 6000, 'Dummy search budget us'), ('DummyPower', 1, 0, 2, 'Combat power Normal Strong Extreme'), ('DummyAggression', 90, 0, 100, 'Combat aggression'), ('DummyCombatHorizon', 32, 6, 50, 'Combat prediction ticks'), ('DummyCombatPredict', 1, 0, 1, 'Combat reaction prediction'), ('DummyFreezeIntel', 1, 0, 1, 'Combat freeze intelligence'), ('DummyCombo', 1, 0, 1, 'Combat multi-stage plans'), ('DummyCounter', 1, 0, 1, 'Combat counter prediction'), ('DummyNavigation', 1, 0, 1, 'Combat local navigation'), ('DummyLearning', 1, 0, 1, 'Combat session adaptation'), ('DummyAdaptive', 1, 0, 1, 'Combat adaptive CPU budget'), ('AirHold', 0, 0, 1, 'Air Hold active'), ('AirHoldTolerance', 5, 1, 32, 'Air Hold tolerance'), ('AirHoldRehook', 1, 0, 1, 'Air Hold rehook')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
             options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1,
@@ -48,7 +48,7 @@ def install(replace, changes, mc):
     config = []
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
-        flags = 'CFGFLAG_CLIENT' if name == 'DummyMode' else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
+        flags = 'CFGFLAG_CLIENT' if name in ('DummyMode','AirHold') else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
         config.append(f'MACRO_CONFIG_INT(ClAvoid{name}, {cmd}, {default}, {low}, {high}, {flags}, "{desc}")')
     config.append('MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Guardian allowed exact names separated by commas")')
     anchor = 'MACRO_CONFIG_INT(UiSettingsPage, ui_settings_page, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Interface settings page")'
@@ -57,14 +57,14 @@ def install(replace, changes, mc):
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[8], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer", "Aim", "Dummy"};
+	static CButtonContainer s_aTabs[9], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer", "Aim", "Dummy", "Hold"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 8; ++i)
+	for(int i = 0; i < 9; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 8.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 9.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -133,6 +133,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
     for name, low, high, title in [('DummyAggression',0,100,'Aggression %'),('DummyCombatHorizon',6,50,'Combat ticks')]:
         menu += f'\t\tRight.HSplitTop(32.0f, &Button, &Right);\n\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
     menu += '\t}\n'
+    menu += '\telse if(s_Page == 8)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAirHoldRehook, "Auto Rehook");\n\t\tRight.HSplitTop(32.0f, &Button, &Right);\n\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoidAirHoldTolerance, &g_Config.m_ClAvoidAirHoldTolerance, &Button, "Position tolerance", 1, 32);\n\t\tLeft.HSplitTop(26.0f, &Button, &Left);\n\t\tUi()->DoLabel(&Button, "Use HOLD button in game", 12.0f, TEXTALIGN_ML);\n\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'
