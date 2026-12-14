@@ -326,7 +326,7 @@ static void BotBench()
 	g_Config.m_ClAvoidDummyPower=2;
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
-		int wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
+		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
 		for(int trial=0;trial<400;++trial)
 		{
 			AvoidFixture f(16);
@@ -345,7 +345,7 @@ static void BotBench()
 			std::array<bool,MAX_CLIENTS> allies{};
 			CNetObj_PlayerInput input{};
 			bool touched=false,hit=false,cross=false;
-			for(int tick=0;tick<24;++tick)
+			for(int tick=0;tick<(rescue?24:60);++tick)
 			{
 				input=bot.Step(f.w,1,0,mode,allies,input,0.016f);
 				self->OnDirectInput(&input);
@@ -356,12 +356,14 @@ static void BotBench()
 				cross|=target->GetPos().x>=704.f;
 				touched|=self->Core()->HookedPlayer()==target->GetCid() || f.w.m_AvoidHammerHit;
 				if(self->m_FreezeTime)break;
+				if(tick==23 && target->m_FreezeTime>0)++early;
 			}
 			hits+=hit;crossed+=cross;
 			contacts+=touched;
 			unsafe+=self->m_FreezeTime!=0;
 			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:target->m_FreezeTime>0);
 		}
+		if(mode==dummy_ai::Aggressive)std::printf("BOT aggressive24=%d/400\n",early);
 		std::printf("BOT hammer=%d reached_strip=%d\n",hits,crossed);
 		std::printf("BOT %s wins=%d/400 contacts=%d unsafe=%d\n",mode==dummy_ai::Guardian?"guardian":"aggressive",wins,contacts,unsafe);
 	}

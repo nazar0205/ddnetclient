@@ -225,6 +225,7 @@ class CDummyAI
 		float closestHazard=initialHazard;
 		int safeRescueTicks=0;
 		bool hooked=false;
+		float pushProgress=0.f;
 		for(int tick=0;tick<horizon;++tick)
 		{
 			if(Clock::now()>=deadline)return {};
@@ -238,6 +239,9 @@ class CDummyAI
 				if(!enemy && combat)enemy=target;
 				if(enemy && !Allied(enemy->GetCid()))React(*enemy,*self,reaction,tick);
 			}
+			if(combat && target && a.hook && freezeIntel && tick>0 && dot(target->Core()->m_Vel,target->GetPos()-self->GetPos())>0.f &&
+				FreezeDistance(*m_Sim.Collision(),target->GetPos()+target->Core()->m_Vel*2.f)+3.f<FreezeDistance(*m_Sim.Collision(),target->GetPos()))
+				a.hook=0;
 			if(tick>0 && a.swing && target && !a.hook)a.aim=target->GetPos()-self->GetPos();
 			const int currentFire=tick==0?fire:self->AvoidFire();
 			auto in=Input(m_Sim,*self,target,a,currentFire,guardian,ownerId,rescue);
@@ -260,8 +264,13 @@ class CDummyAI
 				safetyCost+=std::max(0.f,80.f-FreezeDistance(*m_Sim.Collision(),self->GetPos()))*0.45f;
 				if(RiskSoon(m_Sim,*self,3))safetyCost+=180.f;
 			}
-			if(freezeIntel && tick%3==2)
-				closestHazard=std::min(closestHazard,FreezeDistance(*m_Sim.Collision(),target->GetPos()));
+			if(freezeIntel && target && tick%3==2)
+			{
+				const float remaining=FreezeDistance(*m_Sim.Collision(),target->GetPos());
+				pushProgress+=std::clamp(initialHazard-remaining,-64.f,64.f);
+				closestHazard=std::min(closestHazard,remaining);
+			}
+			
 			if(target && !guardian && Frozen(*target) && !initialFrozen)reward=std::max(reward,3000.f+20.f*(horizon-tick));
 			if(target && guardian && rescue)
 			{
@@ -292,13 +301,13 @@ class CDummyAI
 				{
 					const float finalHazard=FreezeDistance(*m_Sim.Collision(),dest);
 					// Keep a good push even if the target passes through a narrow strip.
-					score+=(initialHazard-closestHazard)*2.f;
+					score+=(initialHazard-closestHazard)*2.f+pushProgress*9.f/horizon;
 					const float coast=FreezeDistance(*m_Sim.Collision(),dest+target->Core()->m_Vel*3.f);
 					score+=std::clamp(finalHazard-coast,-40.f,40.f)*2.f;
 					score+=(initialHazard-finalHazard)*(3.f+3.f*aggression)-finalHazard;
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
-				score+=hooked?30.f:0.f;
+				if(hooked && !freezeIntel)score+=30.f;
 				// Favor controllable positions, especially when aggression is low.
 				score-=std::max(0.f,64.f-FreezeDistance(*m_Sim.Collision(),pos))*(1.4f-aggression*0.7f);
 			}
@@ -413,6 +422,19 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					add(next,m_Combat.kind,m_Combat.third,m_Combat.finish-age);
 				else
 					add(next,m_Combat.kind,later,age<m_Combat.split?m_Combat.split-age:51);
+			}
+			if(target && !guardian && g_Config.m_ClAvoidDummyFreezeIntel && !nav && length(delta)>1.f)
+			{
+				const vec2 ahead=target->GetPos()+normalize(delta)*64.f;
+				const float gapToFreeze=FreezeDistance(*world.Collision(),target->GetPos());
+				if(FreezeDistance(*world.Collision(),ahead)<gapToFreeze)
+				{
+					// Keep the lane open after contact, without pulling the opponent back.
+					add({0,0,0,true,delta},2);
+					add({brake,0,0,true,delta},2);
+					if(g_Config.m_ClAvoidDummyCombo)
+						add({toward,0,0,true,delta},4,{0,0,0,false,delta},2);
+				}
 			}
 			if(stalled)
 			{
@@ -585,6 +607,9 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		}
 		Action a=At(m_Combat,std::max(0,tick-m_CombatTick));
 		if(!target){a.swing=false;a.hook=0;}
+		if(target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel && dot(target->Core()->m_Vel,delta)>0.f &&
+			FreezeDistance(*world.Collision(),target->GetPos()+target->Core()->m_Vel*2.f)+3.f<FreezeDistance(*world.Collision(),target->GetPos()))
+			a.hook=0;
 		if(!SafeHook(world,self,target,a,guardian,rescue))a.hook=0;
 		if(guardian && !rescue)a.swing=false;
 		// Re-aim a planned hammer swing at current target position.
