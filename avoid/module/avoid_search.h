@@ -72,6 +72,7 @@ struct Outcome
 	// hypothetical strikes or releases, even when both share a worst case.
 	int nominal = 0, passed = 0, totalTicks = 0;
 	bool settled = false, discarded = false;
+	int deviation = 0;
 	int future = 0; // risk beyond the scoring horizon, never extra survival ticks
 };
 struct Options
@@ -83,6 +84,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
+	bool micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
@@ -192,6 +194,29 @@ inline CandidateList Generate(Action a, const Options &o)
 		hold.action.y = o.anchors[0].y;
 		add(hold);
 		if(o.release) { hold.drop = 3; add(hold); }
+	}
+	// Keep the initial pull and release candidates before finer steering.
+	if(o.micro && o.brake && o.move && (o.edge || o.hold || o.drift))
+	{
+		const int direction = o.counter ? o.counter : o.brakeDir;
+		if(direction)
+		{
+			for(int ticks : {1, 2, 3})
+			{
+				Candidate pulse{a};
+				pulse.action.dir = direction;
+				pulse.turn = ticks;
+				add(pulse);
+				if(o.hold && o.hook && o.aim && !a.hook && o.count && o.release)
+				{
+					pulse.action.hook = 1;
+					pulse.action.x = o.anchors[0].x;
+					pulse.action.y = o.anchors[0].y;
+					pulse.drop = ticks + 1;
+					add(pulse);
+				}
+			}
+		}
 	}
 	// Delay a change of direction only when a fully replayed braking
 	// sequence remains viable. Do not spend emergency slots on deferral.
@@ -342,9 +367,10 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		// margin costs would otherwise reward running back across the map.
 		const bool stop = survives && o.edge && v.settled && !p.action.hook &&
 			!p.action.jump && !p.release && p.refire >= o.horizon && At(p, o.horizon-1).dir == 0;
-		const int preference = stop ? 3000 + (p.action.dir == manual.dir ? 400 : p.action.dir == 0 ? 200 : 0) : 0;
+		const int preference = stop ? 3000 + (o.target ? 0 : p.action.dir == manual.dir ? 400 : p.action.dir == 0 ? 200 : 0) : 0;
+		const int displacement = survives && v.future < 6000 ? std::clamp(v.deviation, 0, 2200) : 0;
 		const int futurePenalty = std::clamp(v.future, 0, 9000);
-		const int score = preference - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
+		const int score = preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};

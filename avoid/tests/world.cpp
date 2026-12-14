@@ -109,9 +109,16 @@ public:
 		case 27: case 28: case 29: hammer=true; Row(15, TILE_FREEZE); break;
 		case 30: Column(9, TILE_FREEZE); manual.m_Direction=-1; duration=80; break;
 		case 31: Row(16, TILE_FREEZE); manual.m_Direction=1; duration=60; break;
+		case 32: case 33: case 34:
+			Column(11, TILE_FREEZE); manual.m_Direction = 1; duration = 80;
+			g_Config.m_ClAvoidEdgeDistance = which == 32 ? 8 : which == 33 ? 12 : 1;
+			break;
+		case 35: Column(11, TILE_FREEZE); vx = 7; duration=60; break;
+		case 36: Column(9, TILE_FREEZE); vx = -7; duration=60; break;
+		case 37: Column(11, TILE_FREEZE); duration=96; break;
 		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
-		auto *p = Spawn(0, which == 22 ? 347 : 336, y, vx, vy);
+		auto *p = Spawn(0, which == 22 ? 347 : which == 35 ? 347 : which == 36 ? 325 : 336, y, vx, vy);
 		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
 		if(which == 24)
 		{
@@ -126,7 +133,7 @@ public:
 			core.m_Jumped = 2; core.m_JumpedTotal = 1;
 			p->SetCore(core);
 		}
-		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26) Spawn(1, 600, y, 0, 0, true);
+		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26 || which == 37) Spawn(1, 600, y, 0, 0, true);
 		if(which == 7) Spawn(2, 253, y-35, -1, 0, true);
 		if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
@@ -175,7 +182,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -183,9 +190,9 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static bool baseline[32]{}, previousLost[32]{};
+		static bool baseline[38]{}, previousLost[38]{};
 		int lostWins=0;
-		for(int s = 0; s < 32; ++s)
+		for(int s = 0; s < 38; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -200,6 +207,7 @@ int AvoidBench()
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
 				auto in = f.manual;
+				if(s == 34 && n >= 12) in.m_Direction = -1;
 				if(s == 31 || s == 30) in.m_TargetY = (n*13)%17 - 8;
 				if(s == 16) in.m_Direction = (n/40)%2 ? 1 : -1;
 				auto &world = f.w;
@@ -223,6 +231,7 @@ int AvoidBench()
 						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
 				if(variant == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
 					std::printf("WORK %s %d %s\n", names[s], n, advanced.Performance());
+				if(s == 34 && n >= 12 && variant == 2) Require(!changed, "control return");
 				if(changed) ++changes;
 				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)
@@ -233,10 +242,10 @@ int AvoidBench()
 				}
 				world.m_AvoidHammerHit = false;
 				p->OnDirectInput(&sent);
-				if(s == 25 || s == 26)
+				if(s == 25 || s == 26 || s == 37)
 				{
 					auto pull = peer->AvoidInput();
-					pull.m_Hook = s == 25 || n < 13;
+					pull.m_Hook = s == 25 || n < (s == 37 ? 30 : 13);
 					pull.m_Direction = n < 12 ? 1 : 0;
 					peer->OnPredictedInput(&pull);
 				}
@@ -280,6 +289,8 @@ int AvoidBench()
 					Require(lost, "missing baseline hazard");
 			}
 			if(s >= 20) std::printf("EDGE %d %s maxX=%.2f endX=%.2f\n", variant, names[s], maxX, f.w.GetCharacterById(0)->Core()->m_Pos.x);
+			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
+			if(s == 33 && variant == 2) Require(!lost && maxX <= 342 && maxX >= 337, "target gap 12");
 			if(s == 23 && variant == 2)
 				Require(!lost && maxX >= 342 && f.w.GetCharacterById(0)->Core()->m_Pos.x >= 342, "edge approach and hold");
 			if(f.hammer) std::printf("HAMMER %d ticks_with_hit=%d\n", variant, hits);

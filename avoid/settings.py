@@ -10,6 +10,12 @@ FLAGS = [
      'AntiSpeedup', 'AntiDrag'],
     ['DrawPrediction', 'PerformanceHud']
 ]
+PRECISION = ['PositionHold', 'MicroBrake', 'AntiDrift', 'AntiOvershoot']
+PRECISION_SLIDERS = [
+    ('EdgeDistance', 1, 0, 32, 'Edge distance (units)'),
+    ('HoldStrength', 65, 0, 100, 'Hold strength %'),
+    ('MaxRetreat', 8, 0, 96, 'Max retreat (units)'),
+]
 SLIDERS = [
     ('Prediction', 20, 1, 50, 'Prediction (ticks)'),
     ('Sensitivity', 50, 0, 100, 'Sensitivity'),
@@ -23,8 +29,8 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS
-    for group in FLAGS:
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS
+    for group in FLAGS + [PRECISION]:
         for name in group:
             options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
     config = []
@@ -37,14 +43,14 @@ def install(replace, changes, mc):
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[3], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense"};
+	static CButtonContainer s_aTabs[4], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 3; ++i)
+	for(int i = 0; i < 4; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 3.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 4.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -85,6 +91,13 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
             col = 'Left' if j < 6 else 'Right'
             menu += f'		Check({col}, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
         menu += '	}\n'
+    menu += '\telse if(s_Page == 3)\n\t{\n'
+    for name in ['PrecisionEdge'] + PRECISION:
+        menu += f'\t\tCheck(Left, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
+    for name, _, low, high, title in PRECISION_SLIDERS:
+        menu += f'\t\tRight.HSplitTop(32.0f, &Button, &Right);\n'
+        menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
+    menu += '\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'

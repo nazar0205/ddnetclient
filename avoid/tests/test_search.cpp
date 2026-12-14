@@ -150,4 +150,18 @@ int main(){
   assert(calls<=cap && !d.index);
  }
  std::cout<<"PASS 750 horizon and plan budget combinations\n";
+ Options precision{};
+ precision.hold=precision.micro=true; precision.counter=-1; precision.cap=12;
+ d=Search({0,0,0,0,100},precision,[](Candidate p,int i,int h){
+  if(!i)return Outcome{3,true,1};
+  Outcome v{h,true,0};v.deviation=p.action.dir==-1 && p.turn==1?0:900;return v;
+ });
+ assert(d.index && d.choice.action.dir==-1 && !At(d.choice,1).dir);
+ std::cout<<"PASS position hold selects a verified one-tick correction\n";
+ d=Search(manual,precision,[](Candidate p,int,int h){
+  if(p.action.dir!=-1)return Outcome{2,true,1};
+  Outcome v{h,true,0};v.deviation=2200;return v;
+ });
+ assert(d.index && d.best.safe==20);
+ std::cout<<"PASS forced retreat takes priority over position hold\n";
 }

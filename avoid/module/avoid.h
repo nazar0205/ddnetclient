@@ -43,6 +43,8 @@ class CAvoid
 	CGameWorld m_Sim;
 	Path m_Base{}, m_Selected{}, m_Work{}, m_Worst{};
 	bool m_Danger = false, m_Verified = false, m_Drawing = false;
+	float m_HoldX = 0;
+	bool m_Holding = false;
 	int m_PullTicks = 0;
 	int m_LastId = -1, m_LastTick = -1;
 	Action m_Manual{};
@@ -412,7 +414,7 @@ public:
 	void Reset()
 	{
 		if(m_LastId < 0 && !m_Drawing) return;
-		m_HavePlan = m_Drawing = false;
+		m_Holding = m_HavePlan = m_Drawing = false;
 		m_LastId = -1;
 		m_Sim.Clear();
 		std::snprintf(m_Status, sizeof(m_Status), "Avoid | Idle");
@@ -569,8 +571,23 @@ public:
 		Scenario critical = Scenario::Hold;
 		int futureTicks = 0;
 		bool fullOnly = false;
+		// Track the last quiet position only for neutral horizontal input.
+		// Never carry it across a teleport, a tick gap or a manual departure.
+		const bool neutral = !manual.dir && !manual.jump && !manual.hook;
+		const bool stationary = local->IsGrounded() && std::abs(k->m_Vel.x) < 0.6f;
+		if(!next || !neutral || std::abs(k->m_Pos.x-m_HoldX) > 96.f ||
+			!g_Config.m_ClAvoidPositionHold) m_Holding = false;
+		if(neutral && g_Config.m_ClAvoidPositionHold &&
+			(!m_Holding || (stationary && !ctx.pulls && !ctx.impact)))
+		{
+			m_HoldX = k->m_Pos.x;
+			m_Holding = true;
+		}
+		bool holding = false, tracking = false, drift = false;
+		float goal = k->m_Pos.x;
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
+			int deviation = 0;
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
 			vec2 expected = k->m_Vel;
@@ -584,6 +601,31 @@ public:
 				{
 					v.discarded = true;
 					return v;
+				}
+				if(index && v.safe == horizon && (holding || tracking || drift) && m_Work.n > 1)
+				{
+					const float finish = m_Work.points[m_Work.n-1].x;
+					float peak = 0;
+					bool transfer = false;
+					for(int j = 1; j < m_Work.n; ++j)
+					{
+						transfer |= m_Work.gap[j];
+						peak = std::max(peak, std::abs(m_Work.points[j].x-goal));
+					}
+					if(!transfer)
+					{
+						const float error = std::abs(finish-goal);
+						const float extra = std::max(0.f, peak - g_Config.m_ClAvoidMaxRetreat);
+						float penalty = tracking ? 96.f*error :
+							holding ? (error*0.25f + peak*0.12f)*g_Config.m_ClAvoidHoldStrength : 0.f;
+						if(drift) penalty += 18.f*error;
+						if(g_Config.m_ClAvoidAntiOvershoot)
+						{
+							if(tracking) penalty += 180.f*std::max(0.f, (finish-goal)*manual.dir);
+							else if(holding) penalty += 0.4f*extra*g_Config.m_ClAvoidHoldStrength;
+						}
+						deviation = std::max(deviation, (int)std::min(2200.f, penalty));
+					}
 				}
 				allSettled &= v.settled;
 				uncertain |= v.uncertain;
@@ -603,6 +645,7 @@ public:
 			worst.uncertain |= uncertain;
 			worst.settled = allSettled;
 			worst.future = future;
+			worst.deviation = deviation;
 			if(count > 1 && worst.safe == horizon && !fullOnly)
 				worst.risk += combinedRisk / (4*count);
 			worst.nominal = nominal;
@@ -628,6 +671,37 @@ public:
 			options.edge = g_Config.m_ClAvoidPrecisionEdge && !ctx.impact && !ctx.pulls &&
 				manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
 				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
+			const bool precision = g_Config.m_ClAvoidPrecisionEdge && options.horizon >= 6 &&
+				!(cause & (Hammer | Speedup)) && ctx.hammer < 0;
+			holding = precision && m_Holding && (ctx.pulls || ctx.impact || (cause & Push)) &&
+				g_Config.m_ClAvoidHoldStrength > 0;
+			drift = precision && neutral && !ctx.pulls && !ctx.impact && !stationary &&
+				g_Config.m_ClAvoidAntiDrift && std::abs(k->m_Vel.x) > 0.6f;
+			if(holding) goal = m_HoldX;
+			options.hold = holding;
+			options.drift = drift;
+			options.micro = precision && g_Config.m_ClAvoidMicroBrake;
+			// A straight wall in the current row supplies an optional target.
+			// Collision and the actual movement still come from the full replay.
+			if(precision && manual.dir && !ctx.pulls && !ctx.impact && !manual.jump)
+			{
+				auto *map = source.Collision();
+				const int row = map->GetPureMapIndex(k->m_Pos) / map->GetWidth();
+				const int col = map->GetPureMapIndex(k->m_Pos) % map->GetWidth();
+				for(int j = 1; j <= 5; ++j)
+				{
+					const int x = col + j*manual.dir;
+					if(x < 0 || x >= map->GetWidth()) break;
+					const int at = row*map->GetWidth()+x;
+					const unsigned tile = Tile(map->GetTileIndex(at)) | Tile(map->GetFrontTileIndex(at));
+					if(!(tile & (Freeze | Deep | Live))) continue;
+					const float edge = (x + (manual.dir < 0 ? 1 : 0))*32.f;
+					const float target = edge - manual.dir*std::max(1, g_Config.m_ClAvoidEdgeDistance);
+					goal = k->m_Pos.x + manual.dir*std::max(0.f, (target-k->m_Pos.x)*manual.dir);
+					tracking = options.target = true;
+					break;
+				}
+			}
 			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) ||
 				((ctx.impact || ctx.hammer >= 0) && k->m_Vel.y < -2.f));
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
