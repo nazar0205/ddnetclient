@@ -190,6 +190,7 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
+		static float previousX[38]{};
 		static bool baseline[38]{}, previousLost[38]{};
 		int lostWins=0;
 		for(int s = 0; s < 38; ++s)
@@ -291,6 +292,13 @@ int AvoidBench()
 					Require(lost, "missing baseline hazard");
 			}
 			if(s >= 20) std::printf("EDGE %d %s maxX=%.2f endX=%.2f\n", variant, names[s], maxX, f.w.GetCharacterById(0)->Core()->m_Pos.x);
+			if(variant == 1) previousX[s] = f.w.GetCharacterById(0)->Core()->m_Pos.x;
+			if(variant == 2 && (s == 22 || s == 26 || s == 37))
+			{
+				const float initial = s == 22 ? 347.f : 336.f;
+				const float offset = std::abs(initial - f.w.GetCharacterById(0)->Core()->m_Pos.x);
+				if(offset > std::abs(initial-previousX[s])) ++lostWins;
+			}
 			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
 			if(s == 33 && variant == 2) Require(!lost && maxX <= 342 && maxX >= 337, "target gap 12");

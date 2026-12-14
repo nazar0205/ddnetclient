@@ -605,26 +605,25 @@ public:
 				if(index && v.safe == horizon && (holding || tracking || drift) && m_Work.n > 1)
 				{
 					const float finish = m_Work.points[m_Work.n-1].x;
-					float peak = 0, nearError = 0;
+					float peak = 0;
 					bool transfer = false;
 					for(int j = 1; j < m_Work.n; ++j)
 					{
 						transfer |= m_Work.gap[j];
-						const float offset = std::abs(m_Work.points[j].x-goal);
-						peak = std::max(peak, offset);
-						if(j <= 3) nearError += offset * (4-j) / 6.f;
+						peak = std::max(peak, std::abs(m_Work.points[j].x-goal));
 					}
 					if(!transfer)
 					{
 						const float error = std::abs(finish-goal);
 						const float extra = std::max(0.f, peak - g_Config.m_ClAvoidMaxRetreat);
 						float penalty = tracking ? 96.f*error :
-							holding ? (std::min(error, 80.f)*0.07f + std::min(peak, 80.f)*0.05f + nearError*0.65f)*g_Config.m_ClAvoidHoldStrength : 0.f;
+							holding ? (std::min(error, 64.f)*0.08f + std::min(peak, 64.f)*0.06f +
+								std::abs(m_Work.points[1].x-goal)*0.55f)*g_Config.m_ClAvoidHoldStrength : 0.f;
 						if(drift) penalty += 18.f*error;
 						if(g_Config.m_ClAvoidAntiOvershoot)
 						{
 							if(tracking) penalty += 180.f*std::max(0.f, (finish-goal)*manual.dir);
-							else if(holding) penalty += 0.12f*std::min(extra, 64.f)*g_Config.m_ClAvoidHoldStrength;
+							else if(holding) penalty += 0.1f*std::min(extra,64.f)*g_Config.m_ClAvoidHoldStrength;
 						}
 						deviation = std::max(deviation, (int)std::min(2200.f, penalty));
 					}
@@ -681,6 +680,9 @@ public:
 				g_Config.m_ClAvoidAntiDrift && std::abs(k->m_Vel.x) > 0.6f;
 			if(holding) goal = m_HoldX;
 			options.hold = holding;
+			options.balance = holding && ctx.pulls && k->m_HookState == HOOK_GRABBED &&
+				k->HookedPlayer() < 0 && (k->m_Pos.x-goal)*o.counter > 0.5f &&
+				k->m_Vel.x*o.counter > 0.f;
 			options.drift = drift;
 			options.micro = precision && g_Config.m_ClAvoidMicroBrake;
 			// A straight wall in the current row supplies an optional target.

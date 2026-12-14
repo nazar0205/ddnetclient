@@ -84,7 +84,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
-	bool micro = false, hold = false, drift = false, target = false;
+	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
@@ -147,6 +147,18 @@ inline CandidateList Generate(Action a, const Options &o)
 		if(o.move && o.counter) { drop.action.dir = o.counter; add(drop); }
 		if(o.brake && o.brakeDir) { drop.action.dir = o.brakeDir; add(drop); }
 	}
+	// Balance excess anchor tension with a short, fully simulated input.
+	// Keep the anchor through the pulse, including the peer-release trial.
+	if(o.balance && o.move && o.brake && o.micro && o.hook && o.counter && !a.hook)
+	{
+		Candidate trim{a};
+		trim.action.hook = 1;
+		trim.action.dir = -o.counter;
+		trim.turn = 1;
+		add(trim);
+		trim.turn = 2;
+		add(trim);
+	}
 	if(o.move && o.counter)
 	{
 		Candidate resist{a};
@@ -164,24 +176,6 @@ inline CandidateList Generate(Action a, const Options &o)
 			resist.action.x = o.anchors[0].x;
 			resist.action.y = o.anchors[0].y;
 			add(resist);
-		}
-	}
-	// Verify a brief coast before resuming the counter. Permanent neutral
-	// input alone often fails under pull even when one neutral tick is safe.
-	if(o.hold && o.micro && o.counter && o.move && o.brake)
-	{
-		Candidate coast{a};
-		coast.turn = 1;
-		coast.direction = o.counter;
-		add(coast);
-		if(o.hook && o.aim && !a.hook && o.count)
-		{
-			coast.action.hook = 1;
-			coast.action.x = o.anchors[0].x;
-			coast.action.y = o.anchors[0].y;
-			add(coast);
-			coast.turn = 2;
-			add(coast);
 		}
 	}
 	if(o.hook && o.aim && !a.hook && (o.strike || o.emergency) && o.count)
