@@ -548,11 +548,13 @@ public:
 		o.smart = g_Config.m_ClAvoidSmartHook;
 		o.rehook = g_Config.m_ClAvoidSmartRehook;
 		o.lock = g_Config.m_ClAvoidHookLock;
-		o.manualHookPriority = g_Config.m_ClAvoidManualHookPriority && manual.hook;
+		o.manualHookPriority = avoid::PlayerHookPriority(g_Config.m_ClAvoidManualHookPriority,
+			manual.hook, k->m_HookState == HOOK_GRABBED, k->HookedPlayer(), id) &&
+			source.GetCharacterById(k->HookedPlayer()) != nullptr;
 		if(o.manualHookPriority)
 		{
 			// Keep movement, braking and jumping available; remove all
-			// automatic hook actions while the user's input is held.
+			// automatic hook actions while the user holds a player attachment.
 			o.hook = o.aim = o.release = o.rehook = o.smart = false;
 		}
 		o.attached = k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;

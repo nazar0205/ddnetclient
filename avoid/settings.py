@@ -43,7 +43,8 @@ def install(replace, changes, mc):
     options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV'), ('DummyMode', 0, 0, 2, 'Dummy AI Off Aggressive Guardian'), ('DummyFollow', 300, 100, 700, 'Guardian follow distance'), ('DummyRange', 800, 200, 2000, 'Dummy target range'), ('DummyHorizon', 14, 6, 24, 'Dummy prediction ticks'), ('DummyBudget', 3000, 500, 6000, 'Dummy search budget us')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
-            options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1, label(name)))
+            options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1,
+                            'Preserve manual hook attached to another player only' if name == 'ManualHookPriority' else label(name)))
     config = []
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
@@ -114,7 +115,8 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
     menu += '\telse if(s_Page == 4)\n\t{\n'
     for j, name in enumerate(HOOK):
         col = 'Left' if j < 8 else 'Right'
-        menu += f'\t\tCheck({col}, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
+        title = 'Manual Hook Priority (Players)' if name == 'ManualHookPriority' else label(name)
+        menu += f'\t\tCheck({col}, g_Config.m_ClAvoid{name}, "{title}");\n'
     for j, (name, _, low, high, title) in enumerate(HOOK_SLIDERS):
         col = 'Left' if j == 0 else 'Right'
         menu += f'\t\t{col}.HSplitTop(29.0f, &Button, &{col});\n'

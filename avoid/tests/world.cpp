@@ -300,6 +300,17 @@ int AvoidBench()
 		for(int scenario : {0, 5, 6, 8, 24, 58})
 		{
 			AvoidFixture f(scenario);
+			auto *local=f.w.GetCharacterById(0);
+			const auto pos=local->GetPos();
+			auto *peer=f.Spawn(10,(int)pos.x+96,(int)pos.y,0,0);
+			auto core=local->GetCore();
+			core.m_HookState=HOOK_GRABBED;
+			core.m_HookPos=peer->GetPos();
+			core.m_HookDir=vec2(1,0);
+			core.SetHookedPlayer(10);
+			local->SetCore(core);
+			Require(avoid::PlayerHookPriority(true,1,local->Core()->m_HookState==HOOK_GRABBED,
+				local->Core()->HookedPlayer(),0),"player attachment activates priority");
 			CAvoid planner;
 			auto in=f.manual;
 			in.m_Hook=1;
@@ -309,7 +320,7 @@ int AvoidBench()
 				"manual hook priority preserves actual input");
 		}
 		g_Config.m_ClAvoidManualHookPriority=0;
-		std::puts("PASS manual hook priority in prediction world");
+		std::puts("PASS player-only hook priority in prediction world");
 	}
 	for(int variant = 0; variant < 3; ++variant)
 	{

@@ -51,7 +51,13 @@ inline Action At(const Candidate &p, int t)
 	}
 	return a;
 }
-// A held manual hook must never be released, re-fired or re-aimed by
+// Only an existing attachment to another player activates priority.
+// Ground anchors, flying hooks and released buttons use normal planning.
+inline bool PlayerHookPriority(bool enabled, int manualHook, bool grabbed, int hookedPlayer, int localId)
+{
+	return enabled && manualHook && grabbed && hookedPlayer >= 0 && hookedPlayer != localId;
+}
+// A protected manual hook must never be released, re-fired or re-aimed by
 // the planner, even after the first tick of a multi-stage candidate.
 inline bool KeepsManualHook(const Candidate &p, Action manual)
 {

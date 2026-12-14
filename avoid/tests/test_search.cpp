@@ -224,6 +224,13 @@ int main(){
  std::cout<<"PASS all manual fire aim coordinates preserved\n";
  // The priority is an invariant, not a score bonus. Even an emergency
  // that can only be solved by releasing must preserve the manual hook.
+ // Attachment state, not just the pressed button, selects the restriction.
+ assert(PlayerHookPriority(true,1,true,2,0));
+ assert(!PlayerHookPriority(false,1,true,2,0));
+ assert(!PlayerHookPriority(true,0,true,2,0));
+ assert(!PlayerHookPriority(true,1,true,-1,0));
+ assert(!PlayerHookPriority(true,1,false,2,0));
+ assert(!PlayerHookPriority(true,1,true,0,0));
  const Action held{1,0,1,80,-90};
  Options priority{};
  priority.manualHookPriority=true;
@@ -255,7 +262,7 @@ int main(){
   return !p.action.hook ? Outcome{h,true,0}:Outcome{0,true,1};
  });
  assert(!d.index && At(d.choice,0).hook==1);
- priority.manualHookPriority=false;
+ priority.manualHookPriority=PlayerHookPriority(true,held.hook,true,-1,0);
  priority.combo=priority.recast=false;priority.reuse=false;priority.cap=96;
  d=Search(held,priority,[](Candidate p,int,int h){
   return !p.action.hook?Outcome{h,true,0}:Outcome{0,true,1};
@@ -269,5 +276,5 @@ int main(){
   return p.action.hook?Outcome{h,true,0}:Outcome{0,true,1};
  });
  assert(d.index && At(d.choice,0).hook);
- std::cout<<"PASS manual hook priority: full plans, emergency, steering, jumping, release and toggle\n";
+ std::cout<<"PASS player-only hook priority: attachment state, full plans, emergency, steering, jumping, release and toggle\n";
 }
