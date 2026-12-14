@@ -14,6 +14,12 @@ int main()
 	assert(!Eligible(Guardian,0,0,1,false,false));
 	assert(!Eligible(Aggressive,0,0,1,true,false));
 	assert(Eligible(Aggressive,2,0,1,false,false));
+	assert(!Eligible(Aggressive,2,0,1,true,false));
+	assert(!Eligible(Hybrid,2,0,1,true,false));
+	assert(RescueEnabled(Hybrid,false) && RescueEnabled(Guardian,false));
+	assert(RescueEnabled(Aggressive,true) && !RescueEnabled(Aggressive,false));
+	assert(ProtectedHook(2,3,false,true));
+	assert(!ProtectedHook(2,2,true,true));
 	assert(!Eligible(Aggressive,2,0,1,false,true));
 	assert(FollowDirection(500,0,300)==1);
 	assert(FollowDirection(100,0,300)==-1);

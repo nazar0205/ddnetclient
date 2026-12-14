@@ -6,7 +6,7 @@
 
 namespace dummy_ai
 {
-enum Mode { Off=0, Aggressive=1, Guardian=2 };
+enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
 inline bool AllowedName(const char *list,const char *name)
 {
 	if(!name || !*name || !list)return false;
@@ -26,7 +26,15 @@ inline bool AllowedName(const char *list,const char *name)
 inline bool Eligible(int mode,int id,int owner,int self,bool allowed,bool frozen)
 {
 	if(id==self || mode==Off)return false;
-	return mode==Guardian ? (id==owner || allowed)&&frozen : id!=owner&&!frozen;
+	return mode==Guardian ? (id==owner || allowed)&&frozen : id!=owner&&!allowed&&!frozen;
+}
+inline bool RescueEnabled(int mode,bool enabled)
+{
+	return mode==Guardian || mode==Hybrid || (mode==Aggressive && enabled);
+}
+inline bool ProtectedHook(int hooked,int target,bool rescue,bool allied)
+{
+	return hooked>=0 && allied && !(rescue && hooked==target);
 }
 inline int FollowDirection(float delta,float vx,float desired)
 {
