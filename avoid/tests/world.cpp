@@ -203,7 +203,8 @@ int AvoidBench()
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
 			bool teleported = false;
 			int hits = 0;
-			float maxX = 0;
+			float maxX = 0, minX = f.w.GetCharacterById(0)->Core()->m_Pos.x;
+			int transitions = 0, reversals = 0, lastDir = 0;
 			CNetObj_PlayerInput sent = f.manual;
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
@@ -241,6 +242,12 @@ int AvoidBench()
 				{
 					jumps += in.m_Jump && !sent.m_Jump;
 					hooks += in.m_Hook && !sent.m_Hook;
+					transitions += sent.m_Direction != in.m_Direction;
+					if(in.m_Direction)
+					{
+						reversals += lastDir * in.m_Direction < 0;
+						lastDir = in.m_Direction;
+					}
 					sent = in;
 				}
 				world.m_AvoidHammerHit = false;
@@ -272,6 +279,7 @@ int AvoidBench()
 				++world.m_GameTick;
 				p->OnPredictedInput(&sent);
 				world.Tick();
+				minX = std::min(minX, p->Core()->m_Pos.x);
 				ground += !!(p->Core()->m_TriggeredEvents & COREEVENT_GROUND_JUMP);
 				air += !!(p->Core()->m_TriggeredEvents & COREEVENT_AIR_JUMP);
 				teleported |= world.m_AvoidTeleport;
@@ -310,6 +318,7 @@ int AvoidBench()
 			threats += baseline[s];
 			saves += baseline[s] && !lost;
 			regressions += !baseline[s] && lost;
+			std::printf("STEER %d %s minX=%.0f changes=%d reversals=%d finalX=%.0f\n", variant, names[s], minX, transitions, reversals, f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d ground=%d air=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks, ground, air);
 		}
 		std::printf("RESULT %d saved=%d/%d regressions=%d false=%d/%d\n", variant, saves, threats, regressions, falseActions, safeTicks);

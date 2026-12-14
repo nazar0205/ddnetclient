@@ -142,7 +142,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: da8afbef6e264425d3d03ac5096c5475c0624821
+        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || 'da8afbef6e264425d3d03ac5096c5475c0624821' }}
         path: previous
         persist-credentials: false
     - name: Prepare offline DDNet fixtures
@@ -153,6 +153,15 @@ jobs:
         bash avoid/prepare.sh upstream
     - name: Replay DDNet worlds with manual, previous and current controls
       run: bash avoid/tests/run-world.sh
+    - name: Repeat v12 comparison on the same runner
+      if: contains(github.event.head_commit.message, '[compare v12]')
+      working-directory: native
+      run: |
+        set -euo pipefail
+        for pass in 2 3 4 5; do
+          echo "REPEAT $pass" | tee -a ../results.txt
+          ./DDNet | tee -a ../results.txt | grep -E '^(RESULT|PERF|REGRESSION|EDGE [12] (edgePull|gap8|gap12))'
+        done
     - uses: actions/upload-artifact@v6
       if: always() && hashFiles('results.txt') != ''
       with:
