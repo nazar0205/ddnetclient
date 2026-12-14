@@ -145,6 +145,11 @@ jobs:
         ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || '3370c120c84349f5563d18f2294bc925aedcb928' }}
         path: previous
         persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: faec74d8c6095ec35044124eddb9dbc4ef9f0a84
+        path: baseline46
+        persist-credentials: false
     - name: Prepare offline DDNet fixtures
       run: |
         sudo apt-get update -y

@@ -181,7 +181,7 @@ public:
 		}
 		if(std::abs(pos.y-m_Goal.y)>384.f)
 		{m_Status="HOLD: height out of reach";return false;}
-		const auto deadline=Clock::now()+std::chrono::microseconds(4000);
+		const auto deadline=Clock::now()+std::chrono::microseconds(m_ClimbDir?2200:1500);
 		const float reach=std::clamp((float)world.GetTuning(p->GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const float error=m_Goal.x-pos.x;
 		const int steer=manualDir?manualDir:error-k->m_Vel.x*4.f>1.f?1:error-k->m_Vel.x*4.f<-1.f?-1:0;
@@ -259,7 +259,7 @@ public:
 				rehook.refire=2;rehook.aimX=(int)aim.x;rehook.aimY=(int)aim.y;
 				if(!evaluate(rehook))break;
 			}
-			if(wall && i>0)continue;
+			if((wall || k->m_HookState==HOOK_FLYING) && i>0)continue;
 			for(int dir:{steer,0,-steer})
 			{
 				avoid::Candidate hold{{dir,0,1,(int)aim.x,(int)aim.y}};

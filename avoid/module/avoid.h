@@ -579,7 +579,9 @@ public:
 		const int times[] = {1400, 3200, 6800, busy ? 1600 : (pressure ? 5200 : 2400), 10000};
 		const int maxRuns = g_Config.m_ClAvoidSimulationBudget;
 		ctx.limit = std::min(maxRuns, budgets[o.mode]);
-		const int us = std::min(g_Config.m_ClAvoidBudgetUs, times[o.mode]);
+		int us = std::min(g_Config.m_ClAvoidBudgetUs, times[o.mode]);
+		if(o.mode==3 && (g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidAirHold))
+			us=std::min(us,frame>0.0185f?1400:pressure?2600:1800);
 		ctx.deadline = start + std::chrono::microseconds(us);
 		const int depth[] = {8, 14, 22, busy ? 10 : 16, g_Config.m_ClAvoidPrediction};
 		o.horizon = g_Config.m_ClAvoidPrediction;

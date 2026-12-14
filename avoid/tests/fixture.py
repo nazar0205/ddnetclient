@@ -26,3 +26,9 @@ assert len(defaults) >= 30
 (root / 'bench.cpp').write_text((Path(__file__).parent / 'world.cpp').read_text())
 with (root / 'CMakeLists.txt').open('a') as out:
     out.write('\ntarget_sources(game-client PRIVATE bench.cpp)\n')
+
+# Baseline classes are compiled only into the offline benchmark.
+for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
+    source = (Path('baseline46/avoid/module') / (header + '.h')).read_text()
+    dest = root / 'src/game/client/avoid' / (header + '_46.h')
+    dest.write_text(source.replace('class ' + cls, 'class ' + cls + '46'))

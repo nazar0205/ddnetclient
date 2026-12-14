@@ -140,24 +140,48 @@ class CDummyAI
 		}
 		return false;
 	}
-	static float FreezeDistance(CCollision &map,vec2 p,vec2 *nearest=nullptr)
+	// Map tiles are immutable for the duration of a single planner call.
+	// Cache tile centers only. Compute the exact distance for each simulated position.
+	struct Neighborhood
 	{
-		const int w=map.GetWidth(),h=map.GetHeight();
+		int x=0,y=0,count=-1;
+		std::array<vec2,121> centers;
+	};
+	std::array<Neighborhood,32> m_Nearby{};
+	static float DistanceToFreeze(CCollision &map,vec2 p,vec2 *nearest,Neighborhood &area)
+	{
 		const int cx=(int)(p.x/32),cy=(int)(p.y/32);
-		float best=192.f*192.f;
-		for(int y=std::max(0,cy-5);y<=std::min(h-1,cy+5);++y)
-		for(int x=std::max(0,cx-5);x<=std::min(w-1,cx+5);++x)
+		if(area.count<0 || area.x!=cx || area.y!=cy)
 		{
-			const int idx=y*w+x;
-			if(!FreezeTile(map.GetTileIndex(idx))&&!FreezeTile(map.GetFrontTileIndex(idx)))continue;
-			const vec2 d=map.GetPos(idx)-p;
-			if(dot(d,d)<best)
+			area.x=cx;
+			area.y=cy;
+			area.count=0;
+			const int w=map.GetWidth(),h=map.GetHeight();
+			for(int y=std::max(0,cy-5);y<=std::min(h-1,cy+5);++y)
+			for(int x=std::max(0,cx-5);x<=std::min(w-1,cx+5);++x)
 			{
-				best=dot(d,d);
-				if(nearest)*nearest=map.GetPos(idx);
+				const int idx=y*w+x;
+				if(FreezeTile(map.GetTileIndex(idx)) || FreezeTile(map.GetFrontTileIndex(idx)))
+					area.centers[area.count++]=map.GetPos(idx);
+			}
+		}
+		float best=192.f*192.f;
+		for(int i=0;i<area.count;++i)
+		{
+			const vec2 d=area.centers[i]-p;
+			const float squared=dot(d,d);
+			if(squared<best)
+			{
+				best=squared;
+				if(nearest)*nearest=area.centers[i];
 			}
 		}
 		return std::sqrt(best);
+	}
+	float FreezeDistance(CCollision &map,vec2 p,vec2 *nearest=nullptr)
+	{
+		const unsigned key=unsigned(int(p.x/32))+11u*unsigned(int(p.y/32));
+		return DistanceToFreeze(map,p,nearest,m_Nearby[key%m_Nearby.size()]);
 	}
 	static vec2 Navigation(CCollision &map,vec2 start,vec2 goal)
 	{
@@ -417,13 +441,22 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		int ownerId,CNetObj_PlayerInput previous,float frame,int task,bool rescue,int threatId)
 	{
 		const int tick=world.GameTick(),id=self.GetCid(),targetId=target?target->GetCid():-1;
-		const bool busy=frame>0.025f,adaptive=g_Config.m_ClAvoidDummyAdaptive;
+		const bool adaptive=g_Config.m_ClAvoidDummyAdaptive;
+		const bool busy=frame>(adaptive?0.0185f:0.025f);
+		for(auto &area:m_Nearby)area.count=-1;
 		const int power=std::clamp(g_Config.m_ClAvoidDummyPower,0,2);
 		const bool guardian=task==dummy_ai::Guardian;
 		auto *threat=world.GetCharacterById(threatId);
 		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (RiskSoon(world,self,6) ||
 			(threat && (threat->Core()->HookedPlayer()==id || distance(threat->GetPos(),self.GetPos())<120.f)));
 		const bool returning=!guardian && target && NeedsReturn(*world.Collision(),*target);
+		if(!target && !danger && threatId<0 && self.Core()->m_HookState==HOOK_IDLE &&
+			length(self.Core()->m_Vel)<0.1f && !RiskSoon(world,self,12))
+		{
+			m_CombatTick=m_ObserveTick=m_LastTarget=-1;
+			m_Status="GUARD";
+			return Input(world,self,nullptr,Action{},previous.m_Fire,false,ownerId);
+		}
 		const int interval=(returning || danger || rescue || (target && distance(self.GetPos(),target->GetPos())<80.f))?1:adaptive&&busy?3:power==2?1:2;
 		const auto pos=self.GetPos();
 		const vec2 delta=target?target->GetPos()-pos:vec2(0,-1);
@@ -446,11 +479,18 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		if(m_CombatTick<0 || tick<m_CombatTick || tick-m_CombatTick>=interval ||
 			m_LastTarget!=targetId || m_LastMode!=task || m_LastRescue!=rescue || m_LastThreat!=threatId || m_LastDanger!=danger || m_CombatPower!=power)
 		{
-			const int budget=std::clamp(g_Config.m_ClAvoidDummyBudget,500,6000);
+			int budget=std::clamp(g_Config.m_ClAvoidDummyBudget,500,6000);
+			if(adaptive)
+			{
+				const bool urgent=danger || rescue || returning;
+				const int ceiling=busy?(urgent?1150:800):(urgent?1850:1450);
+				budget=std::min(budget,ceiling);
+			}
 			const auto start=Clock::now();
-			const auto deadline=start+std::chrono::microseconds(adaptive&&busy?budget/2:budget);
+			const auto deadline=start+std::chrono::microseconds(budget);
 			const auto seedDeadline=start+(deadline-start)*45/100;
-			const int horizon=dummy_ai::CombatHorizon(guardian?g_Config.m_ClAvoidDummyHorizon:g_Config.m_ClAvoidDummyCombatHorizon,power,busy,adaptive);
+			int horizon=dummy_ai::CombatHorizon(guardian?g_Config.m_ClAvoidDummyHorizon:g_Config.m_ClAvoidDummyCombatHorizon,power,busy,adaptive);
+			if(adaptive && !busy)horizon=std::min(horizon,frame>0.013f?32:24);
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
@@ -630,7 +670,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				add({self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0,0,0,false,lead},0);
 			struct Ranked {int index=-1;float score=-1e30f;};
 			std::array<Ranked,16> top{};
-			const int seedLimit=power==0?8:power==1?16:24;
+			const int seedLimit=power==0?8:adaptive && busy?10:power==1?16:24;
 			int completed=0,escapeIndex=-1;
 			float escapeScore=-1e30f;
 			for(int i=0;i<n && i<seedLimit;++i)
@@ -658,7 +698,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				{
 					if(split>=shortH || Clock::now()>=branchDeadline)break;
 					const auto parents=top;
-					for(int j=0;j<(power==2?16:4);++j)
+					for(int j=0;j<(power==2?(adaptive?6:16):4);++j)
 					{
 						if(parents[j].index<0 || Clock::now()>=branchDeadline)break;
 						const auto parent=candidates[parents[j].index];
@@ -670,6 +710,9 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 						for(const auto &move:{release,engage})
 						{
 							if(n>=(int)candidates.size() || Clock::now()>=branchDeadline)break;
+							if(!move.jump && !prefix.jump && prefix.dir==move.dir && prefix.hook==move.hook &&
+								prefix.swing==move.swing && (!(move.hook || move.swing) || prefix.aim==move.aim))
+								continue;
 							CombatPlan child=parent;
 							if(!child.Append(split,move))continue;
 							const auto result=Trial(world,id,targetId,ownerId,task,rescue,child.first,
@@ -763,10 +806,11 @@ public:
 			if(mode==dummy_ai::Guardian && id==ownerId)rank-=range+1.f;
 			if(mode==dummy_ai::Aggressive)
 			{
+				Neighborhood area;
 				const auto future=p->GetPos()+p->Core()->m_Vel*4.f;
 				const float closing=distance(self->GetPos()+self->Core()->m_Vel*4.f,future);
 				const float hazard=g_Config.m_ClAvoidDummyFreezeIntel?
-					std::min(FreezeDistance(*world.Collision(),p->GetPos()),FreezeDistance(*world.Collision(),future)):0.f;
+					std::min(DistanceToFreeze(*world.Collision(),p->GetPos(),nullptr,area),DistanceToFreeze(*world.Collision(),future,nullptr,area)):0.f;
 				rank=dummy_ai::TargetRank(d,closing,hazard,blocked,id==current);
 				if(p->m_FreezeTime>0)rank-=120.f+std::max(0,50-p->m_FreezeTime)*2.f;
 			}

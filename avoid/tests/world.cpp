@@ -3,6 +3,8 @@
 #include <game/client/avoid/hook_aim.h>
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
+#include <game/client/avoid/dummy_ai_46.h>
+#include <game/client/avoid/air_hold_46.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -431,14 +433,24 @@ static void MovingBench()
 	}
 }
 
-static void BotBench()
+template<class Bot,class Hold>
+static void BotBench(const char *version)
 {
 	g_Config.m_ClAvoidDummyCombo=1;
 	g_Config.m_ClAvoidDummyRange=800;
 	g_Config.m_ClAvoidDummyBudget=3000;
 	g_Config.m_ClAvoidDummyPower=2;
-	TimerBench();
-	MovingBench();
+	std::printf("BOT version=%s\n",version);
+	using Clock=std::chrono::steady_clock;
+	std::vector<double> samples;
+	auto report=[&](const char *name){
+		std::sort(samples.begin(),samples.end());
+		double sum=0;
+		for(double us:samples)sum+=us;
+		const size_t n=samples.size();
+		std::printf("COST %s %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n",version,name,n,sum/n,samples[(n*95-1)/100],samples[(n*99-1)/100]);
+		samples.clear();
+	};
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
 		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
@@ -456,13 +468,15 @@ static void BotBench()
 			f.w.m_AvoidTargetId=target->GetCid();
 			f.w.m_LocalClientId=1;
 			self->m_IsLocal=true;
-			CDummyAI bot;
+			Bot bot;
 			std::array<bool,MAX_CLIENTS> allies{};
 			CNetObj_PlayerInput input{};
 			bool touched=false,hit=false,cross=false;
 			for(int tick=0;tick<(rescue?24:60);++tick)
 			{
+				const auto start=Clock::now();
 				input=bot.Step(f.w,1,0,mode,allies,input,0.016f);
+				samples.push_back(std::chrono::duration<double,std::micro>(Clock::now()-start).count());
 				self->OnDirectInput(&input);
 				++f.w.m_GameTick;
 				self->OnPredictedInput(&input);
@@ -478,6 +492,7 @@ static void BotBench()
 			unsafe+=self->m_FreezeTime!=0;
 			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:target->m_FreezeTime>0);
 		}
+		report(mode==dummy_ai::Aggressive?"attack":"rescue");
 		if(mode==dummy_ai::Aggressive)std::printf("BOT aggressive24=%d/400\n",early);
 		std::printf("BOT hammer=%d reached_strip=%d\n",hits,crossed);
 		std::printf("BOT %s wins=%d/400 contacts=%d unsafe=%d\n",mode==dummy_ai::Guardian?"guardian":"aggressive",wins,contacts,unsafe);
@@ -494,11 +509,13 @@ static void BotBench()
 		core.m_Vel=vec2(trial/20-5.f,3.f);
 		p->SetCore(core);
 		const float height=core.m_Pos.y;
-		CAirHold hold;
+		Hold hold;
 		for(int tick=0;tick<24;++tick)
 		{
 			auto input=f.manual;
+			const auto start=Clock::now();
 			hold.Apply(f.w,0,input,true,true);
+			samples.push_back(std::chrono::duration<double,std::micro>(Clock::now()-start).count());
 			p->OnDirectInput(&input);
 			++f.w.m_GameTick;
 			p->OnPredictedInput(&input);
@@ -508,6 +525,7 @@ static void BotBench()
 		error+=drift;
 		near+=drift<=16.f;
 	}
+	report("hold");
 	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
 }
 
@@ -764,6 +782,10 @@ int AvoidBench()
 		}
 		if(variant == 2) Require(saves >= 51 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
-	BotBench();
+	g_Config.m_ClAvoidDummyAdaptive=1;
+	BotBench<CDummyAI46,CAirHold46>("46");
+	BotBench<CDummyAI,CAirHold>("current");
+	TimerBench();
+	MovingBench();
 	return 0;
 }
