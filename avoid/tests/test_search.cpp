@@ -81,4 +81,16 @@ int main(){
  });
  assert(d.index && d.choice.action.dir==-1);
  std::cout<<"PASS pull defense before lateral drift\n";
+ edge={};
+ edge.edge=true;
+ edge.emergency=true;
+ edge.cap=4;
+ d=Search(manual,edge,[](Candidate p,int,int h){
+  if(At(p,h-1).dir==1)return Outcome{3,true,1};
+  Outcome v{h,true,0,p.action.dir==1 ? 180 : 0};
+  v.settled=true;
+  return v;
+ });
+ assert(d.index && d.choice.turn==1 && Same(d.choice.action,manual));
+ std::cout<<"PASS prefer verified ground stop to retreat near edge\n";
 }

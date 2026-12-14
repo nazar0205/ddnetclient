@@ -59,6 +59,7 @@ struct Outcome
 	// In peer trials keep the unmodified-input outcome separate from
 	// hypothetical strikes or releases, even when both share a worst case.
 	int nominal = 0, passed = 0, totalTicks = 0;
+	bool settled = false;
 };
 struct Options
 {
@@ -67,7 +68,7 @@ struct Options
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
 	int counter = 0;
-	bool lifting = false, strike = false;
+	bool lifting = false, strike = false, edge = false;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
 	std::array<Action, 10> anchors{};
@@ -138,7 +139,13 @@ inline CandidateList Generate(Action a, const Options &o)
 	}
 	// Delay a change of direction only when a fully replayed braking
 	// sequence remains viable. Do not spend emergency slots on deferral.
-	if(!o.emergency && o.move && a.dir && o.horizon >= 6)
+	if(o.edge && o.move)
+	{
+		Candidate stop{a};
+		stop.action.dir = 0;
+		add(stop);
+	}
+	if((!o.emergency || o.edge) && o.move && a.dir && o.horizon >= 6)
 	{
 		Candidate coast{a};
 		coast.turn = 1;
@@ -268,7 +275,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 			if(o.prior.action.dir * p.action.dir < 0) cost += 2;
 		}
 		const bool survives = v.safe >= o.horizon && !v.reasons;
-		const int score = (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
+		// A verified ground stop can remain close to the wall even when
+		// margin costs would otherwise reward running back across the map.
+		const bool stop = survives && o.edge && v.settled && !p.action.hook &&
+			!p.action.jump && !p.release && p.refire >= o.horizon && At(p, o.horizon-1).dir == 0;
+		const int preference = stop ? 3000 + (p.action.dir == manual.dir ? 400 : p.action.dir == 0 ? 200 : 0) : 0;
+		const int score = preference + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};

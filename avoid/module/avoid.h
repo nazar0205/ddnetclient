@@ -326,7 +326,10 @@ class CAvoid
 					int tail = risk + peak/3 + (!grounded ? 9 : 0) + (spent ? 14 : 0);
 					if(momentum && !grounded) tail += (int)std::min(80.f, length(k->m_Vel));
 					if(k->m_HookState == HOOK_RETRACTED) tail += 8;
-					return {horizon, true, 0, tail, unknown || risk > 40};
+					Result result{horizon, true, 0, tail, unknown || risk > 40};
+					result.settled = grounded && std::abs(k->m_Vel.x) < 0.6f &&
+						!unknown && !(causes & (Pull | Hammer | Push | Speedup));
+					return result;
 				}
 			}
 		}
@@ -535,6 +538,9 @@ public:
 		auto prepare = [&](avoid::Options &options, Result base) {
 			emergency = g_Config.m_ClAvoidEmergencyEscape &&
 				(base.safe <= 3 + leadTicks/2 || ctx.impact || ctx.pulls > 1);
+			options.edge = count == 1 && !ctx.impact && !ctx.pulls && !ctx.nearCount &&
+				manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
+				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
 			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) || (ctx.impact && k->m_Vel.y < -2.f));
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
 				emergency = true;

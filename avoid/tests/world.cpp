@@ -103,10 +103,19 @@ public:
 		case 20: Row(16, TILE_FREEZE); manual.m_Direction = 1; break;
 		case 21: Row(13, TILE_FREEZE); Row(9, TILE_SOLID); manual.m_Hook = 1; manual.m_TargetX = 0; manual.m_TargetY = -300; break;
 		case 22: Column(11, TILE_FREEZE); Row(16, TILE_FREEZE); break;
+		case 24: y = 561; Row(13, TILE_FREEZE); Row(9, TILE_SOLID);
+			manual.m_Hook = 1; manual.m_TargetX = 0; manual.m_TargetY = -300; break;
 		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
 		auto *p = Spawn(0, which == 22 ? 347 : 336, y, vx, vy);
 		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
+		if(which == 24)
+		{
+			auto core = p->GetCore();
+			core.m_HookState = HOOK_GRABBED;
+			core.m_HookPos = vec2(336, 320);
+			p->SetCore(core);
+		}
 		if(which == 5)
 		{
 			auto core = p->GetCore();
@@ -162,7 +171,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -170,8 +179,8 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static bool baseline[24]{};
-		for(int s = 0; s < 24; ++s)
+		static bool baseline[25]{};
+		for(int s = 0; s < 25; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -243,6 +252,8 @@ int AvoidBench()
 					Require(lost, "missing baseline hazard");
 			}
 			if(s >= 20) std::printf("EDGE %d %s maxX=%.2f endX=%.2f\n", variant, names[s], maxX, f.w.GetCharacterById(0)->Core()->m_Pos.x);
+			if(s == 23 && variant == 2)
+				Require(!lost && maxX >= 342 && f.w.GetCharacterById(0)->Core()->m_Pos.x >= 342, "edge approach and hold");
 			if(f.hammer) std::printf("HAMMER %d ticks_with_hit=%d\n", variant, hits);
 			if(s == 4 && variant == 2 && !lost) Require(ground && air, "missing double jump");
 			if(s == 5 && variant == 2 && !lost) Require(hooks && !jumps, "missing hook");
