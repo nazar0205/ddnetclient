@@ -25,5 +25,19 @@ int main()
 		assert(!(Fire(i,false,63)&1));
 		assert(Fire(i,false,63)==((i+(i&1))&63));
 	}
+	assert(RobustScore(100.f,100.f,100.f)>99.f);
+	assert(RobustScore(1000.f,-10000.f,1000.f)<-5000.f);
+	assert(Learn(0.f,100.f)>0.f && Learn(0.f,-100.f)<0.f);
+	assert(TargetRank(200,150,30,false,true)<TargetRank(200,150,30,false,false));
+	assert(TargetRank(200,150,30,true,false)>TargetRank(200,150,30,false,false));
+	assert(CombatHorizon(50,2,false,true)==50);
+	assert(CombatHorizon(50,2,true,true)==16);
+	assert(CombatHorizon(50,0,false,true)==18);
+	std::array<bool,25> cells{};cells.fill(true);
+	cells[2*5+3]=false;cells[1*5+3]=false;
+	const int waypoint=Waypoint<5>(cells,12,4,2);
+	assert(waypoint!=12 && cells[waypoint]);
+	cells.fill(false);assert(Waypoint<5>(cells,12,4,2)==12);
+	std::cout<<"PASS combat robust scoring, session adaptation, adaptive horizon and bounded navigation\n";
 	std::cout<<"PASS dummy whitelist, modes, distance control and fire counter\n";
 }

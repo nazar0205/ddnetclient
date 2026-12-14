@@ -279,6 +279,20 @@ static void CheckDummyAI()
 	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Guardian,allowed,800)==0,"guardian owner priority");
 	other->m_FreezeTime=0;
 	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Aggressive,allowed,800)==2,"aggressive excludes owner");
+	owner->m_FreezeTime=0;
+	CDummyAI bot;
+	CNetObj_PlayerInput previous{};
+	g_Config.m_ClAvoidDummyPower=2;
+	g_Config.m_ClAvoidDummyCombatHorizon=50;
+	g_Config.m_ClAvoidDummyBudget=3000;
+	const auto before=other->GetPos();
+	auto out=bot.Step(f.w,1,0,dummy_ai::Aggressive,allowed,previous,0.016f);
+	Require(out.m_PlayerFlags==PLAYERFLAG_PLAYING && (out.m_TargetX||out.m_TargetY),"combat input valid");
+	auto again=bot.Step(f.w,1,0,dummy_ai::Aggressive,allowed,out,0.016f);
+	Require(again.m_Fire==out.m_Fire,"combat same tick fire stable");
+	Require(other->GetPos()==before,"combat trials leave real target unchanged");
+	bot.Reset();
+	std::puts("PASS combat input, same-tick counter and detached simulation");
 	std::puts("PASS dummy target selection and guardian authorization");
 }
 

@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cmath>
+#include <array>
 
 namespace dummy_ai
 {
@@ -34,6 +35,57 @@ inline int FollowDirection(float delta,float vx,float desired)
 		return std::abs(vx)>1.5f?(vx>0?-1:1):0;
 	const int toward=delta>=0?1:-1;
 	return error>0?toward:-toward;
+}
+// Compare only equally long, completed rollouts. A dangerous reaction
+// dominates the average rather than being hidden by an optimistic branch.
+inline float RobustScore(float nominal,float alternate,float counter)
+{
+	const float worst=std::min(nominal,std::min(alternate,counter));
+	return 0.7f*worst+0.3f*(nominal+alternate+counter)/3.f;
+}
+// Lower rank is better. Favor reachable targets and keep a modest lock
+// bonus rather than bouncing between equally good nearby players.
+inline float TargetRank(float distance,float closing,float freezeDistance,bool blocked,bool locked)
+{
+	return 0.65f*distance+0.35f*closing+0.45f*freezeDistance+
+		(blocked?220.f:0.f)-(locked?48.f:0.f);
+}
+inline float Learn(float previous,float observed)
+{
+	return std::clamp(previous*0.9f+std::clamp(observed,-120.f,120.f)*0.1f,-60.f,60.f);
+}
+inline int CombatHorizon(int requested,int power,bool busy,bool adaptive)
+{
+	const int limit=power==0?18:power==1?34:50;
+	return std::clamp(requested,6,adaptive&&busy?std::min(limit,16):limit);
+}
+// Fixed-size flood search is a geometric hint, not a physics path.
+// Return a cell up to two steps along the best reachable route.
+template<int N> int Waypoint(const std::array<bool,N*N>&freeCells,int start,int gx,int gy)
+{
+	static_assert(N>2 && N%2==1);
+	if(start<0||start>=N*N)return start;
+	std::array<int,N*N> parent{},queue{};
+	parent.fill(-1);
+	parent[start]=start;
+	int head=0,tail=0,best=start,bestDist=1000000;
+	queue[tail++]=start;
+	while(head<tail)
+	{
+		const int i=queue[head++],x=i%N,y=i/N;
+		const int d=(x-gx)*(x-gx)+(y-gy)*(y-gy);
+		if(d<bestDist){bestDist=d;best=i;}
+		for(int j=0;j<4;++j)
+		{
+			const int nx=x+(j==0?1:j==1?-1:0),ny=y+(j==2?1:j==3?-1:0);
+			if(nx<0||ny<0||nx>=N||ny>=N)continue;
+			const int next=ny*N+nx;
+			if(parent[next]>=0||!freeCells[next])continue;
+			parent[next]=i;queue[tail++]=next;
+		}
+	}
+	while(best!=start && parent[best]!=start && parent[parent[best]]!=start)best=parent[best];
+	return best;
 }
 inline int Fire(int counter,bool press,int mask)
 {
