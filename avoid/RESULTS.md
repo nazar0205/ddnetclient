@@ -1,3 +1,15 @@
+# Avoid Advanced v13.5 · сборка №30
+
+[APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811/artifacts/16729747360) · [Тесты](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811/artifacts/16728688155) · [Лог физики](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811/job/151486773546) · [Лог сборки](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811/job/151486774041) · [Код](https://github.com/nazar0205/ddnetclient/tree/9d827b752880da0ffb0274f22a0283ddc7287c7b)
+
+ARM64, временная подпись. SHA-256 DDNetAvoid.apk `c139b511d53d3a461adae056f6cda16a76b2337ce1935b1018383c868bf1f782`.
+
+Добавлена вкладка Hook. Поиск уточняет направления около возможных зацеплений и проверяет варианты отпускания и повторного броска. Планировщик учитывает цену лишнего переключения крюка.
+
+Из 64 сценариев в 54 ручное управление привело к поражению. v13.4 и v13.5 спасли 53 из 54. В hitEarly обе версии попали во фриз на 22-м тике. На 10 124 контрольных тиках обе версии сохранили ручной ввод. В between число нажатий крюка снизилось с 8 до 4, в ceiling выросло с 2 до 3. В fastRight и fastLeft обе версии выжили 32 тика, у новой версии не было повторных нажатий. Эти сценарии использовались при настройке.
+
+Время расчёта на Linux в Actions за 2704 тика, мкс. Среднее / p95 / p99 у v13.4 составили 562,03 / 1638,55 / 2394,50, у v13.5 — 562,10 / 1683,36 / 2427,06. FPS, память и работа на телефоне не проверялись.
+
 # Avoid Advanced v13.4 · сборка №27
 
 [APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869/artifacts/16722501033) · [Тесты](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869/artifacts/16721858552) · [Лог физики](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869/job/151429689198) · [Лог сборки](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869/job/151429689485) · [Изменения](https://github.com/nazar0205/ddnetclient/compare/69d94f788822bae93a7790de388b3bf131d3c03f...3370c120c84349f5563d18f2294bc925aedcb928)

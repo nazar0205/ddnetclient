@@ -2,11 +2,11 @@
 
 Экспериментальный клиент для своего сервера и площадок с разрешённой автоматизацией. По умолчанию Avoid выключен. Для обычной игры оставьте его выключенным.
 
-[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869/artifacts/16722501033) · [v13.4 · сборка №27](https://github.com/nazar0205/ddnetclient/actions/runs/49223302869) · [Результаты, ограничения и история](RESULTS.md)
+[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811/artifacts/16729747360) · [v13.5 · сборка №30](https://github.com/nazar0205/ddnetclient/actions/runs/49240862811) · [Результаты, ограничения и история](RESULTS.md)
 
-[Сравнение по сценариям](COMPARISON.md) · [Код v13.4](https://github.com/nazar0205/ddnetclient/tree/3370c120c84349f5563d18f2294bc925aedcb928)
+[Архив сравнения по сценариям](COMPARISON.md) · [Код v13.5](https://github.com/nazar0205/ddnetclient/tree/9d827b752880da0ffb0274f22a0283ddc7287c7b)
 
-Для защиты при ударах в Defense включите Anti Hammer, Anti Combo, Anti Push и Anti Bounce. В Actions оставьте включёнными Auto Move, Auto Brake, Auto Hook, Smart Hook, Auto Aim и Emergency Escape. Проверялся режим Normal со стандартными настройками.
+Для защиты при ударах в Defense включите Anti Hammer, Anti Combo, Anti Push и Anti Bounce. В Actions оставьте включёнными Auto Move, Auto Brake, Auto Hook, Smart Hook, Auto Aim и Emergency Escape. В части тестов использовался Strong с увеличенным бюджетом.
 
 В Defense включите Anti Pull, Anti Drag и Multi Pull Defense. В Precision включите Position Hold, Micro Counter и Auto Return. Для возврата нужны Auto Move и Auto Brake. После отпускания крюка оставьте управление нейтральным. Движение, прыжок, крюк и выстрел отменяют возврат. Вблизи других игроков, при смене высоты и неопределённом прогнозе возврат может не выполняться.
 
@@ -27,6 +27,10 @@
 | General | Глубина, чувствительность, запас до препятствия в единицах карты, порог реакции в тиках, лимиты числа симуляций и времени в микросекундах, прозрачность, линии и HUD |
 | Actions | Движение, торможение, прыжки, крюк, прицел, отпускание, учёт инерции, задержки и аварийный режим |
 | Defense | Типы опасности и дополнительные варианты действий других игроков |
+| Precision | Удержание позиции и возврат после затягивания |
+| Hook | Поиск точек зацепления, торможение, перезацепление и защита при раскачивании |
+
+Для начала в Actions включите Auto Hook, Smart Hook, Auto Aim и Smart Hook Release. В Hook оставьте 48 лучей, 16 кандидатов и 500 мкс. Поиск точек получает максимум треть общего времени. Для линии крюка включите Hook Prediction и Draw Prediction.
 
 **Soft** проверяет до 12 прогонов за 1,4 мс, **Normal** до 28 за 3,2 мс, **Strong** до 64 за 6,8 мс. **Adaptive** учитывает время кадра, p95 и угрозу. **Custom** использует выставленные бюджеты напрямую. Ползунки бюджета ограничивают все режимы сверху. Для максимального бюджета Strong увеличьте оба лимита. Emergency расширяет поиск в пределах ползунков. Лимит времени проверяется между тиками, поэтому отдельный тяжёлый тик и очистка могут превысить его. Бюджет 1 оставляет только ручной прогноз.
 
