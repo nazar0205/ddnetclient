@@ -40,28 +40,30 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV')]
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV'), ('DummyMode', 0, 0, 2, 'Dummy AI Off Aggressive Guardian'), ('DummyFollow', 300, 100, 700, 'Guardian follow distance'), ('DummyRange', 800, 200, 2000, 'Dummy target range'), ('DummyHorizon', 14, 6, 24, 'Dummy prediction ticks'), ('DummyBudget', 3000, 500, 6000, 'Dummy search budget us')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
             options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
     config = []
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
-        config.append(f'MACRO_CONFIG_INT(ClAvoid{name}, {cmd}, {default}, {low}, {high}, CFGFLAG_CLIENT | CFGFLAG_SAVE, "{desc}")')
+        flags = 'CFGFLAG_CLIENT' if name == 'DummyMode' else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
+        config.append(f'MACRO_CONFIG_INT(ClAvoid{name}, {cmd}, {default}, {low}, {high}, {flags}, "{desc}")')
+    config.append('MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Guardian allowed exact names separated by commas")')
     anchor = 'MACRO_CONFIG_INT(UiSettingsPage, ui_settings_page, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Interface settings page")'
     replace('src/engine/shared/config_variables.h', anchor, anchor.replace('0, 0, 10,','0, 0, 11,') + '\n' + '\n'.join(config))
     menu = '''
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[7], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer", "Aim"};
+	static CButtonContainer s_aTabs[8], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer", "Aim", "Dummy"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 7; ++i)
+	for(int i = 0; i < 8; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 7.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 8.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -120,6 +122,10 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
     menu += '\t}\n'
     menu += '\telse if(s_Page == 5)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAutoHammer, "Auto Hammer 360");\n\t\tCheck(Left, g_Config.m_ClAvoidIgnoreFrozen, "Strict Ignore Frozen");\n\t}\n'
     menu += '\telse if(s_Page == 6)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidHookAim, "Hook Aim");\n\t\tCheck(Left, g_Config.m_ClAvoidHookAimPredict, "Predict Target");\n\t\tCheck(Left, g_Config.m_ClAvoidHookAimDraw, "Draw Aim FOV");\n\t\tRight.HSplitTop(32.0f, &Button, &Right);\n\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoidHookAimFov, &g_Config.m_ClAvoidHookAimFov, &Button, "Aim FOV (degrees)", 1, 360);\n\t}\n'
+    menu += '\telse if(s_Page == 7)\n\t{\n\t\tstatic CButtonContainer s_DummyMode;\n\t\tconst char *apDummyModes[] = {"Dummy: Off", "Dummy: Aggressive", "Dummy: Guardian"};\n\t\tLeft.HSplitTop(32.0f, &Button, &Left);\n\t\tif(DoButton_Menu(&s_DummyMode, apDummyModes[g_Config.m_ClAvoidDummyMode], 0, &Button))\n\t\t\tg_Config.m_ClAvoidDummyMode=(g_Config.m_ClAvoidDummyMode+1)%3;\n\t\tLeft.HSplitTop(22.0f,&Button,&Left);\n\t\tUi()->DoLabel(&Button,"Guardian whitelist (exact names)",12.0f,TEXTALIGN_ML);\n\t\tLeft.HSplitTop(26.0f,&Button,&Left);\n\t\tstatic CLineInput s_Whitelist(g_Config.m_ClAvoidDummyWhitelist,sizeof(g_Config.m_ClAvoidDummyWhitelist));\n\t\tUi()->DoEditBox(&s_Whitelist,&Button,12.0f);\n'
+    for name, low, high, title in [('DummyFollow',100,700,'Follow distance'),('DummyRange',200,2000,'Target range'),('DummyHorizon',6,24,'Prediction ticks'),('DummyBudget',500,6000,'Search budget (us)')]:
+        menu += f'\t\tRight.HSplitTop(32.0f, &Button, &Right);\n\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
+    menu += '\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'

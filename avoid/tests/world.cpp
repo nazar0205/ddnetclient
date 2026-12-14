@@ -1,6 +1,7 @@
 #include <game/client/avoid/avoid.h>
 #include <game/client/avoid/hammer.h>
 #include <game/client/avoid/hook_aim.h>
+#include <game/client/avoid/dummy_ai.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -262,6 +263,25 @@ static void CheckHookAim()
 	std::puts("PASS hook aim moving target, FOV and manual-only activation");
 }
 
+static void CheckDummyAI()
+{
+	AvoidFixture f(16);
+	auto *owner=f.w.GetCharacterById(0);
+	f.Spawn(1,600,561,0,0);
+	auto *other=f.Spawn(2,680,561,0,0);
+	std::array<bool,MAX_CLIENTS> allowed{};
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Guardian,allowed,800)==-1,"guardian no rescue when unfrozen");
+	other->m_FreezeTime=100;
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Guardian,allowed,800)==-1,"guardian ignores unauthorized frozen");
+	allowed[2]=true;
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Guardian,allowed,800)==2,"guardian whitelist rescue");
+	owner->m_FreezeTime=100;
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Guardian,allowed,800)==0,"guardian owner priority");
+	other->m_FreezeTime=0;
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Aggressive,allowed,800)==2,"aggressive excludes owner");
+	std::puts("PASS dummy target selection and guardian authorization");
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
@@ -270,6 +290,7 @@ int AvoidBench()
 	CheckControls();
 	CheckHammer();
 	CheckHookAim();
+	CheckDummyAI();
 	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;

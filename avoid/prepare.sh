@@ -12,6 +12,8 @@ c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I "$here/module" "$here/tests/te
 "$exe"
 c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I "$here/module" "$here/tests/test_hook_aim.cpp" -o "$exe"
 "$exe"
+c++ -std=c++17 -Wall -Wextra -Werror -pedantic -I "$here/module" "$here/tests/test_dummy.cpp" -o "$exe"
+"$exe"
 if [[ ! -d "$checkout/.git" ]]; then
   git init "$checkout"
   git -C "$checkout" remote add origin https://github.com/ddnet/ddnet.git
