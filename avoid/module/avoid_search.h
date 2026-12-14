@@ -30,20 +30,20 @@ struct Candidate
 inline Action At(const Candidate &p, int t)
 {
 	Action a = p.action;
-	if(t >= p.turn) a.dir = p.direction;
-	if(t >= p.settle) a.dir = p.finalDir;
+	if(p.turn < 51 && t >= p.turn) a.dir = p.direction;
+	if(p.settle < 51 && t >= p.settle) a.dir = p.finalDir;
 	if(p.release == 1) a.jump = t == 0;
 	if(p.release == 2) a.jump = t == 1;
 	if(p.release == 3) a.jump = (t == 0 && p.action.jump) || t == p.second;
-	if(t >= p.drop) a.hook = 0;
-	if(t >= p.refire)
+	if(p.drop < 51 && t >= p.drop) a.hook = 0;
+	if(p.refire < 51 && t >= p.refire)
 	{
 		a.hook = 1;
 		a.x = p.aimX;
 		a.y = p.aimY;
 	}
-	if(t >= p.detach) a.hook = 0;
-	if(t >= p.third)
+	if(p.detach < 51 && t >= p.detach) a.hook = 0;
+	if(p.third < 51 && t >= p.third)
 	{
 		a.hook = 1;
 		a.x = p.thirdX;
@@ -609,7 +609,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 			p = node.plan;
 			if(p.action.hook && o.release)
 			{
-				if(p.refire < o.horizon-1)
+				if(p.refire < o.horizon-1 && p.third == 51)
 				{
 					p.detach = std::min(o.horizon-1, p.refire + 1 + round);
 					expand(p);
