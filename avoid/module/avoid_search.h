@@ -81,7 +81,7 @@ struct Options
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
 	int counter = 0;
-	bool dragging = false, recast = false;
+	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
 	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
@@ -326,7 +326,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		const Candidate p = list.data[i];
 		const Outcome v = eval(p, i, o.horizon);
 		++r.simulations;
-		if(v.discarded) { --r.simulations; return; }
+		if(v.discarded) { if(!o.constrained) --r.simulations; return; }
 		if(!v.complete) { r.aborted = true; return; }
 		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.settle < o.horizon) + (p.detach < o.horizon) + (p.release != 0) +
 			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
@@ -358,7 +358,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		const bool broader = v.passed > base.passed && v.nominal >= base.nominal && v.totalTicks > base.totalTicks;
 		// When every branch has the same earliest impact, accept a measurable
 		// recovery in the remaining branches, never at the expense of Hold.
-		const bool recovery = o.emergency && v.safe == base.safe &&
+		const bool recovery = !o.constrained && o.emergency && v.safe == base.safe &&
 			v.nominal >= base.nominal && v.passed >= base.passed &&
 			v.totalTicks >= base.totalTicks + 3 && v.future <= base.future;
 		if(!survives && !broader && !recovery && v.safe <= base.safe + (o.emergency ? 0 : 1)) return;
