@@ -119,4 +119,35 @@ int main(){
  });
  assert(!d.index && !d.aborted);
  std::cout<<"PASS pruned candidates cannot be applied\n";
+ Options stages{};
+ stages.cap=12; stages.pilots=6; stages.emergency=true;
+ int previews=0, saves=0;
+ d=Search(manual,stages,[](Candidate,int i,int h){
+  return i ? Outcome{h,false,0} : Outcome{1,true,1};
+ },[](Options &,Outcome){},[&]{++saves;},[&](Candidate){++previews;return Outcome{6,true,0};},[]{return true;});
+ assert(d.aborted && !d.index && !saves && !previews);
+ d=Search(manual,stages,[](Candidate,int,int){return Outcome{2,true,1};},
+  [](Options &,Outcome){},[&]{++saves;},[&](Candidate){++previews;return Outcome{6,true,0};},[]{return true;});
+ assert(previews>0 && !saves && !d.index);
+ std::cout<<"PASS previews cannot win without completed replays\n";
+ stages.cap=40;
+ d=Search(manual,stages,[](Candidate p,int i,int h){
+  if(!i)return Outcome{4,true,1};
+  Outcome v{h,true,0};v.future=p.action.dir==-1?0:6000;return v;
+ });
+ assert(d.index && d.choice.action.dir==-1);
+ std::cout<<"PASS delayed collision penalized without extending survival count\n";
+ d=Search(manual,stages,[](Candidate p,int,int h){
+  return p.action.dir==-1 ? Outcome{2,true,1,0,true,h,1,h+10} : Outcome{2,true,1,0,true,h,1,h+5};
+ });
+ assert(d.index && d.choice.action.dir==-1);
+ std::cout<<"PASS emergency improves remaining branches on worst-case tie\n";
+ for(int horizon=1;horizon<=50;horizon++)
+ for(int cap : {1,2,4,8,12,16,24,32,40,48,64,96,128,160,192}){
+  stages.cap=cap; stages.horizon=horizon;
+  int calls=0;
+  d=Search(manual,stages,[&](Candidate,int,int){++calls;return Outcome{0,true,1};});
+  assert(calls<=cap && !d.index);
+ }
+ std::cout<<"PASS 750 horizon and plan budget combinations\n";
 }

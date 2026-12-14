@@ -183,7 +183,8 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static bool baseline[32]{};
+		static bool baseline[32]{}, previousLost[32]{};
+		int lostWins=0;
 		for(int s = 0; s < 32; ++s)
 		{
 #include "defaults.h"
@@ -220,6 +221,8 @@ int AvoidBench()
 					std::printf("TRACE %s n=%d pos=%.0f,%.0f vy=%.2f d=%d hook=%d aim=%d,%d state=%d %s\n",
 						names[s], n, before.x, before.y, velocity.y, in.m_Direction, in.m_Hook,
 						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
+				if(variant == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
+					std::printf("WORK %s %d %s\n", names[s], n, advanced.Performance());
 				if(changed) ++changes;
 				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)
@@ -263,6 +266,12 @@ int AvoidBench()
 				hits += world.m_AvoidHammerHit;
 			}
 			const bool lost = f.Lost();
+			if(variant == 1) previousLost[s] = lost;
+			if(variant == 2 && lost && !previousLost[s])
+			{
+				++lostWins;
+				std::printf("REGRESSION %s\n", names[s]);
+			}
 			if(!variant)
 			{
 				baseline[s] = lost;
@@ -291,7 +300,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves > 0 && !regressions && !falseActions, "rescue and safe manual regression");
+		if(variant == 2) Require(saves >= 24 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	return 0;
 }

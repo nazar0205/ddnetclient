@@ -38,7 +38,7 @@ class CAvoid
 		int id, nearCount = 0, pulls = 0, hammer = -1, secondHammer = -1;
 		bool impact = false;
 		Clock::time_point deadline{};
-		int runs = 0, limit = 0;
+		int runs = 0, limit = 0, previews = 0, tails = 0;
 	};
 	CGameWorld m_Sim;
 	Path m_Base{}, m_Selected{}, m_Work{}, m_Worst{};
@@ -258,7 +258,7 @@ class CAvoid
 		}
 	}
 	Result Simulate(CGameWorld &source, const CNetObj_PlayerInput &input, const Plan &plan,
-		int horizon, Scenario scenario, Context &ctx)
+		int horizon, Scenario scenario, Context &ctx, int futureTicks = 0)
 	{
 		m_Work.n = 0;
 		m_Work.hook = false;
@@ -282,13 +282,17 @@ class CAvoid
 		const bool momentum = g_Config.m_ClAvoidMomentumControl;
 		bool quiet = !ctx.impact && !ctx.pulls;
 		bool uncertain = ctx.impact || ctx.nearCount || ctx.pulls || scenario != Scenario::Hold;
-		for(int t = 0; t < horizon; ++t)
+		Result terminal{};
+		int end = horizon;
+		for(int t = 0; t < end; ++t)
 		{
 			if(Clock::now() >= ctx.deadline) return {};
 			const auto *k = p->Core();
 			if(m_Sim.Collision()->IsSpeedup(m_Sim.Collision()->GetPureMapIndex(k->m_Pos))) causes |= Speedup;
 			auto in = input;
-			Write(in, avoid::At(plan, t));
+			// Continue the last input. Never consume events outside the plan
+			// or let a 51-tick sentinel become a real hook or turn.
+			Write(in, avoid::At(plan, std::min(t, horizon-1)));
 			m_Sim.m_AvoidTeleport = false;
 			p->OnDirectInput(&in);
 			if(scenario == Scenario::SecondHit)
@@ -299,13 +303,22 @@ class CAvoid
 			p->OnPredictedInput(&in);
 			m_Sim.Tick(); // TickDeferred performs Move and Quantize in upstream order.
 			p = m_Sim.GetCharacterById(ctx.id);
-			if(!p) return {t, true, Death, 0, true};
+			if(!p)
+			{
+				if(t < horizon) return {t, true, Death, 0, true};
+				terminal.uncertain = true;
+				terminal.future = 9000;
+				return terminal;
+			}
 			k = p->Core();
 			if(!t) m_Work.firstVelocity = k->m_Vel;
 			uncertain |= m_Sim.m_AvoidTeleport || k->m_NewHook;
-			m_Work.gap[m_Work.n] = m_Sim.m_AvoidTeleport;
-			m_Work.points[m_Work.n++] = k->m_Pos;
-			if(in.m_Hook && (k->m_HookState == HOOK_FLYING || k->m_HookState == HOOK_GRABBED))
+			if(t < horizon)
+			{
+				m_Work.gap[m_Work.n] = m_Sim.m_AvoidTeleport;
+				m_Work.points[m_Work.n++] = k->m_Pos;
+			}
+			if(t < horizon && in.m_Hook && (k->m_HookState == HOOK_FLYING || k->m_HookState == HOOK_GRABBED))
 			{
 				m_Work.tip = k->m_HookPos;
 				m_Work.hook = true;
@@ -318,7 +331,7 @@ class CAvoid
 			auto hazard = Hazard(*p);
 			// DDNet handles tiles before deferred movement. At the final position,
 			// check the next tile contact even when no further physics tick fits.
-			if(!hazard && t+1 == horizon && !k->m_Invincible && !k->m_Super)
+			if(!hazard && t+1 == end && !k->m_Invincible && !k->m_Super)
 			{
 				auto *map = m_Sim.Collision();
 				const int at = map->GetPureMapIndex(k->m_Pos);
@@ -327,6 +340,25 @@ class CAvoid
 				if(contact) { hazard = contact; uncertain = true; }
 			}
 			const bool unknown = uncertain || m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport;
+			if(t >= horizon)
+			{
+				terminal.uncertain |= unknown;
+				if(hazard)
+				{
+					terminal.uncertain = true;
+					terminal.settled = false;
+					terminal.future = 6000 + (end-t)*120;
+					return terminal;
+				}
+				if(t+1 == end)
+				{
+					const int risk = Risk(*p, margin, momentum);
+					terminal.future = risk/2 + (!p->IsGrounded() ? 6 : 0);
+					terminal.uncertain |= risk > 40;
+					return terminal;
+				}
+				continue;
+			}
 			if(hazard)
 				return {t, true, hazard | causes | (k->m_Vel.y > 0.5f ? Fall : Fly), peak, unknown};
 			if((t & 3) == 3 || t == horizon-1)
@@ -343,13 +375,16 @@ class CAvoid
 					Result result{horizon, true, 0, tail, unknown || risk > 40};
 					result.settled = grounded && std::abs(k->m_Vel.x) < 0.6f &&
 						quiet && !(causes & (Pull | Hammer | Push | Speedup));
-					return result;
+					if(!futureTicks || result.settled) return result;
+					terminal = result;
+					end += std::clamp(futureTicks, 5, 15);
+					++ctx.tails;
 				}
 			}
 		}
 		return {};
 	}
-	void Sample(float us, float frame, int runs)
+	void Sample(float us, float frame, int runs, int previews, int tails)
 	{
 		m_Times[m_Cursor] = us;
 		m_Cursor = (m_Cursor + 1) % (int)m_Times.size();
@@ -367,8 +402,8 @@ class CAvoid
 			if(getrusage(RUSAGE_SELF, &usage) == 0) m_Peak = usage.ru_maxrss / 1024;
 #endif
 		}
-		std::snprintf(m_Perf, sizeof(m_Perf), "%d runs | %.2f ms | avg %.2f p95 %.2f p99 %.2f | %.0f FPS | peak %ld MiB",
-			runs, us/1000, m_Avg/1000, m_P95/1000, m_P99/1000, 1.f/std::max(frame, 0.0001f), m_Peak);
+		std::snprintf(m_Perf, sizeof(m_Perf), "%d runs (%d short, %d tail) | %.2f ms | avg %.2f p95 %.2f p99 %.2f | %.0f FPS | peak %ld MiB",
+			runs, previews, tails, us/1000, m_Avg/1000, m_P95/1000, m_P99/1000, 1.f/std::max(frame, 0.0001f), m_Peak);
 	}
 
 public:
@@ -531,14 +566,16 @@ public:
 		unsigned cause = 0;
 		bool emergency = false;
 		int baselineFloor = 0;
+		Scenario critical = Scenario::Hold;
+		int futureTicks = 0;
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
-			int nominal = 0, passed = 0, total = 0;
+			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
 			vec2 expected = k->m_Vel;
 			for(int i = 0; i < count; ++i)
 			{
-				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx);
+				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx, index && !i ? futureTicks : 0);
 				if(!v.complete || Clock::now() >= ctx.deadline) return {};
 				// The minimum can never increase after a losing scenario.
 				// Return a dominated score, never store a partial path.
@@ -549,7 +586,8 @@ public:
 				}
 				allSettled &= v.settled;
 				uncertain |= v.uncertain;
-				if(!i) nominal = v.safe;
+				if(!i) { nominal = v.safe; future = v.future; }
+				combinedRisk += v.risk;
 				passed += v.safe == horizon && !v.reasons;
 				total += v.safe;
 				if(!index && !i) m_Base = m_Work;
@@ -557,11 +595,15 @@ public:
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
 					worst = v;
+					if(!index) critical = scenarios[i];
 					m_Worst = m_Work;
 				}
 			}
 			worst.uncertain |= uncertain;
 			worst.settled = allSettled;
+			worst.future = future;
+			if(count > 1 && worst.safe == horizon)
+				worst.risk += combinedRisk / (4*count);
 			worst.nominal = nominal;
 			worst.passed = passed;
 			worst.totalTicks = total;
@@ -595,13 +637,24 @@ public:
 				ctx.limit = std::min(maxRuns, ctx.limit + std::max(6, ctx.limit/2));
 				ctx.deadline = start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500));
 			}
-			options.cap = 1 + std::max(0, ctx.limit - ctx.runs) / count;
+			const int free = ctx.limit - ctx.runs;
+			const int full = free / count;
+			// A rejected rollout may leave enough budget for additional plans.
+			options.cap = 1 + full;
+			options.pilots = count > 1 ? std::clamp(free - 4*count, 0, std::min(16, ctx.limit/4)) : 0;
+			futureTicks = busy ? 5 : emergency ? 10 : o.mode == 2 || o.mode == 4 ? 15 : 6;
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
 			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(us/6)), cause);
 		};
-		const auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; });
+		auto preview = [&](Plan p) -> Result {
+			if(ctx.limit-ctx.runs <= count || Clock::now()-start >= (ctx.deadline-start)*2/3) return {};
+			++ctx.previews;
+			return Simulate(source, input, p, std::min(o.horizon, std::clamp(baselineFloor+2, 4, 12)), critical, ctx);
+		};
+		auto available = [&] { return ctx.limit-ctx.runs >= count; };
+		const auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; }, preview, available);
 		m_Sim.Clear();
 		m_Drawing = true;
 		m_HavePlan = d.index != 0;
@@ -621,7 +674,7 @@ public:
 		const char *level = !d.baseline.complete ? "unknown" : tth < 0 ? (m_Verified ? "low" : "uncertain") : tth < 6 ? "high" : "medium";
 		std::snprintf(m_Status, sizeof(m_Status), "%s | %s | %s | hit %s / %d ticks%s%s", state, level,
 			Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
-		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs);
+		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs, ctx.previews, ctx.tails);
 		return applied;
 	}
 

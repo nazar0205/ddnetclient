@@ -72,6 +72,7 @@ struct Outcome
 	// hypothetical strikes or releases, even when both share a worst case.
 	int nominal = 0, passed = 0, totalTicks = 0;
 	bool settled = false, discarded = false;
+	int future = 0; // risk beyond the scoring horizon, never extra survival ticks
 };
 struct Options
 {
@@ -82,6 +83,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false;
 	bool lifting = false, strike = false, edge = false;
+	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
 	std::array<Action, 16> anchors{};
@@ -94,7 +96,7 @@ inline int Cost(Action a, Action b)
 }
 struct CandidateList
 {
-	std::array<Candidate, 96> data{};
+	std::array<Candidate, 192> data{};
 	int size = 0;
 	bool add(Candidate p, int horizon)
 	{
@@ -303,8 +305,8 @@ struct Decision
 
 // Refine a small beam of complete rollouts. The caller retains the path only
 // when a new incumbent wins. Never compare a truncated prefix to a full run.
-template<class Eval, class Prepare, class Save>
-Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
+template<class Eval, class Prepare, class Save, class Probe, class Room>
+Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save, Probe probe, Room available)
 {
 	o.horizon = std::clamp(o.horizon, 1, 50);
 	Decision r;
@@ -315,16 +317,16 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 	if(r.aborted || r.baseline.safe >= o.horizon || !r.baseline.reasons) return r;
 	prepare(o, r.baseline);
 	const int caps[] = {12, 28, 64, 36, 48};
-	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 96);
+	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 192);
 	auto list = Generate(manual, o);
 	struct Node { int score = -1000000; Candidate plan{}; };
-	std::array<Node, 8> beam{};
+	std::array<Node, 12> beam{};
 	int bestScore = -1000000;
 	auto run = [&](int i) {
 		const Candidate p = list.data[i];
 		const Outcome v = eval(p, i, o.horizon);
 		++r.simulations;
-		if(v.discarded) return;
+		if(v.discarded) { --r.simulations; return; }
 		if(!v.complete) { r.aborted = true; return; }
 		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.settle < o.horizon) + (p.detach < o.horizon) + (p.release != 0) +
 			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
@@ -341,7 +343,8 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		const bool stop = survives && o.edge && v.settled && !p.action.hook &&
 			!p.action.jump && !p.release && p.refire >= o.horizon && At(p, o.horizon-1).dir == 0;
 		const int preference = stop ? 3000 + (p.action.dir == manual.dir ? 400 : p.action.dir == 0 ? 200 : 0) : 0;
-		const int score = preference + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
+		const int futurePenalty = std::clamp(v.future, 0, 9000);
+		const int score = preference - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};
@@ -353,7 +356,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		const auto &base = r.baseline;
 		if(!survives && base.nominal == o.horizon && v.nominal < o.horizon) return;
 		const bool broader = v.passed > base.passed && v.nominal >= base.nominal && v.totalTicks > base.totalTicks;
-		if(!survives && !broader && v.safe <= base.safe + (o.emergency ? 0 : 1)) return;
+		// When every branch has the same earliest impact, accept a measurable
+		// recovery in the remaining branches, never at the expense of Hold.
+		const bool recovery = o.emergency && v.safe == base.safe &&
+			v.nominal >= base.nominal && v.passed >= base.passed &&
+			v.totalTicks >= base.totalTicks + 3 && v.future <= base.future;
+		if(!survives && !broader && !recovery && v.safe <= base.safe + (o.emergency ? 0 : 1)) return;
 		bestScore = score;
 		r.index = i;
 		r.choice = p;
@@ -361,24 +369,68 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		save();
 	};
 	const int original = list.size;
-	const bool wide = cap >= 40 && (o.emergency || o.mode == 2 || o.mode == 4);
+	const bool wide = cap >= 12 && (o.emergency || o.mode == 2 || o.mode == 4);
 	const int seed = std::min(list.size, std::max(5, wide ? cap / 2 : cap * 2 / 3));
-	auto room = [&]() { return !r.aborted && r.simulations < cap; };
-	for(int i = 1; i < seed && room(); ++i) run(i);
+	auto room = [&]() { return !r.aborted && available() && r.simulations < cap; };
+	// Always try immediate responses before spending time on short previews.
+	const int direct = std::min(seed, 4);
+	for(int i = 1; i < direct && room(); ++i) run(i);
+	if(room() && o.pilots && original > direct)
+	{
+		std::array<int, 192> rank{};
+		for(int i = direct; i < original && i < direct + o.pilots && room(); ++i)
+		{
+			const auto p = list.data[i];
+			const Outcome preview = probe(p);
+			if(!preview.complete) break;
+			const int value = preview.safe*128 - std::min(120, preview.risk) - Cost(manual, p.action);
+			int j = i;
+			while(j > direct && rank[j-1] < value)
+			{
+				rank[j] = rank[j-1];
+				list.data[j] = list.data[j-1];
+				--j;
+			}
+			rank[j] = value;
+			list.data[j] = p;
+		}
+	}
+	for(int i = direct; i < seed && room(); ++i) run(i);
 	auto expand = [&](Candidate p) {
 		if(room() && list.add(p, o.horizon)) run(list.size - 1);
 	};
-	for(int round = 0; round < (wide ? 5 : o.emergency ? 3 : 2) && room(); ++round)
+	for(int round = 0; round < (wide ? 6 : o.emergency ? 3 : 2) && room(); ++round)
 	{
 		const auto parents = beam;
 		const int split = std::clamp((r.baseline.safe + 1) / (round + 2), 1, 12);
-		const int width = wide ? 8 : 4;
-		const int stopAt = wide ? r.simulations + std::max(4, (cap - r.simulations) / (5-round)) : cap;
+		const int width = wide ? 12 : 4;
+		const int stopAt = wide ? r.simulations + std::max(4, (cap - r.simulations) / (6-round)) : cap;
 		for(int j = 0; j < width && r.simulations < stopAt; ++j)
 		{
 			const Node &node = parents[j];
 			if(!room() || node.score == -1000000) break;
 			Candidate p = node.plan;
+			// Late rounds explore timings relative to the predicted impact.
+			if(wide && round >= 3)
+			{
+				const int edge = std::clamp(r.baseline.safe - round + 3, 1, o.horizon);
+				if(o.move)
+				{
+					p.turn = edge;
+					p.direction = o.brake && o.brakeDir ? o.brakeDir : -p.action.dir;
+					p.settle = edge + 1;
+					p.finalDir = 0;
+					expand(p);
+				}
+				p = node.plan;
+				if(p.action.hook && o.release)
+				{
+					p.drop = edge;
+					p.refire = p.detach = 51;
+					expand(p);
+				}
+				p = node.plan;
+			}
 			if(o.move)
 			{
 				if(p.turn < o.horizon-1 && p.settle == 51)
@@ -446,6 +498,6 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 template<class Eval>
 Decision Search(Action a, Options o, Eval eval)
 {
-	return Search(a, o, eval, [](Options &, Outcome) {}, [] {});
+	return Search(a, o, eval, [](Options &, Outcome) {}, [] {}, [](Candidate) { return Outcome{}; }, [] { return true; });
 }
 }
