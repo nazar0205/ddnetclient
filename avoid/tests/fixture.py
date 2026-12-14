@@ -20,31 +20,23 @@ patch('src/game/client/avoid/avoid.h', 'class CAvoid\n{', 'inline int g_TestPoli
 patch('src/game/client/avoid/avoid.h', 'options.directionWeight = 40;', '''
 options.directionWeight = 40;
 if(g_TestPolicy > 0) {
- int style = (g_TestPolicy-1)%6;
- int approach = (g_TestPolicy-1)/6;
+ int profile = (g_TestPolicy-1)%6;
  options.anchorWeight = 1000;
  options.directionWeight = 250;
- options.exitDir = -options.exitDir;
  const int toward = delta.x > 0 ? -1 : 1;
- const bool still = local->IsGrounded() && !ctx.impact;
- if(still){
-   if(style==0)options.exitDir=0;
-   if(style==1)options.exitDir=toward;
-   if(style==2)options.exitDir=-toward;
-   if(style==3)options.exitDir=0;
-   if(style==4)options.exitDir=toward;
-   if(style==5)options.exitDir=-toward;
-   if(style>=3)options.directionWeight=1800;
- }
- if(approach==1 && !still) options.exitDir=toward;
- if(approach==2 && !still) options.exitDir=-toward;
- if(approach==3 && !still) options.exitDir=0;
- if(approach==4 && !still) options.directionWeight=1500;
- if(approach==5 && !still) options.directionWeight=0;
- if(approach==6 && !still) options.exitDir=-options.exitDir;
- if(approach==7 && !still) options.directionWeight=400;
- if(approach==8 && !still) options.directionWeight=600;
- if(approach==9 && !still) options.directionWeight=150;
+ options.exitDir = -options.exitDir;
+ if(local->IsGrounded() && !ctx.impact)
+    options.exitDir = profile%3 == 0 ? 0 : profile%3==1 ? toward : -toward;
+ else if(profile>=3) options.exitDir=toward;
+}
+''')
+patch('src/game/client/avoid/avoid.h', 'us/6)), cause);', '''us/6)), cause);
+if(g_TestPolicy>0 && options.combo && options.count && k->m_HookState == HOOK_IDLE){
+ const int toward = k->m_Pos.x < source.GetCharacterById(ctx.hammer)->Core()->m_Pos.x ? 1 : -1;
+ const int angle = (g_TestPolicy-1)/6 - 10;
+ const float rad = 0.08726646f * angle;
+ options.anchors[0].x = toward*(int)std::lround(400*std::sin(rad));
+ options.anchors[0].y = (int)std::lround(400*std::cos(rad));
 }
 ''')
 # Same physics, input trace and toolchain. Namespace the previous planner, with

@@ -199,7 +199,7 @@ int AvoidBench()
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
-	for(int pass = -60; pass < 3; ++pass)
+	for(int pass = -126; pass < 3; ++pass)
 	{
 		const int variant = pass < 0 ? 2 : pass;
 		g_TestPolicy = pass < 0 ? -pass : 0;
@@ -254,7 +254,7 @@ int AvoidBench()
 				Require(world.m_GameTick == 500+n && world.m_pChild == nullptr && !p->m_pChild &&
 					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
 					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
-				if(pass==2 && f.hammer)
+				if((pass==2 || pass==1) && f.hammer)
 					std::printf("TRACE %s n=%d pos=%.0f,%.0f vy=%.2f d=%d hook=%d aim=%d,%d state=%d %s\n",
 						names[s], n, before.x, before.y, velocity.y, in.m_Direction, in.m_Hook,
 						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
