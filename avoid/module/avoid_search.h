@@ -357,10 +357,23 @@ inline CandidateList Generate(Action a, const Options &o)
 		}
 		else add({b});
 	};
+	if(o.lock && o.rehook && o.release && o.hook && a.hook && !o.combo && !o.hold)
+	{
+		// Delay restoring manual hook only while its replay shows danger.
+		for(int wait : {3, 5, 8})
+		{
+			Candidate waitForArc{a};
+			waitForArc.action.hook = 0;
+			waitForArc.refire = wait;
+			waitForArc.aimX = a.x;
+			waitForArc.aimY = a.y;
+			add(waitForArc);
+		}
+	}
 	if(!o.combo && !o.hold && o.hook && o.aim && o.count)
 	{
 		if(o.urgentHook) { anchor(0); anchor(1); }
-		if(o.hookBrake && !a.hook && o.release)
+		if(o.hookBrake && !a.hook && o.release && (o.swing || o.brakeDir))
 		{
 			Candidate pulse{o.anchors[0]};
 			pulse.action.dir = a.dir;
@@ -497,7 +510,15 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		const int futurePenalty = std::clamp(v.future, 0, 9000);
 		const int brace = o.combo && p.action.hook && p.action.y > 0 ?
 			o.anchorWeight + (p.action.dir == o.exitDir ? o.directionWeight : 0) : 0;
-		const int score = brace + preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
+		int flicker = 0;
+		if(o.lock && !o.combo && manual.hook && o.stability && survives)
+		{
+			const bool wasHeld = o.attached;
+			if((p.action.hook != 0) != wasHeld) flicker += 3*o.stability;
+			if(p.refire < 3) flicker += o.stability;
+			if(p.drop < 2) flicker += o.stability;
+		}
+		const int score = brace - flicker + preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};

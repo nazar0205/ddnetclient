@@ -138,6 +138,10 @@ public:
 			manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
 		case 60: y=400; Row(10,TILE_FREEZE); Row(15,TILE_FREEZE); Row(6,TILE_SOLID);
 			manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
+		case 62: case 63:
+			y=400; vx=which==62?12:-12;
+			Row(6,TILE_SOLID); Column(which==62?12:8,TILE_FREEZE);
+			manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
 		case 61: Row(9,TILE_SOLID); manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
 		case 50: hammer=true; duration=60; break;
 		case 37: Column(11, TILE_FREEZE); duration=96; break;
@@ -145,7 +149,7 @@ public:
 		}
 		auto *p = Spawn(0, which == 22 ? 347 : which == 35 ? 347 : which == 36 ? 325 : 336, y, vx, vy);
 		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
-		if(which == 24 || (which>=58 && which<=60))
+		if(which == 24 || (which>=58 && which<=63 && which!=61))
 		{
 			auto core = p->GetCore();
 			core.m_HookState = HOOK_GRABBED;
@@ -211,7 +215,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -219,10 +223,10 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static float previousX[62]{};
-		static bool baseline[62]{}, previousLost[62]{};
+		static float previousX[64]{};
+		static bool baseline[64]{}, previousLost[64]{};
 		int lostWins=0;
-		for(int s = 0; s < 62; ++s)
+		for(int s = 0; s < 64; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -394,7 +398,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves >= 47 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
+		if(variant == 2) Require(saves >= 51 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	return 0;
 }
