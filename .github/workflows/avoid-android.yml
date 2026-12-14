@@ -111,7 +111,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: f565c7c0c3df4387a7bd0d67b060be979e14a64d
+        ref: 8a6d9087d5eeb108391b35c1b38aa2476d94cd02
         path: previous
         persist-credentials: false
     - name: Prepare offline DDNet fixtures

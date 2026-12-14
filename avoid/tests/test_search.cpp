@@ -93,4 +93,30 @@ int main(){
  });
  assert(d.index && d.choice.turn==1 && Same(d.choice.action,manual));
  std::cout<<"PASS prefer verified ground stop to retreat near edge\n";
+ Candidate multi{{1,0,1,1,-1}};
+ multi.turn=2; multi.direction=-1; multi.settle=4;
+ multi.drop=2; multi.refire=4; multi.detach=6; multi.aimY=100;
+ auto shifted=multi;
+ for(int i=0;i<80;i++){
+  assert(Same(At(multi,i),At(shifted,0)));
+  shifted=Shift(shifted);
+  assert(shifted.turn==51 || i==0);
+ }
+ assert(!At(multi,6).hook && At(multi,4).hook && !At(multi,4).dir);
+ std::cout<<"PASS rolling settle and second release, inactive timers stay inactive\n";
+ assert(Compatible(manual,{1,0,0,100,3}));
+ assert(!Compatible({1,0,1,100,0},{1,0,1,100,3}));
+ std::cout<<"PASS touch jitter preserves unused aim only\n";
+ Options drag{};
+ drag.counter=-1; drag.dragging=true; drag.cap=4;
+ d=Search({0,0,0,0,-100},drag,[](Candidate p,int,int h){
+  return p.action.dir==-1 && !At(p,2).dir ? Outcome{h,true,0} : Outcome{1,true,1};
+ });
+ assert(d.index && d.best.safe==20);
+ std::cout<<"PASS counter pulse against sustained drag\n";
+ d=Search(manual,drag,[](Candidate,int i,int h){
+  Outcome v{i?h:1,true,i?0u:1u};v.discarded=i!=0;return v;
+ });
+ assert(!d.index && !d.aborted);
+ std::cout<<"PASS pruned candidates cannot be applied\n";
 }

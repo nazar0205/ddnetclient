@@ -105,6 +105,10 @@ public:
 		case 22: Column(11, TILE_FREEZE); Row(16, TILE_FREEZE); break;
 		case 24: y = 561; Row(13, TILE_FREEZE); Row(9, TILE_SOLID);
 			manual.m_Hook = 1; manual.m_TargetX = 0; manual.m_TargetY = -300; break;
+		case 25: case 26: Column(11, TILE_FREEZE); duration=150; break;
+		case 27: case 28: case 29: hammer=true; Row(15, TILE_FREEZE); break;
+		case 30: Column(9, TILE_FREEZE); manual.m_Direction=-1; duration=80; break;
+		case 31: Row(16, TILE_FREEZE); manual.m_Direction=1; duration=60; break;
 		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
 		auto *p = Spawn(0, which == 22 ? 347 : 336, y, vx, vy);
@@ -122,9 +126,9 @@ public:
 			core.m_Jumped = 2; core.m_JumpedTotal = 1;
 			p->SetCore(core);
 		}
-		if(which == 6 || which == 7 || which == 22) Spawn(1, 600, y, 0, 0, true);
+		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26) Spawn(1, 600, y, 0, 0, true);
 		if(which == 7) Spawn(2, 253, y-35, -1, 0, true);
-		if(which == 8) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
+		if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
 		// In the playback world only, enable the same local tile transfer as
 		// in trials. The stock predictor lacks player teleports.
@@ -171,7 +175,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -179,8 +183,8 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static bool baseline[25]{};
-		for(int s = 0; s < 25; ++s)
+		static bool baseline[32]{};
+		for(int s = 0; s < 32; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -195,6 +199,7 @@ int AvoidBench()
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
 				auto in = f.manual;
+				if(s == 31 || s == 30) in.m_TargetY = (n*13)%17 - 8;
 				if(s == 16) in.m_Direction = (n/40)%2 ? 1 : -1;
 				auto &world = f.w;
 				auto *p = world.GetCharacterById(0);
@@ -212,7 +217,7 @@ int AvoidBench()
 					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
 					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
 				if(changed) ++changes;
-				if(s == 16 || s == 17) { ++safeTicks; falseActions += changed; }
+				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)
 				{
 					jumps += in.m_Jump && !sent.m_Jump;
@@ -221,6 +226,13 @@ int AvoidBench()
 				}
 				world.m_AvoidHammerHit = false;
 				p->OnDirectInput(&sent);
+				if(s == 25 || s == 26)
+				{
+					auto pull = peer->AvoidInput();
+					pull.m_Hook = s == 25 || n < 13;
+					pull.m_Direction = n < 12 ? 1 : 0;
+					peer->OnPredictedInput(&pull);
+				}
 				if(f.hammer)
 				{
 					for(int id = 1; id <= 2; ++id)
@@ -229,7 +241,10 @@ int AvoidBench()
 						auto hit = q->AvoidInput();
 						hit.m_TargetX = (int)(before.x-q->Core()->m_Pos.x);
 						hit.m_TargetY = (int)(before.y-q->Core()->m_Pos.y);
-						const bool fire = n == 1 + (id-1)*3 || n == 17 + (id-1)*3;
+						const int first = s == 27 ? 0 : s == 28 ? 5 : s == 29 ? 2 : 1;
+						const int gap = s == 27 ? 2 : s == 28 ? 4 : s == 29 ? 7 : 3;
+						const int t = n - first - (id-1)*gap;
+						const bool fire = t == 0 || t == 16;
 						hit.m_Fire = (q->AvoidFire() + ((q->AvoidFire() & 1) != (int)fire)) & INPUT_STATE_MASK;
 						q->OnDirectInput(&hit);
 						q->OnPredictedInput(&hit);
@@ -272,7 +287,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves > 0 && !falseActions, "rescue and safe manual regression");
+		if(variant == 2) Require(saves > 0 && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	return 0;
 }

@@ -11,6 +11,12 @@ inline bool Same(Action a, Action b)
 	return a.dir == b.dir && a.jump == b.jump && a.hook == b.hook && a.x == b.x && a.y == b.y;
 }
 
+// Touch aiming must not invalidate steering when the aim is unused.
+inline bool Compatible(Action a, Action b)
+{
+	return a.dir == b.dir && a.jump == b.jump && a.hook == b.hook &&
+		(!a.hook || (a.x == b.x && a.y == b.y));
+}
 // A prefix, a second steering phase, and independently timed jump/hook edges.
 struct Candidate
 {
@@ -18,11 +24,13 @@ struct Candidate
 	int release = 0; // 1 pulse, 2 release/press, 3 double pulse
 	int turn = 51, direction = 0, second = 2, drop = 51, refire = 51;
 	int aimX = 0, aimY = 0;
+	int settle = 51, finalDir = 0, detach = 51;
 };
 inline Action At(const Candidate &p, int t)
 {
 	Action a = p.action;
 	if(t >= p.turn) a.dir = p.direction;
+	if(t >= p.settle) a.dir = p.finalDir;
 	if(p.release == 1) a.jump = t == 0;
 	if(p.release == 2) a.jump = t == 1;
 	if(p.release == 3) a.jump = (t == 0 && p.action.jump) || t == p.second;
@@ -33,6 +41,7 @@ inline Action At(const Candidate &p, int t)
 		a.x = p.aimX;
 		a.y = p.aimY;
 	}
+	if(t >= p.detach) a.hook = 0;
 	return a;
 }
 inline Candidate Shift(Candidate p)
@@ -44,9 +53,12 @@ inline Candidate Shift(Candidate p)
 		p.release = p.second == 1 ? 2 : 3;
 	}
 	else p.release = p.release == 2 ? 1 : 0;
-	if(--p.turn <= 0) p.turn = 51;
-	if(--p.drop <= 0) p.drop = 51;
-	if(--p.refire <= 0) p.refire = 51;
+	auto advance = [](int &t) { if(t < 51 && --t <= 0) t = 51; };
+	advance(p.turn);
+	advance(p.settle);
+	advance(p.drop);
+	advance(p.refire);
+	advance(p.detach);
 	return p;
 }
 struct Outcome
@@ -59,7 +71,7 @@ struct Outcome
 	// In peer trials keep the unmodified-input outcome separate from
 	// hypothetical strikes or releases, even when both share a worst case.
 	int nominal = 0, passed = 0, totalTicks = 0;
-	bool settled = false;
+	bool settled = false, discarded = false;
 };
 struct Options
 {
@@ -68,10 +80,11 @@ struct Options
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
 	int counter = 0;
+	bool dragging = false;
 	bool lifting = false, strike = false, edge = false;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
-	std::array<Action, 10> anchors{};
+	std::array<Action, 16> anchors{};
 	int count = 0;
 };
 inline int Cost(Action a, Action b)
@@ -118,6 +131,12 @@ inline CandidateList Generate(Action a, const Options &o)
 		Candidate resist{a};
 		resist.action.dir = o.counter;
 		add(resist);
+		if(o.dragging && o.brake)
+		{
+			Candidate pulse = resist;
+			pulse.turn = 2;
+			add(pulse);
+		}
 		if(o.hook && o.aim && !a.hook && o.count)
 		{
 			resist.action.hook = 1;
@@ -137,6 +156,15 @@ inline CandidateList Generate(Action a, const Options &o)
 			for(int dir : {-1, 1}) { escape.action.dir = dir; add(escape); }
 		}
 	}
+	if(o.dragging && o.hook && o.aim && !a.hook && o.count)
+	{
+		Candidate hold{a};
+		hold.action.hook = 1;
+		hold.action.x = o.anchors[0].x;
+		hold.action.y = o.anchors[0].y;
+		add(hold);
+		if(o.release) { hold.drop = 3; add(hold); }
+	}
 	// Delay a change of direction only when a fully replayed braking
 	// sequence remains viable. Do not spend emergency slots on deferral.
 	if(o.edge && o.move)
@@ -151,6 +179,12 @@ inline CandidateList Generate(Action a, const Options &o)
 		coast.turn = 1;
 		add(coast);
 		if(o.brake && o.brakeDir) { coast.direction = o.brakeDir; add(coast); }
+		if(o.edge && o.brake && o.brakeDir)
+		{
+			coast.settle = 2;
+			add(coast);
+			coast.settle = 51;
+		}
 		coast.turn = 2;
 		coast.direction = 0;
 		add(coast);
@@ -258,14 +292,15 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 96);
 	auto list = Generate(manual, o);
 	struct Node { int score = -1000000; Candidate plan{}; };
-	std::array<Node, 4> beam{};
+	std::array<Node, 8> beam{};
 	int bestScore = -1000000;
 	auto run = [&](int i) {
 		const Candidate p = list.data[i];
 		const Outcome v = eval(p, i, o.horizon);
 		++r.simulations;
+		if(v.discarded) return;
 		if(!v.complete) { r.aborted = true; return; }
-		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.release != 0) +
+		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.settle < o.horizon) + (p.detach < o.horizon) + (p.release != 0) +
 			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
 		if(!o.emergency && p.action.jump && !manual.jump) cost += 3;
 		if(o.reuse && !o.emergency)
@@ -300,22 +335,34 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		save();
 	};
 	const int original = list.size;
-	const int seed = std::min(list.size, std::max(5, cap * 2 / 3));
+	const bool wide = cap >= 40 && (o.emergency || o.mode == 2 || o.mode == 4);
+	const int seed = std::min(list.size, std::max(5, wide ? cap / 2 : cap * 2 / 3));
 	auto room = [&]() { return !r.aborted && r.simulations < cap; };
 	for(int i = 1; i < seed && room(); ++i) run(i);
 	auto expand = [&](Candidate p) {
 		if(room() && list.add(p, o.horizon)) run(list.size - 1);
 	};
-	for(int round = 0; round < (o.emergency ? 3 : 2) && room(); ++round)
+	for(int round = 0; round < (wide ? 5 : o.emergency ? 3 : 2) && room(); ++round)
 	{
 		const auto parents = beam;
 		const int split = std::clamp((r.baseline.safe + 1) / (round + 2), 1, 12);
-		for(const Node &node : parents)
+		const int width = wide ? 8 : 4;
+		const int stopAt = wide ? r.simulations + std::max(4, (cap - r.simulations) / (5-round)) : cap;
+		for(int j = 0; j < width && r.simulations < stopAt; ++j)
 		{
+			const Node &node = parents[j];
 			if(!room() || node.score == -1000000) break;
 			Candidate p = node.plan;
 			if(o.move)
 			{
+				if(p.turn < o.horizon-1 && p.settle == 51)
+				{
+					p.settle = std::min(o.horizon-1, p.turn + 1 + round);
+					p.finalDir = p.direction ? 0 : -p.action.dir;
+					expand(p);
+					p = node.plan;
+				}
+				p.settle = 51;
 				p.turn = split;
 				p.direction = round == 0 ? 0 : (p.action.dir ? -p.action.dir : o.brakeDir);
 				expand(p);
@@ -331,6 +378,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 			p = node.plan;
 			if(p.action.hook && o.release)
 			{
+				if(p.refire < o.horizon-1)
+				{
+					p.detach = std::min(o.horizon-1, p.refire + 1 + round);
+					expand(p);
+				}
+				p.detach = p.refire = 51;
 				p.drop = split;
 				expand(p);
 				if(o.smart && o.aim && o.hook && o.count)

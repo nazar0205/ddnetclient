@@ -24,7 +24,7 @@ class CAvoid
 		Freeze = 1, Death = 2, Deep = 4, Live = 8, Pull = 16, Push = 32,
 		Hammer = 64, Speedup = 128, Fall = 256, Fly = 512, Multi = 1024
 	};
-	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach };
+	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach, LateRelease, FastHit, LateHit };
 	struct Path
 	{
 		std::array<vec2, 51> points{};
@@ -43,6 +43,7 @@ class CAvoid
 	CGameWorld m_Sim;
 	Path m_Base{}, m_Selected{}, m_Work{}, m_Worst{};
 	bool m_Danger = false, m_Verified = false, m_Drawing = false;
+	int m_PullTicks = 0;
 	int m_LastId = -1, m_LastTick = -1;
 	Action m_Manual{};
 	Plan m_Plan{};
@@ -160,8 +161,8 @@ class CAvoid
 		const float bias = std::atan2(-k->m_Vel.x, lift ? -std::max(4.f, -k->m_Vel.y) : std::max(4.f, k->m_Vel.y));
 		const float launch = CCharacterCore::PhysicalSize() * 1.5f;
 		if(reach <= launch) return;
-		std::array<float, 10> scores{}, angles{};
-		const int rays = o.smart ? (o.emergency ? 32 : (o.mode == 0 ? 10 : 20)) : 4;
+		std::array<float, 16> scores{}, angles{};
+		const int rays = o.smart ? (o.emergency || o.dragging ? 48 : (o.mode == 0 ? 10 : o.mode == 2 ? 36 : 20)) : 4;
 		const float step = 6.2831853f / rays;
 		auto test = [&](float angle) {
 			if(Clock::now() >= deadline) return;
@@ -190,30 +191,39 @@ class CAvoid
 			int j = o.count;
 			while(j && score < scores[j-1])
 			{
-				if(j < 10) { scores[j] = scores[j-1]; angles[j] = angles[j-1]; }
+				if(j < 16) { scores[j] = scores[j-1]; angles[j] = angles[j-1]; }
 				--j;
 			}
-			if(j >= 10) return;
+			if(j >= 16) return;
 			scores[j] = score;
 			angles[j] = angle;
-			o.count = std::min(o.count + 1, 10);
+			o.count = std::min(o.count + 1, 16);
 		};
 		for(int i = 0; i < rays; ++i) test(i*step);
 		if(o.smart)
 		{
 			test(bias);
+			if(o.counter) test(o.counter * 1.57079633f);
+			if(o.strike) test(3.14159265f);
 			const auto coarse = angles;
 			const int n = std::min(o.count, 3);
 			for(int i = 0; i < n; ++i)
 				for(float offset : {-0.45f, 0.45f}) test(coarse[i] + offset*step);
+			if((o.emergency || o.dragging || o.mode == 2) && o.count)
+			{
+				const float best = angles[0];
+				for(float offset : {-0.2f, 0.2f, -0.08f, 0.08f}) test(best + offset*step);
+			}
 		}
 		for(int i = 0; i < o.count; ++i)
 			o.anchors[i] = {0, 0, 1, (int)std::lround(400*std::sin(angles[i])), (int)std::lround(-400*std::cos(angles[i]))};
 	}
 	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer, int second = -1)
 	{
-		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo;
-		if(t > 0 && !striking) return;
+		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo ||
+			scenario == Scenario::FastHit || scenario == Scenario::LateHit;
+		const bool dropping = scenario == Scenario::LateRelease && t == 4;
+		if(t > 0 && !striking && !dropping) return;
 		CGameWorld::CEntityIterator it(&w, CGameWorld::ENTTYPE_CHARACTER);
 		int active = 0;
 		while(auto *p = static_cast<CCharacter *>(it.Next()))
@@ -224,9 +234,9 @@ class CAvoid
 			const bool attacker = striking && (p->GetCid() == hammer || delayed);
 			const bool pulling = p->Core()->HookedPlayer() == local.GetCid();
 			auto in = p->AvoidInput();
-			if(pulling && t == 0)
+			if(pulling && (t == 0 || dropping))
 			{
-				in.m_Hook = scenario != Scenario::Release && !(scenario == Scenario::Split && active++ % 2 == 0);
+				in.m_Hook = !dropping && scenario != Scenario::Release && !(scenario == Scenario::Split && active++ % 2 == 0);
 				if(scenario == Scenario::Reverse || scenario == Scenario::Split)
 					in.m_Direction = in.m_Direction ? -in.m_Direction : (offset.x < 0 ? 1 : -1);
 			}
@@ -238,7 +248,8 @@ class CAvoid
 				in.m_TargetX = (int)offset.x;
 				in.m_TargetY = (int)offset.y;
 				const int fire = p->AvoidFire();
-				const int phase = t - (delayed ? 3 : 0);
+				const int offsetTicks = delayed ? 3 : scenario == Scenario::FastHit ? -1 : scenario == Scenario::LateHit ? 3 : 0;
+				const int phase = t - offsetTicks;
 				const bool press = phase == 1 || phase == 17;
 				in.m_Fire = (fire + ((fire & 1) != (int)press)) & INPUT_STATE_MASK;
 				p->OnDirectInput(&in);
@@ -259,7 +270,8 @@ class CAvoid
 		cfg.m_PredictEvents = false;
 		cfg.m_PredictDDRace = cfg.m_PredictTiles = true;
 		cfg.m_PredictFreeze = 1;
-		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit || scenario == Scenario::Combo) cfg.m_PredictWeapons = true;
+		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit || scenario == Scenario::Combo ||
+			scenario == Scenario::FastHit || scenario == Scenario::LateHit) cfg.m_PredictWeapons = true;
 		auto *p = m_Sim.GetCharacterById(ctx.id);
 		if(!p) return {};
 		p->m_CanMoveInFreeze = false;
@@ -416,7 +428,11 @@ public:
 				}
 			}
 		}
+		if(!ctx.pulls) m_PullTicks = 0;
+		else if(next) m_PullTicks = std::min(100, m_PullTicks + 1);
+		else if(id != m_LastId || source.GameTick() != m_LastTick) m_PullTicks = 1;
 		avoid::Options o;
+		o.dragging = g_Config.m_ClAvoidAntiDrag && g_Config.m_ClAvoidAntiPull && m_PullTicks >= 3;
 		o.mode = std::clamp(g_Config.m_ClAvoidMode, 0, 4);
 		o.move = g_Config.m_ClAvoidAutoMove;
 		o.jump = g_Config.m_ClAvoidAutoJump;
@@ -460,30 +476,34 @@ public:
 			g_Config.m_ClAvoidSmartHookRelease && g_Config.m_ClAvoidAutoHook &&
 			k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
 		const int releaseGuard = releasing && g_Config.m_ClAvoidAutoPrediction ? 8 : 0;
-		o.horizon = std::min(50, o.horizon + releaseGuard);
+		o.horizon = std::min(50, o.horizon + releaseGuard + (o.dragging && g_Config.m_ClAvoidAutoPrediction ? 4 : 0));
 		const int react = std::clamp(releaseGuard + g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
 			leadTicks + (o.mode == 2 ? 6 : o.mode == 0 ? -4 : 0) + (pressure ? 2 : 0), 1, 50);
-		o.reuse = m_HavePlan && next && !ctx.impact && avoid::Same(manual, m_Manual);
+		o.reuse = m_HavePlan && next && !ctx.impact && avoid::Compatible(manual, m_Manual);
 		if(o.reuse)
 		{
 			o.prior = avoid::Shift(m_Plan);
-			const auto &a = o.prior.action;
-			if((!o.move && (a.dir != manual.dir || o.prior.turn < 50)) ||
+			auto &a = o.prior.action;
+			if(!a.hook) { a.x = manual.x; a.y = manual.y; }
+			if((!o.move && (a.dir != manual.dir || o.prior.turn < 50 || o.prior.settle < 50)) ||
 				(!o.jump && (a.jump != manual.jump || o.prior.release)) ||
 				(!o.twice && o.prior.release == 3) ||
 				(!o.hook && (a.hook != manual.hook || o.prior.refire < 50)) ||
-				(!o.release && (a.hook != manual.hook || o.prior.drop < 50)) ||
+				(!o.release && (a.hook != manual.hook || o.prior.drop < 50 || o.prior.detach < 50)) ||
 				(!o.aim && (a.x != manual.x || a.y != manual.y || o.prior.refire < 50)))
 				o.reuse = false;
 		}
 
-		std::array<Scenario, 8> scenarios{Scenario::Hold};
+		std::array<Scenario, 11> scenarios{Scenario::Hold};
 		int count = 1;
-		auto include = [&](Scenario s) { if(count < ctx.limit) scenarios[count++] = s; };
+		// Reserve room for baseline and at least three responses when possible.
+		const int scenarioLimit = std::clamp(ctx.limit / 4, 1, (int)scenarios.size());
+		auto include = [&](Scenario s) { if(count < scenarioLimit) scenarios[count++] = s; };
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
 		{
 			include(Scenario::Release);
 			if(ctx.pulls > 1 && g_Config.m_ClAvoidMultiPullDefense) include(Scenario::Split);
+			if(o.dragging) include(Scenario::LateRelease);
 			if(o.mode != 0) include(Scenario::Reverse);
 		}
 		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer) include(Scenario::Hit);
@@ -492,11 +512,17 @@ public:
 			include(Scenario::SecondHit);
 		}
 		if(ctx.nearCount && g_Config.m_ClAvoidAntiPush && o.mode != 0) include(Scenario::Approach);
+		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0)
+		{
+			include(Scenario::FastHit);
+			if(o.horizon >= 6) include(Scenario::LateHit);
+		}
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
 		int tth = -1;
 		unsigned cause = 0;
 		bool emergency = false;
+		int baselineFloor = 0;
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
 			int nominal = 0, passed = 0, total = 0;
@@ -506,6 +532,13 @@ public:
 			{
 				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx);
 				if(!v.complete || Clock::now() >= ctx.deadline) return {};
+				// The minimum can never increase after a losing scenario.
+				// Return a dominated score, never store a partial path.
+				if(index && v.safe < baselineFloor)
+				{
+					v.discarded = true;
+					return v;
+				}
 				uncertain |= v.uncertain;
 				if(!i) nominal = v.safe;
 				passed += v.safe == horizon && !v.reasons;
@@ -536,9 +569,10 @@ public:
 			return worst;
 		};
 		auto prepare = [&](avoid::Options &options, Result base) {
+			baselineFloor = base.safe;
 			emergency = g_Config.m_ClAvoidEmergencyEscape &&
 				(base.safe <= 3 + leadTicks/2 || ctx.impact || ctx.pulls > 1);
-			options.edge = count == 1 && !ctx.impact && !ctx.pulls && !ctx.nearCount &&
+			options.edge = g_Config.m_ClAvoidPrecisionEdge && !ctx.impact && !ctx.pulls &&
 				manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
 				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
 			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) || (ctx.impact && k->m_Vel.y < -2.f));
@@ -550,8 +584,8 @@ public:
 				ctx.limit = std::min(maxRuns, ctx.limit + std::max(6, ctx.limit/2));
 				ctx.deadline = start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500));
 			}
-			options.cap = std::max(1, ctx.limit / count);
-			if(options.cap > 1) Anchors(*local, options, ctx.deadline, cause);
+			options.cap = 1 + std::max(0, ctx.limit - ctx.runs) / count;
+			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(us/6)), cause);
 		};
 		const auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; });
 		m_Sim.Clear();
@@ -572,7 +606,7 @@ public:
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
 		const char *level = !d.baseline.complete ? "unknown" : tth < 0 ? (m_Verified ? "low" : "uncertain") : tth < 6 ? "high" : "medium";
 		std::snprintf(m_Status, sizeof(m_Status), "%s | %s | %s | hit %s / %d ticks%s%s", state, level,
-			Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : "", d.aborted ? " | budget" : "");
+			Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
 		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs);
 		return applied;
 	}

@@ -4,10 +4,10 @@ import re
 FLAGS = [
     ['AutoPrediction', 'AutoMove', 'AutoBrake', 'AutoJump', 'SmartDoubleJump',
      'AutoHook', 'SmartHook', 'AutoAim', 'SmartHookRelease', 'MomentumControl',
-     'PingCompensation', 'EmergencyEscape'],
+     'PingCompensation', 'EmergencyEscape', 'PrecisionEdge'],
     ['AntiPull', 'MultiPullDefense', 'AntiHammer', 'AntiPush', 'AntiFall',
      'AntiFly', 'AntiFreeze', 'AntiDeepFreeze', 'AntiLiveFreeze', 'AntiDeath',
-     'AntiSpeedup'],
+     'AntiSpeedup', 'AntiDrag'],
     ['DrawPrediction', 'PerformanceHud']
 ]
 SLIDERS = [
