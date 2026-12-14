@@ -774,6 +774,8 @@ public:
 				const int incoming = delta.x > 0.f ? -1 : 1;
 				options.exitDir = local->IsGrounded() && !ctx.impact ? incoming :
 					std::abs(k->m_Vel.x) > 2.f ? (k->m_Vel.x > 0 ? -1 : 1) : incoming;
+				// On descent, avoid landing inside the next contact radius.
+				if(k->m_Vel.y > 0.5f) options.exitDir = -incoming;
 				options.anchorWeight = 1000;
 				options.directionWeight = 250;
 			}
@@ -805,7 +807,8 @@ public:
 				Clock::now() < ctx.deadline)
 			{
 				const float side = k->m_Pos.x < source.GetCharacterById(ctx.hammer)->Core()->m_Pos.x ? 1.f : -1.f;
-				const vec2 dir(0.34202014f*side, 0.93969262f); // 20 degrees from vertical
+				constexpr float Angle = 25.f * 0.01745329252f;
+				const vec2 dir(side*std::sin(Angle), std::cos(Angle));
 				const float launch = CCharacterCore::PhysicalSize()*1.5f;
 				const float reach = std::clamp((float)k->m_Tuning.m_HookLength, 0.f, 1600.f);
 				vec2 hit;
