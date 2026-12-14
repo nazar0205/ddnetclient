@@ -212,10 +212,14 @@ int AvoidBench()
 				bool changed = variant == 1 ? previous.Override(world, 0, in, f.lead) :
 					variant == 2 && advanced.Override(world, 0, in, f.lead);
 				auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now()-start).count();
-				if(variant) (s < 16 || s > 17 ? timings : idle).push_back(elapsed);
+				if(variant) (s == 16 || s == 17 || s == 20 || s == 31 ? idle : timings).push_back(elapsed);
 				Require(world.m_GameTick == 500+n && world.m_pChild == nullptr && !p->m_pChild &&
 					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
 					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
+				if(f.hammer && variant == 2)
+					std::printf("TRACE %s n=%d pos=%.0f,%.0f vy=%.2f d=%d hook=%d aim=%d,%d state=%d %s\n",
+						names[s], n, before.x, before.y, velocity.y, in.m_Direction, in.m_Hook,
+						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
 				if(changed) ++changes;
 				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)

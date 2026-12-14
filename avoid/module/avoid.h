@@ -280,6 +280,7 @@ class CAvoid
 		int peak = 0;
 		const int margin = g_Config.m_ClAvoidSafetyMargin;
 		const bool momentum = g_Config.m_ClAvoidMomentumControl;
+		bool quiet = !ctx.impact && !ctx.pulls;
 		bool uncertain = ctx.impact || ctx.nearCount || ctx.pulls || scenario != Scenario::Hold;
 		for(int t = 0; t < horizon; ++t)
 		{
@@ -309,6 +310,7 @@ class CAvoid
 				m_Work.tip = k->m_HookPos;
 				m_Work.hook = true;
 			}
+			quiet &= !m_Sim.m_AvoidAmbiguous && !m_Sim.m_AvoidTeleport && !k->m_NewHook;
 			if(m_Sim.m_AvoidPush) causes |= Push;
 			if(m_Sim.m_AvoidHammerHit) causes |= Hammer;
 			if(!k->m_AttachedPlayers.empty()) causes |= Pull;
@@ -340,7 +342,7 @@ class CAvoid
 					if(k->m_HookState == HOOK_RETRACTED) tail += 8;
 					Result result{horizon, true, 0, tail, unknown || risk > 40};
 					result.settled = grounded && std::abs(k->m_Vel.x) < 0.6f &&
-						!unknown && !(causes & (Pull | Hammer | Push | Speedup));
+						quiet && !(causes & (Pull | Hammer | Push | Speedup));
 					return result;
 				}
 			}
@@ -506,13 +508,19 @@ public:
 			if(o.dragging) include(Scenario::LateRelease);
 			if(o.mode != 0) include(Scenario::Reverse);
 		}
-		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer) include(Scenario::Hit);
+		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer)
+		{
+			// With two strikers, bracket an immediate attack and a staggered pair
+			// inside the normal budget, before adding less urgent single swings.
+			include(ctx.secondHammer >= 0 && ctx.limit < 42 ? Scenario::FastHit : Scenario::Hit);
+		}
 		if(ctx.secondHammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0) {
 			include(Scenario::Combo);
 			include(Scenario::SecondHit);
 		}
 		if(ctx.nearCount && g_Config.m_ClAvoidAntiPush && o.mode != 0) include(Scenario::Approach);
-		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0)
+		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0 &&
+			(ctx.secondHammer < 0 || ctx.limit >= 42))
 		{
 			include(Scenario::FastHit);
 			if(o.horizon >= 6) include(Scenario::LateHit);
@@ -526,7 +534,7 @@ public:
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
 			int nominal = 0, passed = 0, total = 0;
-			bool uncertain = false;
+			bool uncertain = false, allSettled = true;
 			vec2 expected = k->m_Vel;
 			for(int i = 0; i < count; ++i)
 			{
@@ -539,6 +547,7 @@ public:
 					v.discarded = true;
 					return v;
 				}
+				allSettled &= v.settled;
 				uncertain |= v.uncertain;
 				if(!i) nominal = v.safe;
 				passed += v.safe == horizon && !v.reasons;
@@ -552,6 +561,7 @@ public:
 				}
 			}
 			worst.uncertain |= uncertain;
+			worst.settled = allSettled;
 			worst.nominal = nominal;
 			worst.passed = passed;
 			worst.totalTicks = total;
@@ -575,7 +585,8 @@ public:
 			options.edge = g_Config.m_ClAvoidPrecisionEdge && !ctx.impact && !ctx.pulls &&
 				manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
 				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
-			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) || (ctx.impact && k->m_Vel.y < -2.f));
+			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) ||
+				((ctx.impact || ctx.hammer >= 0) && k->m_Vel.y < -2.f));
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
 				emergency = true;
 			options.emergency = emergency;
@@ -585,6 +596,9 @@ public:
 				ctx.deadline = start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500));
 			}
 			options.cap = 1 + std::max(0, ctx.limit - ctx.runs) / count;
+			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
+				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
+				options.recast = true;
 			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(us/6)), cause);
 		};
 		const auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; });

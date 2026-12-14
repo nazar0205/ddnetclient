@@ -80,7 +80,7 @@ struct Options
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
 	int counter = 0;
-	bool dragging = false;
+	bool dragging = false, recast = false;
 	bool lifting = false, strike = false, edge = false;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
@@ -117,6 +117,23 @@ inline CandidateList Generate(Action a, const Options &o)
 	auto add = [&](Candidate p) { list.add(p, o.horizon); };
 	add({a});
 	if(o.reuse) add(o.prior);
+	if(o.strike && o.move && o.hook && o.aim && !a.hook && o.count && !o.recast)
+	{
+		// Moving toward a lateral anchor can carry the tee beyond the
+		// second attacker's reach before the next swing.
+		for(int sign : {-1, 1})
+		{
+			int best = -1;
+			for(int i = 0; i < o.count; ++i)
+				if(o.anchors[i].y > 0 && sign*o.anchors[i].x > 0 &&
+					(best < 0 || sign*o.anchors[i].x > sign*o.anchors[best].x)) best = i;
+			if(best < 0) continue;
+			Candidate side{o.anchors[best]};
+			side.action.dir = sign;
+			side.action.jump = a.jump;
+			add(side);
+		}
+	}
 	// Reserve early slots for immediate defenses even with several peer scenarios.
 	if(o.release && a.hook && o.lifting)
 	{
@@ -155,6 +172,15 @@ inline CandidateList Generate(Action a, const Options &o)
 		{
 			for(int dir : {-1, 1}) { escape.action.dir = dir; add(escape); }
 		}
+	}
+	// Re-aiming a grabbed hook has no effect until a release edge.
+	if(o.recast && o.aim && o.count)
+	{
+		Candidate retry{a};
+		retry.refire = 1;
+		retry.aimX = o.anchors[0].x;
+		retry.aimY = o.anchors[0].y;
+		add(retry);
 	}
 	if(o.dragging && o.hook && o.aim && !a.hook && o.count)
 	{
