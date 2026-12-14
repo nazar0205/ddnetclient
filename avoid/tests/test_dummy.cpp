@@ -21,6 +21,10 @@ int main()
 	assert(ProtectedHook(2,3,false,true));
 	assert(!ProtectedHook(2,2,true,true));
 	assert(!Eligible(Aggressive,2,0,1,false,true));
+	assert(Eligible(Aggressive,2,0,1,false,true,true));
+	assert(!Eligible(Aggressive,2,0,1,true,true,true));
+	assert(!Eligible(Aggressive,0,0,1,false,true,true));
+	assert(CombatHorizon(100,2,false,true)==100);
 	assert(FollowDirection(500,0,300)==1);
 	assert(FollowDirection(100,0,300)==-1);
 	assert(FollowDirection(300,0,300)==0);

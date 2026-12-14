@@ -318,12 +318,65 @@ static void CheckDummyAI()
 	std::puts("PASS dummy target selection and guardian authorization");
 }
 
+static void TimerBench()
+{
+	int returned=0,unsafe=0,active=0;
+	for(int trial=0;trial<80;++trial)
+	{
+		AvoidFixture f(16);
+		f.hammer=true;
+		const int side=trial%2?1:-1;
+		const int x=592-side*(24+4*((trial/2)%10));
+		auto *self=f.Spawn(1,x-side*42,561,0,0);
+		auto *target=f.Spawn(2,x,561,0,0);
+		const int timer=12+trial/20*10;
+		target->m_FreezeTime=timer;
+		auto *layer=trial%4<2?f.tiles:f.front;
+		for(int y=1;y<18;++y)layer[y*AvoidFixture::W+18].m_Index=TILE_FREEZE;
+		f.w.m_AvoidTargetId=2;
+		f.w.m_LocalClientId=1;
+		self->m_IsLocal=true;
+		CDummyAI bot;
+		std::array<bool,MAX_CLIENTS> allies{};
+		auto select=[&](){return CDummyAI::Select(f.w,1,0,dummy_ai::Aggressive,allies,800);};
+		Require(select()==2,"timer target outside freeze");
+		allies[2]=true;
+		Require(select()==-1,"timer whitelist");
+		allies[2]=false;
+		const int cell=17*AvoidFixture::W+x/32;
+		layer[cell].m_Index=TILE_FREEZE;
+		Require(select()==-1,"stable frozen target");
+		layer[cell].m_Index=0;
+		CNetObj_PlayerInput input{};
+		bool acted=false;
+		int streak=0;
+		for(int tick=0;tick<60;++tick)
+		{
+			input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+			if(tick<timer && (input.m_Direction || input.m_Hook || input.m_Fire || input.m_Jump))acted=true;
+			self->OnDirectInput(&input);
+			++f.w.m_GameTick;
+			self->OnPredictedInput(&input);
+			f.w.Tick();
+			if(self->m_FreezeTime)break;
+			const int idx=f.map.GetPureMapIndex(target->GetPos());
+			streak=target->m_FreezeTime>0 && layer[idx].m_Index==TILE_FREEZE?streak+1:0;
+		}
+		active+=acted;
+		unsafe+=self->m_FreezeTime!=0;
+		returned+=streak>=5 && !self->m_FreezeTime;
+	}
+	std::printf("BOT timer active=%d/80 stable=%d/80 unsafe=%d\n",active,returned,unsafe);
+	Require(active>0,"timer bot idle");
+}
+
 static void BotBench()
 {
 	g_Config.m_ClAvoidDummyCombo=1;
 	g_Config.m_ClAvoidDummyRange=800;
 	g_Config.m_ClAvoidDummyBudget=3000;
 	g_Config.m_ClAvoidDummyPower=2;
+	TimerBench();
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
 		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;

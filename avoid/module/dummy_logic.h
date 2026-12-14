@@ -23,10 +23,10 @@ inline bool AllowedName(const char *list,const char *name)
 	}
 	return false;
 }
-inline bool Eligible(int mode,int id,int owner,int self,bool allowed,bool frozen)
+inline bool Eligible(int mode,int id,int owner,int self,bool allowed,bool frozen,bool needsReturn=false)
 {
 	if(id==self || mode==Off)return false;
-	return mode==Guardian ? (id==owner || allowed)&&frozen : id!=owner&&!allowed&&!frozen;
+	return mode==Guardian ? (id==owner || allowed)&&frozen : id!=owner&&!allowed&&(!frozen||needsReturn);
 }
 inline bool RescueEnabled(int mode,bool enabled)
 {
@@ -64,7 +64,7 @@ inline float Learn(float previous,float observed)
 }
 inline int CombatHorizon(int requested,int power,bool busy,bool adaptive)
 {
-	const int limit=power==0?18:power==1?34:50;
+	const int limit=power==0?18:power==1?50:100;
 	return std::clamp(requested,6,adaptive&&busy?std::min(limit,16):limit);
 }
 // Fixed-size flood search is a geometric hint, not a physics path.
