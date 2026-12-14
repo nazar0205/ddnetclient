@@ -68,3 +68,7 @@
 ## Auto Hammer 360 (экспериментально)
 
 Вкладка **Hammer**: Auto Hammer 360 (по умолчанию выключен) и Ignore Frozen (по умолчанию включён). Работает независимо от Avoid, только с выбранным молотом, в тренировочной среде с разрешённой автоматизацией. Проверяется штатная геометрия удара и перезарядка; выбирается ближайшая подходящая цель независимо от направления прицела. Ignore Frozen исключает обычный, глубокий и живой фриз из выбора цели, но другой персонаж может случайно попасть в область одного удара. Ручной огонь, смена оружия, новый крюк и активная коррекция Avoid имеют приоритет. Не увеличивает серверную дальность или скорость молота. Сетевые задержки могут приводить к промахам. Проверка на Android пока не проведена.
+
+### Strict Ignore Frozen update
+
+The existing Ignore Frozen toggle now rejects a whole swing if its predicted hit circle overlaps any known frozen, deep-frozen or live-frozen collidable tee (with a 0.25-unit rounding guard). A blocked target is skipped; another eligible target may be chosen. This is a conservative filter, not a server-side guarantee under latency. The input pulse now advances the original controls counter instead of maintaining a separate offset, preserving the counter through disable/reset; per-tick guards reset on map reset, death and dummy disconnect. Squared distances and an early reach check reduce work; no intentional delay is added. Normal cooldown, hook/manual control priority, and server limits still apply.

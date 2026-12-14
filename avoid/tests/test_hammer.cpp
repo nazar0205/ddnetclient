@@ -11,21 +11,35 @@ int main()
 		const float x=std::cos(angle), y=std::sin(angle);
 		assert(Hits(Toward(62*x,62*y),62*x,62*y,28,28));
 		assert(!Hits(Toward(64*x,64*y),64*x,64*y,28,28));
+		const auto center=Center(Toward(x,y),28);
+		assert(Protected(center,40*x,40*y,42));
+		assert(!Protected(center,-62*x,-62*y,42));
 	}
 	assert(Hits(Toward(0,0),0,0,28,28));
-	assert(Frozen(10,false,false) && Frozen(0,true,false) && Frozen(0,false,true));
+	assert(Frozen(10,false,false) && Frozen(-1,false,false) && Frozen(0,true,false) && Frozen(0,false,true));
 	assert(!Frozen(0,false,false));
-	FireCounter c;
-	assert(c.Pulse(10,0,63) && c.Wire(0,63)==2);
-	assert(!c.Pulse(10,0,63));
-	assert(c.Wire(1,63)==3);
-	assert(!c.Pulse(11,1,63));
-	assert(c.Wire(2,63)==4);
-	assert(c.Pulse(12,2,63) && c.Wire(2,63)==6);
-	for(int i=13;i<100;++i) {
-		const int before=c.Wire(2,63);
-		assert(c.Pulse(i,2,63));
-		assert(((c.Wire(2,63)-before)&63)==2);
+	for(int start=0; start<64; ++start)
+	{
+		FireCounter c;
+		int fire=start;
+		if(start&1) { assert(!c.Pulse(10,fire,63)); fire=(fire+1)&63; }
+		const int before=fire;
+		assert(c.Pulse(10,fire,63) && fire==((before+2)&63));
+		assert(!c.Pulse(10,fire,63));
+		const int after=fire;
+		c.Reset();
+		assert(fire==after); // a lifecycle reset never rewinds the wire counter
+		assert(c.Pulse(10,fire,63) && fire==((after+2)&63));
+		for(int i=11;i<100;++i)
+		{
+			const int previous=fire;
+			assert(c.Pulse(i,fire,63));
+			assert(((fire-previous)&63)==2);
+		}
+		fire=(fire+1)&63; // manual press
+		assert(!c.Pulse(100,fire,63));
+		fire=(fire+1)&63; // manual release
+		assert(c.Pulse(101,fire,63));
 	}
-	std::cout << "PASS hammer geometry 360 degrees, frozen filter and fire counter\n";
+	std::cout << "PASS 360 hammer geometry, strict frozen overlap, wrap and lifecycle reset\n";
 }

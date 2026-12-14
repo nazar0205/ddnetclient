@@ -4,38 +4,59 @@
 namespace avoid_hammer
 {
 struct Aim { int x = 0, y = -1; };
+struct Point { float x, y; };
+inline float Squared(float x, float y) { return x*x+y*y; }
 
 inline Aim Toward(float x, float y)
 {
-	const float len = std::hypot(x, y);
-	if(len < 0.001f) return {};
-	return {(int)std::lround(400.f*x/len), (int)std::lround(400.f*y/len)};
+	const float len2 = Squared(x,y);
+	if(len2 < 0.000001f) return {};
+	const float scale = 400.f/std::sqrt(len2);
+	return {(int)std::lround(x*scale), (int)std::lround(y*scale)};
+}
+
+inline Point Center(Aim aim, float ownRadius)
+{
+	const float len2 = Squared((float)aim.x,(float)aim.y);
+	if(len2 == 0.f) return {0.f,0.f};
+	const float scale=ownRadius*0.75f/std::sqrt(len2);
+	return {aim.x*scale,aim.y*scale};
+}
+
+inline bool InCircle(Point center, float dx, float dy, float radius)
+{
+	return Squared(dx-center.x,dy-center.y) < radius*radius;
 }
 
 inline bool Hits(Aim aim, float dx, float dy, float ownRadius, float targetRadius)
 {
-	const float len = std::hypot((float)aim.x, (float)aim.y);
-	if(len == 0.f) return false;
-	const float offset = ownRadius*0.75f/len;
-	return std::hypot(dx-aim.x*offset, dy-aim.y*offset) < ownRadius*0.5f+targetRadius;
+	if(!aim.x && !aim.y) return false;
+	return InCircle(Center(aim,ownRadius),dx,dy,ownRadius*0.5f+targetRadius);
 }
 
 inline bool Frozen(int freezeTime, bool deep, bool live)
 {
-	return freezeTime > 0 || deep || live;
+	return freezeTime != 0 || deep || live;
 }
 
-// DDNet uses a cyclic counter for fire edges. An automatic pulse adds two
-// transitions (press and release), preserving the manual button parity.
+// Conservative overlap test: skip the entire swing if a known frozen
+// character is within the hit circle (plus a small rounding margin).
+inline bool Protected(Point center, float dx, float dy, float radius)
+{
+	return InCircle(center,dx,dy,radius+0.25f);
+}
+
+// One shared cyclic fire counter in CControls, not an independent offset.
+// A press/release advances it by two and leaves manual button parity intact.
 struct FireCounter
 {
-	int offset = 0;
 	int LastTick = -1;
-	int Wire(int manual, int mask) const { return (manual+offset)&mask; }
-	bool Pulse(int tick, int manual, int mask)
+	bool Ready(int tick, int fire) const { return !(fire&1) && tick != LastTick; }
+	void Reset() { LastTick = -1; }
+	bool Pulse(int tick, int &fire, int mask)
 	{
-		if((manual&1) || tick == LastTick) return false;
-		offset = (offset+2)&mask;
+		if(!Ready(tick,fire)) return false;
+		fire = (fire+2)&mask;
 		LastTick = tick;
 		return true;
 	}

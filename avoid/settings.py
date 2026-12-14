@@ -118,7 +118,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
         menu += f'\t\t{col}.HSplitTop(29.0f, &Button, &{col});\n'
         menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
     menu += '\t}\n'
-    menu += '\telse if(s_Page == 5)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAutoHammer, "Auto Hammer 360");\n\t\tCheck(Left, g_Config.m_ClAvoidIgnoreFrozen, "Ignore Frozen");\n\t}\n'
+    menu += '\telse if(s_Page == 5)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAutoHammer, "Auto Hammer 360");\n\t\tCheck(Left, g_Config.m_ClAvoidIgnoreFrozen, "Strict Ignore Frozen");\n\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'

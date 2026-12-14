@@ -1,4 +1,5 @@
 #include <game/client/avoid/avoid.h>
+#include <game/client/avoid/hammer.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -213,12 +214,38 @@ static void CheckControls()
 	std::puts("PASS disabled controls, one-run fallback and manual fire");
 }
 
+static void CheckHammer()
+{
+	AvoidFixture f(16);
+	auto *local = f.w.GetCharacterById(0);
+	local->SetActiveWeapon(WEAPON_HAMMER);
+	local->SetWeaponGot(WEAPON_HAMMER,true);
+	local->SetWeaponAmmo(WEAPON_HAMMER,10);
+	f.Spawn(1,386,561,0,0);
+	auto *frozen = f.Spawn(2,380,561,0,0);
+	frozen->m_FreezeTime = 100;
+	CAutoHammer hammer;
+	auto in = f.manual;
+	g_Config.m_ClAvoidIgnoreFrozen = 1;
+	Require(!hammer.Apply(f.w,0,in,true) && in.m_Fire == 0, "strict frozen overlap");
+	g_Config.m_ClAvoidIgnoreFrozen = 0;
+	Require(hammer.Apply(f.w,0,in,true) && in.m_Fire == 2, "hammer immediate fire");
+	Require(!hammer.Apply(f.w,0,in,true) && in.m_Fire == 2, "no repeat same tick");
+	hammer.Reset();
+	Require(in.m_Fire == 2, "hammer reset preserves counter");
+	g_Config.m_ClAvoidIgnoreFrozen = 1;
+	frozen->m_FreezeTime = 0;
+	Require(hammer.Apply(f.w,0,in,true) && in.m_Fire == 4, "unfrozen target after reset");
+	std::puts("PASS hammer world selection, strict overlap and reset");
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
+	CheckHammer();
 	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;

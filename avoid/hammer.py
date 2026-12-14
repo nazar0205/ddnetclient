@@ -27,6 +27,11 @@ def install(replace):
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
 		Playing && g_Config.m_ClAvoidAutoHammer && !Applied && !ManualWeapon &&
 		GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER);
+	if(Hammer)
+		m_aInputData[Dummy].m_Fire = EffectiveInput.m_Fire;
 	Applied = Applied || Hammer;
 ''' + anchor)
-    replace(cc, 'void CControls::OnReset()\n{\n\tm_Avoid.Reset();', 'void CControls::OnReset()\n{\n\tm_Avoid.Reset();\n\tfor(auto &Hammer : m_aAutoHammer) Hammer = CAutoHammer{};')
+    replace(cc, 'void CControls::OnReset()\n{\n\tm_Avoid.Reset();', 'void CControls::OnReset()\n{\n\tm_Avoid.Reset();\n\tfor(auto &Hammer : m_aAutoHammer) Hammer.Reset();')
+    replace(cc, 'void CControls::OnPlayerDeath()\n{\n\tm_Avoid.Reset();', 'void CControls::OnPlayerDeath()\n{\n\tm_Avoid.Reset();\n\tm_aAutoHammer[g_Config.m_ClDummy].Reset();')
+    gc = 'src/game/client/gameclient.cpp'
+    replace(gc, 'void CGameClient::OnDummyDisconnect()\n{', 'void CGameClient::OnDummyDisconnect()\n{\n\tm_Controls.m_aAutoHammer[1].Reset();')
