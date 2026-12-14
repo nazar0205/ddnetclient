@@ -179,4 +179,17 @@ int main(){
  }
  assert(left && right);
  std::cout<<"PASS competing pulls have both short steering responses\n";
+ assert(ReadyToStrike(5,4,0,false,60.f,63.f));
+ assert(!ReadyToStrike(5,4,1,false,60.f,63.f));
+ assert(!ReadyToStrike(5,6,0,false,60.f,63.f));
+ assert(!ReadyToStrike(5,4,0,true,60.f,63.f));
+ assert(!ReadyToStrike(5,4,0,false,64.f,63.f));
+ std::cout<<"PASS replay respects contact range, fire edges and reload\n";
+ Options bounce{};
+ bounce.bounce=true; bounce.brakeDir=-1; bounce.cap=2;
+ d=Search(manual,bounce,[](Candidate p,int,int h){
+  return p.action.dir==-1 && !At(p,1).dir ? Outcome{h,true,0} : Outcome{1,true,1};
+ });
+ assert(d.index && d.choice.turn==1);
+ std::cout<<"PASS short braking after impact within two trials\n";
 }

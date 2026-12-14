@@ -84,6 +84,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
+	bool combo = false, bounce = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
@@ -122,6 +123,37 @@ inline CandidateList Generate(Action a, const Options &o)
 	auto add = [&](Candidate p) { list.add(p, o.horizon); };
 	add({a});
 	if(o.reuse) add(o.prior);
+	if(o.combo && o.hook && o.aim && !a.hook && o.count)
+	{
+		// Anchor against the launch first. Each lateral direction is replayed
+		// separately because the second contact can reverse the first one.
+		Candidate brace{o.anchors[0]};
+		brace.action.jump = a.jump;
+		brace.action.dir = a.dir;
+		add(brace);
+		if(o.move)
+		{
+			for(int d : {-1, 1})
+			{
+				brace.action.dir = d;
+				add(brace);
+			}
+		}
+	}
+	if(o.bounce && o.move && o.brake && o.brakeDir)
+	{
+		Candidate damp{a};
+		damp.action.dir = o.brakeDir;
+		damp.turn = 1;
+		add(damp);
+		damp.turn = 2;
+		add(damp);
+		damp.action.dir = 0;
+		damp.turn = 1;
+		damp.direction = o.brakeDir;
+		damp.settle = 3;
+		add(damp);
+	}
 	if(o.strike && o.move && o.hook && o.aim && !a.hook && o.count && !o.recast)
 	{
 		// Moving toward a lateral anchor can carry the tee beyond the
@@ -344,6 +376,11 @@ inline CandidateList Generate(Action a, const Options &o)
 }
 
 // Evaluate the actual simulated stop rather than extrapolating friction.
+inline bool ReadyToStrike(int tick, int delay, int reload, bool pressed, float distance, float reach)
+{
+	return !pressed && reload <= 0 && tick >= delay && distance <= reach;
+}
+
 inline bool ReturnImproves(float home, float current, float idle, float stop)
 {
 	const float error = std::abs(home-stop);
@@ -415,7 +452,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		const bool broader = v.passed > base.passed && v.nominal >= base.nominal && v.totalTicks > base.totalTicks;
 		// When every branch has the same earliest impact, accept a measurable
 		// recovery in the remaining branches, never at the expense of Hold.
-		const bool recovery = !o.constrained && o.emergency && v.safe == base.safe &&
+		const bool recovery = (!o.constrained || o.combo) && o.emergency && v.safe == base.safe &&
 			v.nominal >= base.nominal && v.passed >= base.passed &&
 			v.totalTicks >= base.totalTicks + 3 && v.future <= base.future;
 		if(!survives && !broader && !recovery && v.safe <= base.safe + (o.emergency ? 0 : 1)) return;

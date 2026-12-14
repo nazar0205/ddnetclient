@@ -77,6 +77,7 @@ def install(get, replace, changes):
     header = char[:-3] + 'h'
     replace(header, '\tvoid ResetInput();', '''	void ResetInput();
 	CNetObj_PlayerInput AvoidInput() const { return m_SavedInput; }
+	int AvoidReload() const { return m_ReloadTimer; }
 	int AvoidFire() const { return m_LatestInput.m_Fire; }''')
     # TeleOuts normally inserts an empty map entry on a miss during hook
     # prediction. Use read-only lookups even on a malformed teleporter.

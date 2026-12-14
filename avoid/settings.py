@@ -7,7 +7,7 @@ FLAGS = [
      'PingCompensation', 'EmergencyEscape', 'PrecisionEdge'],
     ['AntiPull', 'MultiPullDefense', 'AntiHammer', 'AntiPush', 'AntiFall',
      'AntiFly', 'AntiFreeze', 'AntiDeepFreeze', 'AntiLiveFreeze', 'AntiDeath',
-     'AntiSpeedup', 'AntiDrag'],
+     'AntiSpeedup', 'AntiDrag', 'AntiCombo', 'AntiBounce'],
     ['DrawPrediction', 'PerformanceHud']
 ]
 PRECISION = ['PositionHold', 'MicroBrake', 'AntiDrift', 'AntiOvershoot', 'MicroCounter', 'AutoReturn']
@@ -88,7 +88,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
     for i, group in enumerate([FLAGS[0][1:], FLAGS[1]], 1):
         menu += f'	else if(s_Page == {i})\n	{{\n'
         for j, name in enumerate(group):
-            col = 'Left' if j < 6 else 'Right'
+            col = 'Left' if j < (len(group)+1)//2 else 'Right'
             menu += f'		Check({col}, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
         menu += '	}\n'
     menu += '\telse if(s_Page == 3)\n\t{\n'
