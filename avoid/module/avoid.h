@@ -766,6 +766,14 @@ public:
 			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) ||
 				((ctx.impact || ctx.hammer >= 0) && k->m_Vel.y < -2.f));
 			options.combo = combo && options.strike;
+			if(options.combo)
+			{
+				const auto delta = k->m_Pos - source.GetCharacterById(ctx.hammer)->Core()->m_Pos;
+				options.exitDir = std::abs(k->m_Vel.x) > 2.f ? (k->m_Vel.x > 0 ? 1 : -1) :
+					(delta.x > 0.f ? 1 : -1);
+				options.anchorWeight = 80;
+				options.directionWeight = 40;
+			}
 			options.bounce = bounce && !options.combo && !ctx.pulls;
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
 				emergency = true;

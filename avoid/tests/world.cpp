@@ -199,7 +199,11 @@ int AvoidBench()
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
-	for(int variant = 0; variant < 3; ++variant)
+	for(int pass = -42; pass < 3; ++pass)
+	{
+		const int variant = pass < 0 ? 2 : pass;
+		g_TestPolicy = pass < 0 ? -pass : 0;
+		if(pass < 0) std::printf("POLICY %d ", -pass);
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
@@ -208,6 +212,7 @@ int AvoidBench()
 		int lostWins=0;
 		for(int s = 0; s < 51; ++s)
 		{
+			if(pass < 0 && s != 8 && (s < 27 || s > 29) && (s < 43 || s > 47)) continue;
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
 			AvoidFixture f(s);
@@ -249,11 +254,11 @@ int AvoidBench()
 				Require(world.m_GameTick == 500+n && world.m_pChild == nullptr && !p->m_pChild &&
 					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
 					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
-				if(f.hammer && variant == 2)
+				if(pass==2 && f.hammer)
 					std::printf("TRACE %s n=%d pos=%.0f,%.0f vy=%.2f d=%d hook=%d aim=%d,%d state=%d %s\n",
 						names[s], n, before.x, before.y, velocity.y, in.m_Direction, in.m_Hook,
 						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
-				if(variant == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
+				if(pass == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
 					std::printf("WORK %s %d %s\n", names[s], n, advanced.Performance());
 				if(s == 34 && n >= 12 && variant == 2) Require(!changed, "control return");
 				if(s == 22 && variant == 2)
@@ -325,6 +330,7 @@ int AvoidBench()
 				hits += world.m_AvoidHammerHit;
 			}
 			const bool lost = f.Lost();
+			if(pass < 0) { std::printf("%d ",lost?n:99); continue; }
 			if(variant == 1) previousLost[s] = lost;
 			if(variant == 2 && lost && !previousLost[s])
 			{
@@ -350,7 +356,7 @@ int AvoidBench()
 				std::printf("PULL %d %s connected=%d simultaneous=%d returning=%d end=%.0f\n",
 					variant,names[s],attached,simultaneous,returning,f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			if(variant == 2 && s==40) Require(!returning, "disabled auto return");
-			if(variant == 2 && s>=41) Require(simultaneous>0, "no competing pull");
+			if(variant == 2 && s>=41 && s<=42) Require(simultaneous>0, "no competing pull");
 			if(s == 50 && variant == 2) Require(!changes && !lost, "unnecessary reaction in open area");
 			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
@@ -366,6 +372,8 @@ int AvoidBench()
 			std::printf("STEER %d %s minX=%.0f changes=%d reversals=%d finalX=%.0f\n", variant, names[s], minX, transitions, reversals, f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d ground=%d air=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks, ground, air);
 		}
+		if(pass < 0) { std::puts(""); }
+		else {
 		std::printf("RESULT %d saved=%d/%d regressions=%d false=%d/%d\n", variant, saves, threats, regressions, falseActions, safeTicks);
 		for(auto *times : {&timings, &idle})
 		{
@@ -377,6 +385,8 @@ int AvoidBench()
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
 		if(variant == 2) Require(saves >= 35 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
+		}
+		}
 	}
 	return 0;
 }

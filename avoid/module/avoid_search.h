@@ -84,6 +84,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
+	int anchorWeight = 0, directionWeight = 0, exitDir = 0;
 	bool combo = false, bounce = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
@@ -438,7 +439,9 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 		const int preference = stop ? 3000 + (o.target ? 0 : p.action.dir == manual.dir ? 400 : p.action.dir == 0 ? 200 : 0) : 0;
 		const int displacement = survives && v.future < 6000 ? std::clamp(v.deviation, 0, 2200) : 0;
 		const int futurePenalty = std::clamp(v.future, 0, 9000);
-		const int score = preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
+		const int brace = o.combo && p.action.hook && p.action.y > 0 ?
+			o.anchorWeight + (p.action.dir == o.exitDir ? o.directionWeight : 0) : 0;
+		const int score = brace + preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);
 		Node n{score, p};
