@@ -132,6 +132,12 @@ public:
 		if(!eligible){m_Valid=false;m_Tick=-1;m_Status="HOLD: paused";return false;}
 		const int tick=world.GameTick();
 		manualDir=std::clamp(manualDir,-1,1);
+		if(!g_Config.m_ClAvoidAirHoldClimb && m_ClimbDir)
+		{
+			m_ClimbDir=0;
+			m_Goal.y=k->m_Pos.y;
+			m_Tick=-1;
+		}
 		if(tick==m_Tick && manualDir==m_ManualDir)
 		{
 			if(m_Valid)Write(in,m_Action);
@@ -168,13 +174,15 @@ public:
 		const float reach=std::clamp((float)world.GetTuning(p->GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const float error=m_Goal.x-pos.x;
 		const int steer=manualDir?manualDir:error-k->m_Vel.x*4.f>1.f?1:error-k->m_Vel.x*4.f<-1.f?-1:0;
-		std::array<vec2,8> anchors{};
+		std::array<vec2,16> anchors{};
 		int n=0;
 		// Prefer a current terrain attachment. Never use players as anchors.
 		const bool wall=k->m_HookState==HOOK_GRABBED && k->HookedPlayer()<0;
-		if(wall)anchors[n++]=k->m_HookPos-pos;
+		if(wall && distance(k->m_HookPos,pos)>0.01f)anchors[n++]=k->m_HookPos-pos;
+		else if(wall)anchors[n++]=vec2(0,-1);
 		const float side=manualDir<0?-1.f:1.f;
-		for(float angle:{0.f,side*0.35f,side*0.7f,side*1.05f,-side*0.35f,-side*0.7f,-side*1.05f,side*1.25f})
+		for(float angle:{0.f,side*0.35f,side*0.7f,side*1.05f,-side*0.35f,-side*0.7f,-side*1.05f,side*1.25f,-side*1.25f,side*0.17f,-side*0.17f,
+			side*0.52f,-side*0.52f,side*0.87f,-side*0.87f})
 		{
 			if(n==(int)anchors.size() || Clock::now()>=deadline)break;
 			const vec2 dir(std::sin(angle),-std::cos(angle));
@@ -183,9 +191,12 @@ public:
 			if(reach<=start || world.Collision()->IntersectLineTeleHook(pos+dir*start,pos+dir*reach,&hit,nullptr)!=TILE_SOLID)continue;
 			const vec2 aim=hit-pos;
 			if(length(aim)<1.f)continue;
-			anchors[n++]=aim;
+			bool duplicate=false;
+			for(int i=0;i<n;++i)
+				if(distance(anchors[i],aim)<4.f)duplicate=true;
+			if(!duplicate)anchors[n++]=aim;
 		}
-		if(!n && !m_ClimbDir){m_Status="HOLD: no anchor";return false;}
+		if(!n && !m_ClimbDir && k->m_HookState!=HOOK_FLYING){m_Status="HOLD: no anchor";return false;}
 		float best=1e20f;
 		constexpr int horizon=14;
 		auto evaluate=[&](avoid::Candidate plan)
@@ -199,6 +210,12 @@ public:
 		// the remaining budget for pulse/brake/refire refinements.
 		avoid::Action base{steer,0,0,in.m_TargetX,in.m_TargetY};
 		evaluate({base});
+		// Compare coasting and active braking before spending time on aim refinements.
+		const int brake=k->m_Vel.x>0.5f?-1:k->m_Vel.x<-0.5f?1:0;
+		if(steer)evaluate({{0,0,0,in.m_TargetX,in.m_TargetY}});
+		if(brake && brake!=steer)evaluate({{brake,0,0,in.m_TargetX,in.m_TargetY}});
+		if(k->m_HookState==HOOK_FLYING)
+			evaluate({{steer,0,1,in.m_TargetX,in.m_TargetY}});
 		if(m_ClimbDir)
 		{
 			avoid::Candidate jump{{steer,1,0,in.m_TargetX,in.m_TargetY}};
@@ -207,7 +224,7 @@ public:
 		}
 		for(int i=0;i<n && Clock::now()<deadline;++i)
 		{
-			if(wall && i>0)continue; // a held hook cannot change anchor
+			if((wall && i>0) || k->m_HookState==HOOK_FLYING)break;
 			const auto aim=normalize(anchors[i])*400.f;
 			avoid::Candidate hold{{steer,0,1,(int)aim.x,(int)aim.y}};
 			if(!evaluate(hold))break;
@@ -225,6 +242,7 @@ public:
 			for(int dir:{steer,0,-steer})
 			{
 				avoid::Candidate hold{{dir,0,1,(int)aim.x,(int)aim.y}};
+				if(dir!=steer && !evaluate(hold))break;
 				hold.drop=3;
 				if(!evaluate(hold))break;
 				hold.drop=6;
@@ -234,6 +252,7 @@ public:
 					hold.action.jump=1;hold.release=1;hold.drop=51;
 					if(!evaluate(hold))break;
 				}
+				if(!steer)break;
 			}
 		}
 		m_Sim.Clear();

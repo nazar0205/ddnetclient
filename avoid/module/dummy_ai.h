@@ -224,7 +224,8 @@ class CDummyAI
 			if(!plan && tick>2)a.jump=0;
 			if(reaction!=Observed)
 			{
-				auto *enemy=m_Sim.GetCharacterById(threatId);
+				// Model evasion by the selected opponent even when a closer tee threatens us.
+				auto *enemy=combat && reaction==Evade ? target : m_Sim.GetCharacterById(threatId);
 				if(!enemy && combat)enemy=target;
 				if(enemy && !Allied(enemy->GetCid()))React(*enemy,*self,reaction,tick);
 			}
@@ -237,7 +238,7 @@ class CDummyAI
 			m_Sim.Tick();
 			self=m_Sim.GetCharacterById(selfId);
 			target=m_Sim.GetCharacterById(targetId);
-			if(!self)return {-20000.f,true};
+			if(!self || (guardian && rescue && !target))return {-20000.f,true};
 			const int held=self->Core()->HookedPlayer();
 			if(held>=0 && ((guardian && (!rescue || held!=targetId)) ||
 				dummy_ai::ProtectedHook(held,targetId,rescue,Allied(held))))
@@ -253,6 +254,7 @@ class CDummyAI
 			if(target && !guardian && Frozen(*target) && !initialFrozen)reward=std::max(reward,3000.f+20.f*(horizon-tick));
 			if(target && guardian && rescue)
 			{
+				if(target->GameLayerClipped(target->GetPos()))return {-20000.f,true};
 				if(!Frozen(*target) && !TileRisk(*m_Sim.Collision(),target->GetPos()))++safeRescueTicks;
 				else safeRescueTicks=0;
 			}
@@ -303,7 +305,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		auto *threat=world.GetCharacterById(threatId);
 		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (RiskSoon(world,self,6) ||
 			(threat && (threat->Core()->HookedPlayer()==id || distance(threat->GetPos(),self.GetPos())<120.f)));
-		const int interval=danger?1:adaptive&&busy?3:power==2?1:2;
+		const int interval=(danger || rescue)?1:adaptive&&busy?3:power==2?1:2;
 		const auto pos=self.GetPos();
 		const vec2 delta=target?target->GetPos()-pos:vec2(0,-1);
 		// Online, bounded session adaptation from observed progress only.
@@ -342,6 +344,15 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			int n=0;
 			auto add=[&](Action a,int kind,Action b=Action{},int split=51)
 			{
+				auto same=[](const Action &x,const Action &y){
+					return x.dir==y.dir && x.jump==y.jump && x.hook==y.hook && x.swing==y.swing &&
+						(!(x.hook || x.swing) || x.aim==y.aim);
+				};
+				for(int i=0;i<n;++i)
+				{
+					const auto &old=candidates[i];
+					if(old.split==split && same(old.first,a) && (split==51 || same(old.second,b)))return;
+				}
 				if(n<(int)candidates.size())candidates[n++]={a,b,split,kind};
 			};
 			const Action stop{0,0,0,false,lead};
@@ -353,6 +364,17 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				add({brake,1,1,false,vec2(brake*0.6f,-1.f)},0);
 				add({-brake,1,0,false,lead},0);
 				add({0,0,1,false,vec2(0,-1)},0);
+			}
+			// Recheck the remaining combo before the seed limit drops it.
+			const int age=tick-m_CombatTick;
+			if(target && g_Config.m_ClAvoidDummyCombo && m_CombatTick>=0 && age>0 && age<=3 &&
+				m_Combat.split<51 && m_LastTarget==targetId && m_LastMode==task && m_LastRescue==rescue)
+			{
+				Action next=At(m_Combat,age);
+				Action later=m_Combat.second;
+				if(next.swing || next.hook)next.aim=next.hook?lead:delta;
+				if(later.swing || later.hook)later.aim=later.hook?lead:delta;
+				add(next,m_Combat.kind,later,age<m_Combat.split?m_Combat.split-age:51);
 			}
 			if(target && guardian)
 			{
@@ -367,6 +389,11 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				{
 					add({-toward,0,1,true,lead},1);
 					add({toward,0,0,true,delta},2);
+					if(g_Config.m_ClAvoidDummyCombo)
+					{
+						const int pullTicks=std::clamp((int)(length(delta)/70.f)+2,2,7);
+						add({-toward,0,1,false,lead},4,{brake,0,0,true,delta},pullTicks);
+					}
 					add({0,0,1,true,lead},1);
 					add({toward,1,1,true,lead},1);
 					if(g_Config.m_ClAvoidDummyCombo)
@@ -387,6 +414,11 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				// after a long series of nearly identical neutral rollouts.
 				add({toward,0,1,true,lead},1);
 				add({toward,0,0,true,delta},2);
+				if(g_Config.m_ClAvoidDummyCombo)
+				{
+					const int contact=std::clamp((int)(length(delta)/80.f)+1,2,6);
+					add({toward,0,1,true,lead},4,{brake,0,0,true,delta},contact);
+				}
 				add({toward,1,1,true,lead},1);
 				add({-toward,0,1,true,lead},1);
 				add({toward,0,0,false,route},3);
@@ -405,12 +437,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					add({dir,0,1,false,lead},1);
 					add({dir,1,0,true,delta},2);
 				}
-				if(m_LastTarget==targetId && m_LastMode==task && m_LastRescue==rescue && m_CombatTick>=0)
-				{
-					const int age=std::max(0,tick-m_CombatTick);
-					const Action first=At(m_Combat,age);
-					add(first,m_Combat.kind,m_Combat.second,age<m_Combat.split?m_Combat.split-age:51);
-				}
+
 			}
 			else
 				add({self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0,0,0,false,lead},0);
@@ -528,7 +555,12 @@ public:
 		neutral.m_PlayerFlags=PLAYERFLAG_PLAYING;neutral.m_TargetY=-1;
 		neutral.m_Fire=dummy_ai::Fire(previous.m_Fire,false,INPUT_STATE_MASK);
 		auto *self=world.GetCharacterById(selfId);
-		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off){m_Status="Waiting";return neutral;}
+		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
+		{
+			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
+			m_Status="Waiting";
+			return neutral;
+		}
 		if(Frozen(*self))
 		{
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && g_Config.m_ClAvoidDummyLearning)
@@ -540,6 +572,7 @@ public:
 		if(ownerId>=0 && ownerId<MAX_CLIENTS)m_Allies[ownerId]=true;
 		const float range=g_Config.m_ClAvoidDummyRange;
 		const int tick=world.GameTick();
+		if(tick<m_CombatTick)m_RescueId=m_SafeSince=m_ObserveTick=-1;
 		int rescueId=-1;
 		float rescueRank=1e30f;
 		if(dummy_ai::RescueEnabled(mode,g_Config.m_ClAvoidDummyAutoRescue))
@@ -560,7 +593,9 @@ public:
 				}
 				else if(pending)m_SafeSince=-1;
 				if(!frozen && !risk && !pending)continue;
-				const float rank=d+(frozen?0.f:80.f)-(i==ownerId?range+100.f:0.f)-(pending?24.f:0.f);
+				// A grace period must not outrank a teammate in immediate danger.
+				const float verifyCost=(!frozen && !risk)?2.f*range+256.f:0.f;
+				const float rank=verifyCost+d+(frozen?0.f:80.f)-(i==ownerId?range+100.f:0.f)-(pending?24.f:0.f);
 				if(rank<rescueRank){rescueRank=rank;rescueId=i;}
 			}
 		}

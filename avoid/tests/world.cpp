@@ -294,6 +294,18 @@ static void CheckDummyAI()
 	Require(rescueInput.m_PlayerFlags==PLAYERFLAG_PLAYING,"aggressive rescue input");
 	Require(std::strcmp(bot.Status(),"RESCUE")==0 || std::strcmp(bot.Status(),"DEFEND")==0,"aggressive switches to rescue or defense");
 	owner->m_FreezeTime=0;
+	allowed[2]=true;
+	other->m_FreezeTime=100;
+	const int predict=g_Config.m_ClAvoidDummyPredictRescue;
+	g_Config.m_ClAvoidDummyPredictRescue=0;
+	bot.Step(f.w,1,0,dummy_ai::Guardian,allowed,rescueInput,0.016f);
+	Require(std::strcmp(bot.Status(),"RESCUE")==0,"active rescue before owner verification");
+	other->m_FreezeTime=0;
+	bot.Step(f.w,1,0,dummy_ai::Guardian,allowed,previous,0.016f);
+	Require(std::strcmp(bot.Status(),"RETREAT: verify")==0,"verify only after both allies safe");
+	g_Config.m_ClAvoidDummyPredictRescue=predict;
+	allowed[2]=false;
+	std::puts("PASS rescue handoff and recovery verification");
 	bot.Reset();
 	const auto before=other->GetPos();
 	auto out=bot.Step(f.w,1,0,dummy_ai::Aggressive,allowed,previous,0.016f);
@@ -340,6 +352,10 @@ int AvoidBench()
 		g_Config.m_ClAvoidAirHoldClimb=1;
 		hold.Apply(f.w,0,in,true,true,1);
 		Require(hold.Active() && hold.Climbing() && hold.Goal().y<320.f,"hold raises target above a forward wall");
+		g_Config.m_ClAvoidAirHoldClimb=0;
+		hold.Apply(f.w,0,in,true,true,1);
+		Require(!hold.Climbing() && hold.Goal().y==320.f,"disable climb during ascent");
+		g_Config.m_ClAvoidAirHoldClimb=1;
 		hold.Reset();
 		std::puts("PASS air hold glide, same-tick reversal, climb goal and isolated world");
 	}
