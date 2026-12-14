@@ -100,8 +100,12 @@ public:
 		case 17: manual.m_Direction = 1; break;
 		case 18: rush(); Column(15, TILE_DFREEZE); break;
 		case 19: rush(); Column(15, TILE_LFREEZE); break;
+		case 20: Row(16, TILE_FREEZE); manual.m_Direction = 1; break;
+		case 21: Row(13, TILE_FREEZE); Row(9, TILE_SOLID); manual.m_Hook = 1; manual.m_TargetX = 0; manual.m_TargetY = -300; break;
+		case 22: Column(11, TILE_FREEZE); Row(16, TILE_FREEZE); break;
+		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
-		auto *p = Spawn(0, 336, y, vx, vy);
+		auto *p = Spawn(0, which == 22 ? 347 : 336, y, vx, vy);
 		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
 		if(which == 5)
 		{
@@ -109,7 +113,7 @@ public:
 			core.m_Jumped = 2; core.m_JumpedTotal = 1;
 			p->SetCore(core);
 		}
-		if(which == 6 || which == 7) Spawn(1, 600, y, 0, 0, true);
+		if(which == 6 || which == 7 || which == 22) Spawn(1, 600, y, 0, 0, true);
 		if(which == 7) Spawn(2, 253, y-35, -1, 0, true);
 		if(which == 8) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
@@ -158,7 +162,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -166,8 +170,8 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static bool baseline[20]{};
-		for(int s = 0; s < 20; ++s)
+		static bool baseline[24]{};
+		for(int s = 0; s < 24; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -177,6 +181,7 @@ int AvoidBench()
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
 			bool teleported = false;
 			int hits = 0;
+			float maxX = 0;
 			CNetObj_PlayerInput sent = f.manual;
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
@@ -185,11 +190,12 @@ int AvoidBench()
 				auto &world = f.w;
 				auto *p = world.GetCharacterById(0);
 				const auto before = p->Core()->m_Pos;
+				maxX = std::max(maxX, before.x);
 				const auto velocity = p->Core()->m_Vel;
 				auto *peer = world.GetCharacterById(1);
 				const vec2 other = peer ? peer->Core()->m_Vel : vec2(0,0);
 				auto start = std::chrono::steady_clock::now();
-				bool changed = variant == 1 ? previous.Override(world, 0, in) :
+				bool changed = variant == 1 ? previous.Override(world, 0, in, f.lead) :
 					variant == 2 && advanced.Override(world, 0, in, f.lead);
 				auto elapsed = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now()-start).count();
 				if(variant) (s < 16 || s > 17 ? timings : idle).push_back(elapsed);
@@ -236,6 +242,7 @@ int AvoidBench()
 				if(s == 1 || s == 2 || s == 4 || s == 10 || s == 11 || s == 18 || s == 19)
 					Require(lost, "missing baseline hazard");
 			}
+			if(s >= 20) std::printf("EDGE %d %s maxX=%.2f endX=%.2f\n", variant, names[s], maxX, f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			if(f.hammer) std::printf("HAMMER %d ticks_with_hit=%d\n", variant, hits);
 			if(s == 4 && variant == 2 && !lost) Require(ground && air, "missing double jump");
 			if(s == 5 && variant == 2 && !lost) Require(hooks && !jumps, "missing hook");

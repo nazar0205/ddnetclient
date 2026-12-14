@@ -66,6 +66,8 @@ struct Options
 	bool move = true, jump = true, hook = true, aim = true;
 	bool brake = true, twice = true, smart = true, release = true, momentum = true;
 	bool emergency = false, reuse = false;
+	int counter = 0;
+	bool lifting = false, strike = false;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
 	std::array<Action, 10> anchors{};
@@ -101,11 +103,47 @@ inline CandidateList Generate(Action a, const Options &o)
 	auto add = [&](Candidate p) { list.add(p, o.horizon); };
 	add({a});
 	if(o.reuse) add(o.prior);
+	// Reserve early slots for immediate defenses even with several peer scenarios.
+	if(o.release && a.hook && o.lifting)
+	{
+		Candidate drop{a};
+		drop.action.hook = 0;
+		add(drop);
+		if(o.move && o.counter) { drop.action.dir = o.counter; add(drop); }
+		if(o.brake && o.brakeDir) { drop.action.dir = o.brakeDir; add(drop); }
+	}
+	if(o.move && o.counter)
+	{
+		Candidate resist{a};
+		resist.action.dir = o.counter;
+		add(resist);
+		if(o.hook && o.aim && !a.hook && o.count)
+		{
+			resist.action.hook = 1;
+			resist.action.x = o.anchors[0].x;
+			resist.action.y = o.anchors[0].y;
+			add(resist);
+		}
+	}
+	if(o.hook && o.aim && !a.hook && (o.strike || o.emergency) && o.count)
+	{
+		Candidate escape{o.anchors[0]};
+		escape.action.dir = a.dir;
+		escape.action.jump = a.jump;
+		add(escape);
+		if(o.move)
+		{
+			for(int dir : {-1, 1}) { escape.action.dir = dir; add(escape); }
+		}
+	}
 	// Delay a change of direction only when a fully replayed braking
 	// sequence remains viable. Do not spend emergency slots on deferral.
 	if(!o.emergency && o.move && a.dir && o.horizon >= 6)
 	{
 		Candidate coast{a};
+		coast.turn = 1;
+		add(coast);
+		if(o.brake && o.brakeDir) { coast.direction = o.brakeDir; add(coast); }
 		coast.turn = 2;
 		coast.direction = 0;
 		add(coast);
@@ -116,9 +154,24 @@ inline CandidateList Generate(Action a, const Options &o)
 	{
 		b.dir = o.brakeDir;
 		add({b});
+		if(o.move)
+		{
+			Candidate pulse{b};
+			pulse.turn = 1;
+			add(pulse);
+		}
 		if(o.jump) { b.jump = 1; add({b, 1}); }
 	}
 	if(o.release && a.hook) { b = a; b.hook = 0; add({b}); }
+	if(o.release && a.hook && o.lifting)
+	{
+		for(int delay : {1, 2, 3})
+		{
+			Candidate timed{a};
+			timed.drop = delay;
+			add(timed);
+		}
+	}
 	auto anchor = [&](int i) {
 		if(!o.hook || !o.aim || i >= o.count) return;
 		b = a;
@@ -207,10 +260,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save)
 		if(!v.complete) { r.aborted = true; return; }
 		int cost = Cost(manual, p.action) + (p.turn < o.horizon) + (p.release != 0) +
 			2 * (p.drop < o.horizon) + 2 * (p.refire < o.horizon);
+		if(!o.emergency && p.action.jump && !manual.jump) cost += 3;
 		if(o.reuse && !o.emergency)
 		{
 			cost += Cost(p.action, o.prior.action);
-			if(o.prior.action.hook && !p.action.hook) cost += 3;
+			if(o.prior.action.hook != p.action.hook && !o.lifting) cost += 3;
+			if(o.prior.action.dir * p.action.dir < 0) cost += 2;
 		}
 		const bool survives = v.safe >= o.horizon && !v.reasons;
 		const int score = (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -

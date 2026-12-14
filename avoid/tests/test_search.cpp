@@ -59,4 +59,26 @@ int main(){
  });
  assert(!d.index);
  std::cout<<"PASS preserve viable observed path against speculative risk\n";
+ Options edge{};
+ edge.cap=3;
+ edge.brakeDir=-1;
+ d=Search(manual,edge,[](Candidate p,int,int h){
+  return At(p,0).dir==1 && At(p,1).dir==0 ? Outcome{h,true,0} : Outcome{3,true,1};
+ });
+ assert(d.index && d.choice.turn==1 && Same(d.choice.action,manual));
+ std::cout<<"PASS one more verified manual tick before stop\n";
+ edge.lifting=true;
+ edge.emergency=true;
+ edge.cap=2;
+ d=Search({0,0,1,0,-200},edge,[](Candidate p,int,int h){
+  return !p.action.hook ? Outcome{h,true,0} : Outcome{1,true,1};
+ });
+ assert(d.index && !d.choice.action.hook);
+ std::cout<<"PASS ceiling release with two trials\n";
+ edge.counter=-1;
+ d=Search({0,0,0,200,0},edge,[](Candidate p,int,int h){
+  return p.action.dir==-1 ? Outcome{h,true,0} : Outcome{1,true,1};
+ });
+ assert(d.index && d.choice.action.dir==-1);
+ std::cout<<"PASS pull defense before lateral drift\n";
 }

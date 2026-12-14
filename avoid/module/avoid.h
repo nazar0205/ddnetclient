@@ -24,7 +24,7 @@ class CAvoid
 		Freeze = 1, Death = 2, Deep = 4, Live = 8, Pull = 16, Push = 32,
 		Hammer = 64, Speedup = 128, Fall = 256, Fly = 512, Multi = 1024
 	};
-	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Approach };
+	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach };
 	struct Path
 	{
 		std::array<vec2, 51> points{};
@@ -135,13 +135,17 @@ class CAvoid
 			const int index = y * map->GetWidth() + x;
 			if(!Tile(map->GetTileIndex(index)) && !Tile(map->GetFrontTileIndex(index))) continue;
 			const vec2 center(x*32.f+16, y*32.f+16);
+			// Project onto the tile square. Tangential motion along an edge
+			// should not count as closing speed towards every tile center.
 			const vec2 to = center - p;
-			const float dist = length(to);
-			const float closing = std::max(0.f, dot(k->m_Vel, to) / std::max(1.f, dist));
-			const float gap = std::max(0.f, dist - 20);
+			const vec2 normal(to.x - std::clamp(to.x, -16.f, 16.f),
+				to.y - std::clamp(to.y, -16.f, 16.f));
+			const float dist = length(normal);
+			const float closing = std::max(0.f, dot(k->m_Vel, normal) / std::max(1.f, dist));
+			const float gap = std::max(0.f, dist - 4.f);
 			const float accel = std::max(0.1f, (float)k->m_Tuning.m_AirControlAccel);
 			const float stop = momentum ? closing*closing/(2*accel) : 0;
-			risk = std::max(risk, (int)std::clamp(3*(margin-gap) + closing*3 + stop, 0.f, 500.f));
+			risk = std::max(risk, (int)std::clamp(3*(margin-gap) + std::max(0.f, closing*3 + stop - gap), 0.f, 500.f));
 		}
 		return risk;
 	}
@@ -152,7 +156,7 @@ class CAvoid
 		const float reach = std::clamp((float)k->m_Tuning.m_HookLength, 0.f, 1600.f);
 		const float speed = std::max(1.f, (float)k->m_Tuning.m_HookFireSpeed);
 		const vec2 pos = k->m_Pos;
-		const bool lift = (cause & Hammer) || k->m_Vel.y < -4.f;
+		const bool lift = o.strike || (cause & Hammer) || k->m_Vel.y < -4.f;
 		const float bias = std::atan2(-k->m_Vel.x, lift ? -std::max(4.f, -k->m_Vel.y) : std::max(4.f, k->m_Vel.y));
 		const float launch = CCharacterCore::PhysicalSize() * 1.5f;
 		if(reach <= launch) return;
@@ -170,7 +174,7 @@ class CAvoid
 			if(dist < 1.f || dist > reach) return;
 			const float flight = std::ceil(std::max(0.f, dist-launch) / speed);
 			if(flight > o.horizon) return;
-			float score = flight * 2 + dir.y * (lift ? -14.f : 6.f) + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
+			float score = -12.f * o.counter * dir.x + flight * 2 + dir.y * (lift ? -14.f : 6.f) + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
 			for(int i = 0; i < o.count; ++i)
 				if(std::cos(angle - angles[i]) > 0.993f)
 				{
@@ -206,15 +210,18 @@ class CAvoid
 		for(int i = 0; i < o.count; ++i)
 			o.anchors[i] = {0, 0, 1, (int)std::lround(400*std::sin(angles[i])), (int)std::lround(-400*std::cos(angles[i]))};
 	}
-	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer)
+	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer, int second = -1)
 	{
-		if(t > 0 && scenario != Scenario::Hit) return;
+		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo;
+		if(t > 0 && !striking) return;
 		CGameWorld::CEntityIterator it(&w, CGameWorld::ENTTYPE_CHARACTER);
 		int active = 0;
 		while(auto *p = static_cast<CCharacter *>(it.Next()))
 		{
 			if(p == &local || !p->CanCollide(local.GetCid())) continue;
 			const vec2 offset = local.Core()->m_Pos - p->Core()->m_Pos;
+			const bool delayed = scenario == Scenario::Combo && p->GetCid() == second;
+			const bool attacker = striking && (p->GetCid() == hammer || delayed);
 			const bool pulling = p->Core()->HookedPlayer() == local.GetCid();
 			auto in = p->AvoidInput();
 			if(pulling && t == 0)
@@ -225,13 +232,14 @@ class CAvoid
 			}
 			else if(scenario == Scenario::Approach && length(offset) < 112.f)
 				in.m_Direction = offset.x > 0 ? 1 : -1;
-			else if(scenario != Scenario::Hit || p->GetCid() != hammer) continue;
-			if(scenario == Scenario::Hit && p->GetCid() == hammer && p->GetActiveWeapon() == WEAPON_HAMMER)
+			else if(!attacker) continue;
+			if(attacker && p->GetActiveWeapon() == WEAPON_HAMMER)
 			{
 				in.m_TargetX = (int)offset.x;
 				in.m_TargetY = (int)offset.y;
 				const int fire = p->AvoidFire();
-				const bool press = t == 1 || t == 16;
+				const int phase = t - (delayed ? 3 : 0);
+				const bool press = phase == 1 || phase == 17;
 				in.m_Fire = (fire + ((fire & 1) != (int)press)) & INPUT_STATE_MASK;
 				p->OnDirectInput(&in);
 			}
@@ -251,7 +259,7 @@ class CAvoid
 		cfg.m_PredictEvents = false;
 		cfg.m_PredictDDRace = cfg.m_PredictTiles = true;
 		cfg.m_PredictFreeze = 1;
-		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit) cfg.m_PredictWeapons = true;
+		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit || scenario == Scenario::Combo) cfg.m_PredictWeapons = true;
 		auto *p = m_Sim.GetCharacterById(ctx.id);
 		if(!p) return {};
 		p->m_CanMoveInFreeze = false;
@@ -273,7 +281,7 @@ class CAvoid
 			if(scenario == Scenario::SecondHit)
 				PeerInputs(m_Sim, *p, Scenario::Hit, t, ctx.secondHammer);
 			else
-				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer);
+				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer, ctx.secondHammer);
 			++m_Sim.m_GameTick;
 			p->OnPredictedInput(&in);
 			m_Sim.Tick(); // TickDeferred performs Move and Quantize in upstream order.
@@ -373,13 +381,20 @@ public:
 		m_Base.hook = m_Selected.hook = false;
 		const bool next = id == m_LastId && source.GameTick() == m_LastTick+1;
 		Context ctx{id};
-		ctx.impact = next && distance(m_Expected, k->m_Vel) > 5.f;
+		ctx.impact = next && distance(m_Expected, k->m_Vel) >
+			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
+		float pullX = 0;
 		float nearest = 84.f, second = 84.f;
 		for(int j = 0; j < MAX_CLIENTS; ++j)
 		{
 			auto *p = source.GetCharacterById(j);
 			if(!p || j == id || !p->CanCollide(id)) continue;
-			if(p->Core()->HookedPlayer() == id) ++ctx.pulls;
+			if(p->Core()->HookedPlayer() == id)
+			{
+				++ctx.pulls;
+				const vec2 delta = p->Core()->m_Pos - k->m_Pos;
+				pullX += delta.x / std::max(1.f, length(delta));
+			}
 			const float dist = distance(p->Core()->m_Pos, k->m_Pos);
 			if(dist < 112.f) ++ctx.nearCount;
 			if(dist < second && p->GetActiveWeapon() == WEAPON_HAMMER && !p->HammerHitDisabled())
@@ -411,6 +426,10 @@ public:
 		o.momentum = g_Config.m_ClAvoidMomentumControl;
 		o.sensitivity = g_Config.m_ClAvoidSensitivity;
 		if(std::abs(k->m_Vel.x) > 0.6f) o.brakeDir = k->m_Vel.x > 0 ? -1 : 1;
+		if(g_Config.m_ClAvoidAntiPull && std::abs(pullX) > 0.1f)
+			o.counter = pullX > 0 ? -1 : 1;
+		o.lifting = manual.hook && (k->m_Vel.y < -0.5f ||
+			(k->m_HookState == HOOK_GRABBED && k->m_HookPos.y < k->m_Pos.y));
 		const bool busy = frame > 0.023f || m_P95 > 3800;
 		const int leadTicks = g_Config.m_ClAvoidPingCompensation ? std::clamp(lead, 0, 10) : 0;
 		const bool close = Risk(*local, g_Config.m_ClAvoidSafetyMargin, o.momentum) > 0;
@@ -455,7 +474,7 @@ public:
 				o.reuse = false;
 		}
 
-		std::array<Scenario, 7> scenarios{Scenario::Hold};
+		std::array<Scenario, 8> scenarios{Scenario::Hold};
 		int count = 1;
 		auto include = [&](Scenario s) { if(count < ctx.limit) scenarios[count++] = s; };
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
@@ -465,7 +484,10 @@ public:
 			if(o.mode != 0) include(Scenario::Reverse);
 		}
 		if(ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer) include(Scenario::Hit);
-		if(ctx.secondHammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0) include(Scenario::SecondHit);
+		if(ctx.secondHammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0) {
+			include(Scenario::Combo);
+			include(Scenario::SecondHit);
+		}
 		if(ctx.nearCount && g_Config.m_ClAvoidAntiPush && o.mode != 0) include(Scenario::Approach);
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
@@ -504,13 +526,18 @@ public:
 				m_Danger = worst.reasons != 0;
 				cause = worst.reasons;
 				if(m_Danger) tth = worst.safe+1;
-				if(!Enabled(cause) || tth > react) worst.reasons = 0;
+				const int window = (ctx.pulls && g_Config.m_ClAvoidAntiPull) ||
+					(ctx.impact && g_Config.m_ClAvoidAntiHammer) ? std::max(react, 9) : react;
+				if(!Enabled(cause) || tth > window) worst.reasons = 0;
 			}
 			return worst;
 		};
 		auto prepare = [&](avoid::Options &options, Result base) {
 			emergency = g_Config.m_ClAvoidEmergencyEscape &&
 				(base.safe <= 3 + leadTicks/2 || ctx.impact || ctx.pulls > 1);
+			options.strike = g_Config.m_ClAvoidAntiHammer && ((cause & Hammer) || (ctx.impact && k->m_Vel.y < -2.f));
+			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
+				emergency = true;
 			options.emergency = emergency;
 			if(emergency)
 			{
