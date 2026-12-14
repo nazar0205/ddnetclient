@@ -1,5 +1,6 @@
 #include <game/client/avoid/avoid.h>
 #include <game/client/avoid/hammer.h>
+#include <game/client/avoid/hook_aim.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -239,6 +240,28 @@ static void CheckHammer()
 	std::puts("PASS hammer world selection, strict overlap and reset");
 }
 
+static void CheckHookAim()
+{
+	AvoidFixture f(16);
+	f.Spawn(1,556,491,0,-6);
+	g_Config.m_ClAvoidHookAimFov=90;
+	g_Config.m_ClAvoidHookAimPredict=1;
+	CHookAim aim;
+	auto in=f.manual;
+	in.m_Hook=1;
+	Require(aim.Apply(f.w,0,in,true,true), "moving target hook aim");
+	Require(in.m_TargetY<0 && in.m_Hook==1, "hook direction and manual trigger");
+	aim.Reset();
+	in=f.manual;
+	in.m_Hook=1;
+	g_Config.m_ClAvoidHookAimFov=5;
+	Require(!aim.Apply(f.w,0,in,true,true) && in.m_TargetY==0, "hook target outside FOV");
+	aim.Reset();
+	in=f.manual;
+	Require(!aim.Apply(f.w,0,in,true,false) && in.m_Hook==0, "never press hook");
+	std::puts("PASS hook aim moving target, FOV and manual-only activation");
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
@@ -246,6 +269,7 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	CheckControls();
 	CheckHammer();
+	CheckHookAim();
 	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;

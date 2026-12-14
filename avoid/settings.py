@@ -40,7 +40,7 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets')]
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS + [('AutoHammer', 0, 0, 1, 'Auto Hammer 360'), ('IgnoreFrozen', 1, 0, 1, 'Ignore frozen hammer targets'), ('HookAim', 0, 0, 1, 'Manual hook aim assist'), ('HookAimFov', 60, 1, 360, 'Hook aim FOV in degrees'), ('HookAimPredict', 1, 0, 1, 'Predict target movement'), ('HookAimDraw', 1, 0, 1, 'Draw hook aim FOV')]
     for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
             options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
@@ -54,14 +54,14 @@ def install(replace, changes, mc):
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[6], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer"};
+	static CButtonContainer s_aTabs[7], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook", "Hammer", "Aim"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 6; ++i)
+	for(int i = 0; i < 7; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 6.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 7.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -119,6 +119,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
         menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
     menu += '\t}\n'
     menu += '\telse if(s_Page == 5)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidAutoHammer, "Auto Hammer 360");\n\t\tCheck(Left, g_Config.m_ClAvoidIgnoreFrozen, "Strict Ignore Frozen");\n\t}\n'
+    menu += '\telse if(s_Page == 6)\n\t{\n\t\tCheck(Left, g_Config.m_ClAvoidHookAim, "Hook Aim");\n\t\tCheck(Left, g_Config.m_ClAvoidHookAimPredict, "Predict Target");\n\t\tCheck(Left, g_Config.m_ClAvoidHookAimDraw, "Draw Aim FOV");\n\t\tRight.HSplitTop(32.0f, &Button, &Right);\n\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoidHookAimFov, &g_Config.m_ClAvoidHookAimFov, &Button, "Aim FOV (degrees)", 1, 360);\n\t}\n'
     changes[mc] += menu + '}\n'
     tp = 'src/game/client/components/touch_controls.cpp'
     command = 'toggle cl_avoid 0 1'
