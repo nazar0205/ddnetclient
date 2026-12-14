@@ -320,7 +320,7 @@ static void CheckDummyAI()
 
 static void TimerBench()
 {
-	int returned=0,unsafe=0,active=0;
+	int returned=0,unsafe=0,active=0,persistent=0;
 	for(int trial=0;trial<80;++trial)
 	{
 		AvoidFixture f(16);
@@ -365,9 +365,70 @@ static void TimerBench()
 		active+=acted;
 		unsafe+=self->m_FreezeTime!=0;
 		returned+=streak>=5 && !self->m_FreezeTime;
+		bool stays=streak>=5 && !self->m_FreezeTime;
+		CNetObj_PlayerInput idle{};
+		idle.m_PlayerFlags=PLAYERFLAG_PLAYING;
+		idle.m_TargetY=-1;
+		idle.m_Fire=input.m_Fire;
+		for(int tick=0;stays && tick<180;++tick)
+		{
+			self->OnDirectInput(&idle);
+			++f.w.m_GameTick;
+			self->OnPredictedInput(&idle);
+			f.w.Tick();
+			stays=target->m_FreezeTime>0 && layer[f.map.GetPureMapIndex(target->GetPos())].m_Index==TILE_FREEZE;
+		}
+		persistent+=stays;
 	}
 	std::printf("BOT timer active=%d/80 stable=%d/80 unsafe=%d\n",active,returned,unsafe);
-	Require(active>0,"timer bot idle");
+	std::printf("BOT timer persistent180=%d/80\n",persistent);
+	Require(active>=70 && returned>=60 && persistent>=50 && !unsafe,"timer return regression");
+}
+
+static void MovingBench()
+{
+	for(int style=0;style<3;++style)
+	{
+		int frozen=0,inside=0,unsafe=0;
+		for(int trial=0;trial<40;++trial)
+		{
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *self=f.Spawn(1,480,561,0,0);
+			auto *target=f.Spawn(2,520+trial*4,561,0,0);
+			f.Column(22,TILE_FREEZE);
+			f.w.m_AvoidTargetId=2;
+			f.w.m_LocalClientId=1;
+			self->m_IsLocal=true;
+			CDummyAI bot;
+			std::array<bool,MAX_CLIENTS> allies{};
+			CNetObj_PlayerInput input{};
+			for(int tick=0;tick<60;++tick)
+			{
+				input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+				auto opponent=f.manual;
+				opponent.m_Direction=style==0 && (tick/10)%2?1:-1;
+				opponent.m_Jump=style==1 && tick%16==3;
+				opponent.m_Hook=style==2 && tick%18<14;
+				opponent.m_TargetX=-280;
+				opponent.m_TargetY=-240;
+				self->OnDirectInput(&input);
+				target->OnDirectInput(&opponent);
+				++f.w.m_GameTick;
+				self->OnPredictedInput(&input);
+				target->OnPredictedInput(&opponent);
+				f.w.Tick();
+				if(self->m_FreezeTime)break;
+			}
+			unsafe+=self->m_FreezeTime!=0;
+			if(!self->m_FreezeTime && target->m_FreezeTime>0)
+			{
+				++frozen;
+				inside+=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
+			}
+		}
+		std::printf("BOT moving style=%d frozen=%d/40 inside=%d unsafe=%d\n",style,frozen,inside,unsafe);
+	}
 }
 
 static void BotBench()
@@ -377,6 +438,7 @@ static void BotBench()
 	g_Config.m_ClAvoidDummyBudget=3000;
 	g_Config.m_ClAvoidDummyPower=2;
 	TimerBench();
+	MovingBench();
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
 		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
