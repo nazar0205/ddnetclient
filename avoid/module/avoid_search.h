@@ -25,6 +25,7 @@ struct Candidate
 	int turn = 51, direction = 0, second = 2, drop = 51, refire = 51;
 	int aimX = 0, aimY = 0;
 	int settle = 51, finalDir = 0, detach = 51;
+	int third = 51, thirdX = 0, thirdY = 0;
 };
 inline Action At(const Candidate &p, int t)
 {
@@ -42,6 +43,12 @@ inline Action At(const Candidate &p, int t)
 		a.y = p.aimY;
 	}
 	if(t >= p.detach) a.hook = 0;
+	if(t >= p.third)
+	{
+		a.hook = 1;
+		a.x = p.thirdX;
+		a.y = p.thirdY;
+	}
 	return a;
 }
 inline Candidate Shift(Candidate p)
@@ -59,6 +66,7 @@ inline Candidate Shift(Candidate p)
 	advance(p.drop);
 	advance(p.refire);
 	advance(p.detach);
+	advance(p.third);
 	return p;
 }
 struct Outcome
@@ -91,7 +99,10 @@ struct Options
 	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
-	std::array<Action, 16> anchors{};
+	bool lock = false, attached = false, rehook = true, hookBrake = false, reserve = false;
+	bool swing = false, urgentHook = false;
+	int stability = 0, releaseBias = 50, rehookBias = 50;
+	std::array<Action, 32> anchors{};
 	int count = 0;
 };
 inline int Cost(Action a, Action b)
@@ -124,6 +135,12 @@ inline CandidateList Generate(Action a, const Options &o)
 	auto add = [&](Candidate p) { list.add(p, o.horizon); };
 	add({a});
 	if(o.reuse) add(o.prior);
+	if(o.lock && o.attached && !a.hook && o.hook && !o.combo)
+	{
+		Candidate keep{a};
+		keep.action.hook = 1;
+		add(keep);
+	}
 	if(o.combo && o.hook && o.aim && !a.hook && o.count)
 	{
 		// Anchor against the launch first. Each lateral direction is replayed
@@ -224,7 +241,7 @@ inline CandidateList Generate(Action a, const Options &o)
 		}
 	}
 	// Re-aiming a grabbed hook has no effect until a release edge.
-	if(o.recast && o.aim && o.count)
+	if(o.rehook && o.recast && o.aim && o.count)
 	{
 		Candidate retry{a};
 		retry.refire = 1;
@@ -315,7 +332,7 @@ inline CandidateList Generate(Action a, const Options &o)
 	if(o.release && a.hook) { b = a; b.hook = 0; add({b}); }
 	if(o.release && a.hook && o.lifting)
 	{
-		for(int delay : {1, 2, 3})
+		for(int delay : {1, 2, 3, 4 + (100-o.releaseBias)/25})
 		{
 			Candidate timed{a};
 			timed.drop = delay;
@@ -330,16 +347,47 @@ inline CandidateList Generate(Action a, const Options &o)
 		b.y = o.anchors[i].y;
 		if(a.hook)
 		{
-			if(!o.release) return;
+			if(!o.release || !o.rehook) return;
 			Candidate retry{a};
 			retry.action.hook = 0;
-			retry.refire = 1;
+			retry.refire = 1 + (100-o.rehookBias)/60;
 			retry.aimX = b.x;
 			retry.aimY = b.y;
 			add(retry);
 		}
 		else add({b});
 	};
+	if(!o.combo && !o.hold && o.hook && o.aim && o.count)
+	{
+		if(o.urgentHook) { anchor(0); anchor(1); }
+		if(o.hookBrake && !a.hook && o.release)
+		{
+			Candidate pulse{o.anchors[0]};
+			pulse.action.dir = a.dir;
+			pulse.action.jump = a.jump;
+			for(int ticks : {1, 2, 4}) { pulse.drop = ticks; add(pulse); }
+		}
+		if(o.rehook && o.smart && o.release && o.count > 1 && o.horizon >= 7)
+		{
+			// Each stage is a real release edge followed by a fresh aim.
+			for(int i = 0; i < std::min(2,o.count); ++i)
+			{
+				Candidate chain{a};
+				chain.action.hook = 1;
+				if(!a.hook) { chain.action.x=o.anchors[i].x; chain.action.y=o.anchors[i].y; }
+				chain.drop = 1 + (100-o.releaseBias)/40;
+				chain.refire = chain.drop + 1 + (100-o.rehookBias)/60;
+				const Action next = o.anchors[(i+1)%o.count];
+				chain.aimX=next.x; chain.aimY=next.y;
+				add(chain);
+				chain.detach = chain.refire + 2;
+				chain.third = chain.detach + 1;
+				chain.thirdX=o.anchors[(i+2)%o.count].x;
+				chain.thirdY=o.anchors[(i+2)%o.count].y;
+				add(chain);
+			}
+		}
+	}
 	for(int d : {a.dir, 0, -1, 1})
 	{
 		if(!o.move && d != a.dir) continue;
@@ -430,6 +478,14 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 			cost += Cost(p.action, o.prior.action);
 			if(o.prior.action.hook != p.action.hook && !o.lifting) cost += 3;
 			if(o.prior.action.dir * p.action.dir < 0) cost += 2;
+		}
+		if(!o.combo && !o.emergency)
+		{
+			if(o.lock && o.attached && !p.action.hook && !o.lifting && !o.swing) cost += 1+o.stability/10;
+			if(o.reserve && !manual.hook && !o.attached && p.action.hook) cost += 3;
+			if(o.reuse && p.action.hook && o.prior.action.hook &&
+				(p.action.x != o.prior.action.x || p.action.y != o.prior.action.y)) cost += o.stability/10;
+			if(p.third < o.horizon) cost += 2;
 		}
 		const bool survives = v.safe >= o.horizon && !v.reasons;
 		// A verified ground stop can remain close to the wall even when
@@ -523,7 +579,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 				if(p.action.hook && o.release)
 				{
 					p.drop = edge;
-					p.refire = p.detach = 51;
+					p.third = p.refire = p.detach = 51;
 					expand(p);
 				}
 				p = node.plan;
@@ -558,12 +614,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 					p.detach = std::min(o.horizon-1, p.refire + 1 + round);
 					expand(p);
 				}
-				p.detach = p.refire = 51;
+				p.third = p.detach = p.refire = 51;
 				p.drop = split;
 				expand(p);
-				if(o.smart && o.aim && o.hook && o.count)
+				if(o.rehook && o.smart && o.aim && o.hook && o.count)
 				{
-					p.refire = split + 1;
+					p.refire = split + 1 + (100-o.rehookBias)/60;
 					const auto aim = o.anchors[(round + 1) % o.count];
 					p.aimX = aim.x;
 					p.aimY = aim.y;

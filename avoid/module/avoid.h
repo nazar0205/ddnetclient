@@ -165,8 +165,12 @@ class CAvoid
 		const float bias = std::atan2(-k->m_Vel.x, lift ? -std::max(4.f, -k->m_Vel.y) : std::max(4.f, k->m_Vel.y));
 		const float launch = CCharacterCore::PhysicalSize() * 1.5f;
 		if(reach <= launch) return;
-		std::array<float, 16> scores{}, angles{};
-		const int rays = o.smart ? (o.emergency || o.dragging ? 48 : (o.mode == 0 ? 10 : o.mode == 2 ? 36 : 20)) : 4;
+		std::array<float, 32> scores{}, angles{};
+		std::array<float, 8> sectorAngle{}, sectorScore{};
+		sectorScore.fill(1e9f);
+		const int limit = std::clamp(g_Config.m_ClAvoidHookCandidates, 2, 32);
+		const int accuracy = std::clamp(g_Config.m_ClAvoidHookAccuracy, 8, 96);
+		const int rays = o.smart ? (o.urgentHook || o.dragging ? accuracy : std::max(8, accuracy * (o.mode == 0 ? 10 : o.mode == 2 ? 36 : 20)/48)) : 4;
 		const float step = 6.2831853f / rays;
 		auto test = [&](float angle) {
 			if(Clock::now() >= deadline) return;
@@ -179,7 +183,9 @@ class CAvoid
 			if(dist < 1.f || dist > reach) return;
 			const float flight = std::ceil(std::max(0.f, dist-launch) / speed);
 			if(flight > o.horizon) return;
-			float score = -12.f * o.counter * dir.x + flight * 2 + dir.y * (lift ? -14.f : 6.f) + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
+			float score = -12.f * (g_Config.m_ClAvoidCounterHook ? o.counter : 0) * dir.x + flight * 2 + dir.y * (lift ? -14.f : 6.f) + dot(dir, k->m_Vel) * 0.6f + (tele ? 4 : 0);
+			const int sector = (int)std::lround(angle * (8.f/6.2831853f)) & 7;
+			if(score < sectorScore[sector]) { sectorAngle[sector] = angle; sectorScore[sector] = score; }
 			for(int i = 0; i < o.count; ++i)
 				if(std::cos(angle - angles[i]) > 0.993f)
 				{
@@ -195,19 +201,19 @@ class CAvoid
 			int j = o.count;
 			while(j && score < scores[j-1])
 			{
-				if(j < 16) { scores[j] = scores[j-1]; angles[j] = angles[j-1]; }
+				if(j < limit) { scores[j] = scores[j-1]; angles[j] = angles[j-1]; }
 				--j;
 			}
-			if(j >= 16) return;
+			if(j >= limit) return;
 			scores[j] = score;
 			angles[j] = angle;
-			o.count = std::min(o.count + 1, 16);
+			o.count = std::min(o.count + 1, limit);
 		};
 		for(int i = 0; i < rays; ++i) test(i*step);
 		if(o.smart)
 		{
 			test(bias);
-			if(o.counter) test(o.counter * 1.57079633f);
+			if(g_Config.m_ClAvoidCounterHook && o.counter) test(o.counter * 1.57079633f);
 			if(o.strike) test(3.14159265f);
 			const auto coarse = angles;
 			const int n = std::min(o.count, 3);
@@ -217,6 +223,24 @@ class CAvoid
 			{
 				const float best = angles[0];
 				for(float offset : {-0.2f, 0.2f, -0.08f, 0.08f}) test(best + offset*step);
+			}
+		}
+		// Keep top choices and include distinct surfaces in the early beam.
+		if(o.smart && !o.combo && !o.hold && o.count && limit > 2)
+		{
+			int slot = std::min(2, o.count);
+			for(int sector : {0, 4, 2, 6, 1, 7, 3, 5})
+			{
+				if(slot >= limit || sectorScore[sector] >= 1e9f) continue;
+				const float a = sectorAngle[sector];
+				bool covered = false;
+				for(int j=0; j<slot; ++j) covered |= std::cos(a-angles[j]) > 0.97f;
+				if(covered) continue;
+				int j=slot;
+				while(j<o.count && std::cos(a-angles[j])<0.993f) ++j;
+				if(j<o.count) std::swap(angles[j],angles[slot]);
+				else { angles[slot]=a; o.count=std::max(o.count,slot+1); }
+				++slot;
 			}
 		}
 		for(int i = 0; i < o.count; ++i)
@@ -297,7 +321,9 @@ class CAvoid
 		p->m_CanMoveInFreeze = false;
 		m_Work.points[m_Work.n++] = p->Core()->m_Pos;
 		unsigned causes = ctx.pulls > 1 ? Multi | Pull : (ctx.pulls ? (unsigned)Pull : 0u);
-		int peak = 0, contacts = 0;
+		int peak = 0, contacts = 0, swingRisk = 0;
+		const bool swingGuard = g_Config.m_ClAvoidAntiSwing && !ctx.pulls && ctx.hammer < 0;
+		bool firstHookEnded = false;
 		const int margin = g_Config.m_ClAvoidSafetyMargin;
 		const bool momentum = g_Config.m_ClAvoidMomentumControl;
 		bool quiet = !ctx.impact && !ctx.pulls;
@@ -339,7 +365,8 @@ class CAvoid
 				m_Work.gap[m_Work.n] = m_Sim.m_AvoidTeleport;
 				m_Work.points[m_Work.n++] = k->m_Pos;
 			}
-			if(t < horizon && in.m_Hook && (k->m_HookState == HOOK_FLYING || k->m_HookState == HOOK_GRABBED))
+			if(m_Work.hook && (!in.m_Hook || m_Sim.m_AvoidTeleport)) firstHookEnded = true;
+			if(!firstHookEnded && t < horizon && in.m_Hook && (k->m_HookState == HOOK_FLYING || k->m_HookState == HOOK_GRABBED))
 			{
 				m_Work.tip = k->m_HookPos;
 				m_Work.hook = true;
@@ -386,11 +413,17 @@ class CAvoid
 			{
 				const int risk = Risk(*p, margin, momentum);
 				peak = std::max(peak, risk);
+				if(swingGuard && in.m_Hook && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0)
+				{
+					const vec2 rope = k->m_HookPos-k->m_Pos;
+					const float tangent = std::abs(rope.x*k->m_Vel.y-rope.y*k->m_Vel.x)/std::max(1.f,length(rope));
+					if(tangent > 2.f) swingRisk = std::max(swingRisk, Risk(*p, g_Config.m_ClAvoidHookSafetyMargin, true));
+				}
 				if(t == horizon-1)
 				{
 					const bool grounded = p->IsGrounded();
 					const bool spent = (k->m_Jumped & 2) && !k->m_EndlessJump;
-					int tail = risk + peak/3 + (!grounded ? 9 : 0) + (spent ? 14 : 0);
+					int tail = risk + swingRisk/2 + peak/3 + (!grounded ? 9 : 0) + (spent ? 14 : 0);
 					if(momentum && !grounded) tail += (int)std::min(80.f, length(k->m_Vel));
 					if(k->m_HookState == HOOK_RETRACTED) tail += 8;
 					if(g_Config.m_ClAvoidAntiCombo && g_Config.m_ClAvoidAntiHammer)
@@ -513,6 +546,14 @@ public:
 		o.aim = g_Config.m_ClAvoidAutoAim && !(input.m_Fire & 1) && !fireChanged;
 		o.release = g_Config.m_ClAvoidSmartHookRelease;
 		o.smart = g_Config.m_ClAvoidSmartHook;
+		o.rehook = g_Config.m_ClAvoidSmartRehook;
+		o.lock = g_Config.m_ClAvoidHookLock;
+		o.attached = k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
+		o.reserve = g_Config.m_ClAvoidHookReserve;
+		o.stability = g_Config.m_ClAvoidHookStability;
+		o.releaseBias = g_Config.m_ClAvoidReleaseSensitivity;
+		o.rehookBias = g_Config.m_ClAvoidRehookSensitivity;
+		o.swing = g_Config.m_ClAvoidAntiSwing && o.attached && std::abs(k->m_Vel.x)>2.f;
 		o.twice = g_Config.m_ClAvoidSmartDoubleJump;
 		o.momentum = g_Config.m_ClAvoidMomentumControl;
 		o.sensitivity = g_Config.m_ClAvoidSensitivity;
@@ -557,7 +598,8 @@ public:
 			o.prior = avoid::Shift(m_Plan);
 			auto &a = o.prior.action;
 			if(!a.hook) { a.x = manual.x; a.y = manual.y; }
-			if((!o.move && (a.dir != manual.dir || o.prior.turn < 50 || o.prior.settle < 50)) ||
+			if(((!o.rehook || !o.aim || !o.hook || !o.release) && (o.prior.third < 50 || o.prior.refire < 50)) ||
+				(!o.move && (a.dir != manual.dir || o.prior.turn < 50 || o.prior.settle < 50)) ||
 				(!o.jump && (a.jump != manual.jump || o.prior.release)) ||
 				(!o.twice && o.prior.release == 3) ||
 				(!o.hook && (a.hook != manual.hook || o.prior.refire < 50)) ||
@@ -718,7 +760,10 @@ public:
 				if(m_Danger) tth = worst.safe+1;
 				const int window = (ctx.pulls && g_Config.m_ClAvoidAntiPull) ||
 					(ctx.impact && g_Config.m_ClAvoidAntiHammer) ? std::max(react, 9) : react;
-				if(!Enabled(cause) || tth > window) worst.reasons = 0;
+				const bool overhead = g_Config.m_ClAvoidAntiCeiling && (cause & Fly) && k->m_Vel.y < -0.5f;
+				const bool risingHook = g_Config.m_ClAvoidAntiCeilingHook && manual.hook && o.lifting;
+				const int bonus = (overhead ? 3 : 0) + (risingHook || o.swing ? 1 + o.releaseBias/15 : 0);
+				if(!Enabled(cause) || tth > window + bonus) worst.reasons = 0;
 			}
 			return worst;
 		};
@@ -783,6 +828,9 @@ public:
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
 				emergency = true;
 			options.emergency = emergency;
+			options.urgentHook = emergency && g_Config.m_ClAvoidEmergencyHook;
+			options.hookBrake = g_Config.m_ClAvoidHookBrake && length(k->m_Vel)>3.f && !ctx.pulls &&
+				!options.edge && !options.bounce && (options.swing || !local->IsGrounded());
 			if(emergency)
 			{
 				ctx.limit = std::min(maxRuns, ctx.limit + std::max(6, ctx.limit/2));
@@ -802,7 +850,7 @@ public:
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
-			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(us/6)), cause);
+			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(std::min(us/3, g_Config.m_ClAvoidHookBudget))), cause);
 			if(options.combo && options.smart && options.count && k->m_HookState == HOOK_IDLE &&
 				Clock::now() < ctx.deadline)
 			{
@@ -903,7 +951,7 @@ public:
 		draw(m_Base, m_Danger ? ColorRGBA(1.f, 0.12f, 0.15f, 0.9f) : (m_Verified ? green : yellow));
 		if(m_HavePlan) draw(m_Selected, m_Verified ? green : yellow);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		if(path.n && path.hook)
+		if(g_Config.m_ClAvoidHookPrediction && path.n && path.hook)
 		{
 			g->SetColor(ColorRGBA(0.2f, 0.8f, 1.f, 0.9f));
 			line(path.points[0], path.tip);

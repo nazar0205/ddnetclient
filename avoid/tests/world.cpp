@@ -125,20 +125,34 @@ public:
 			hammer=true; Row(15, TILE_FREEZE); break;
 		case 48: Column(9, TILE_FREEZE); manual.m_Direction=-1; break;
 		case 49: Column(11, TILE_FREEZE); vx=2; break;
+		case 55: case 56: case 57:
+			fall(); Row(7, TILE_NOHOOK);
+			tiles[7*W+(which==55?10:which==56?9:11)].m_Index=TILE_SOLID;
+			g_Config.m_ClAvoidAutoJump=0;
+			g_Config.m_ClAvoidHookAccuracy=96; g_Config.m_ClAvoidHookCandidates=32;
+			g_Config.m_ClAvoidMode=2; g_Config.m_ClAvoidSimulationBudget=64;
+			break;
+		case 58: case 59:
+			y=400; vx=which==58?10:-10;
+			Row(6,TILE_SOLID); Column(which==58?13:7,TILE_FREEZE);
+			manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
+		case 60: y=400; Row(10,TILE_FREEZE); Row(15,TILE_FREEZE); Row(6,TILE_SOLID);
+			manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
+		case 61: Row(9,TILE_SOLID); manual.m_Hook=1; manual.m_TargetX=0; manual.m_TargetY=-300; break;
 		case 50: hammer=true; duration=60; break;
 		case 37: Column(11, TILE_FREEZE); duration=96; break;
 		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
 		auto *p = Spawn(0, which == 22 ? 347 : which == 35 ? 347 : which == 36 ? 325 : 336, y, vx, vy);
 		Require(!map.TestBox(p->Core()->m_Pos, CCharacterCore::PhysicalSizeVec2()), "spawn inside solid");
-		if(which == 24)
+		if(which == 24 || (which>=58 && which<=60))
 		{
 			auto core = p->GetCore();
 			core.m_HookState = HOOK_GRABBED;
-			core.m_HookPos = vec2(336, 320);
+			core.m_HookPos = vec2(336, which==24 ? 320 : 224);
 			p->SetCore(core);
 		}
-		if(which == 5)
+		if(which == 5 || (which>=55 && which<=57))
 		{
 			auto core = p->GetCore();
 			core.m_Jumped = 2; core.m_JumpedTotal = 1;
@@ -146,7 +160,7 @@ public:
 		}
 		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26 || (which >= 37 && which <= 42)) Spawn(1, 600, y, 0, 0, true);
 		if(which == 7 || which == 41 || which == 42) Spawn(2, 253, y-35, -1, 0, true);
-		if(which>=51) { Spawn(1,376,y,0,0); Spawn(2,304,y-15,0,0); }
+		if(which>=51 && which<=54) { Spawn(1,376,y,0,0); Spawn(2,304,y-15,0,0); }
 		else if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 48) { Spawn(1,367,y,-10,0); Spawn(2,402,y,-14,0); }
 		if(which == 49) { Spawn(1,304,y,14,0); Spawn(2,404,y,-12,0); }
@@ -197,7 +211,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -205,10 +219,10 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static float previousX[55]{};
-		static bool baseline[55]{}, previousLost[55]{};
+		static float previousX[62]{};
+		static bool baseline[62]{}, previousLost[62]{};
 		int lostWins=0;
-		for(int s = 0; s < 55; ++s)
+		for(int s = 0; s < 62; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -353,6 +367,8 @@ int AvoidBench()
 					variant,names[s],attached,simultaneous,returning,f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			if(variant == 2 && s==40) Require(!returning, "disabled auto return");
 			if(variant == 2 && s>=41 && s<=42) Require(simultaneous>0, "no competing pull");
+			if(s == 61 && variant == 2) Require(!changes && !lost, "unnecessary hook change");
+			if(s>=55 && s<=57 && !variant) Require(lost,"missing narrow hook threat");
 			if(s == 50 && variant == 2) Require(!changes && !lost, "unnecessary reaction in open area");
 			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
@@ -378,7 +394,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves >= 40 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
+		if(variant == 2) Require(saves >= 47 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	return 0;
 }

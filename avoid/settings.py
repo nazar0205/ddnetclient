@@ -10,6 +10,17 @@ FLAGS = [
      'AntiSpeedup', 'AntiDrag', 'AntiCombo', 'AntiBounce'],
     ['DrawPrediction', 'PerformanceHud']
 ]
+HOOK = ['HookLock', 'SmartRehook', 'HookBrake', 'AntiSwing', 'AntiCeiling', 'AntiCeilingHook',
+        'HookReserve', 'CounterHook', 'EmergencyHook', 'HookPrediction']
+HOOK_SLIDERS = [
+    ('HookAccuracy', 48, 8, 96, 'Hook accuracy (rays)'),
+    ('HookBudget', 500, 100, 2000, 'Hook search (us)'),
+    ('HookStability', 50, 0, 100, 'Hook stability'),
+    ('ReleaseSensitivity', 50, 0, 100, 'Release sensitivity'),
+    ('RehookSensitivity', 50, 0, 100, 'Rehook sensitivity'),
+    ('HookSafetyMargin', 10, 0, 64, 'Hook safety margin'),
+    ('HookCandidates', 16, 2, 32, 'Max candidates'),
+]
 PRECISION = ['PositionHold', 'MicroBrake', 'AntiDrift', 'AntiOvershoot', 'MicroCounter', 'AutoReturn']
 PRECISION_SLIDERS = [
     ('EdgeDistance', 1, 0, 32, 'Edge distance (units)'),
@@ -29,8 +40,8 @@ def label(name):
     return re.sub(r'(?<!^)(?=[A-Z])', ' ', name).replace('Hud','HUD')
 
 def install(replace, changes, mc):
-    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS
-    for group in FLAGS + [PRECISION]:
+    options = [('', 0, 0, 1, 'Avoid enabled'), ('Mode', 1, 0, 4, 'Soft, Normal, Strong, Adaptive, Custom')] + SLIDERS + PRECISION_SLIDERS + HOOK_SLIDERS
+    for group in FLAGS + [PRECISION, HOOK]:
         for name in group:
             options.append((name, int(name not in FLAGS[2]), 0, 1, label(name)))
     config = []
@@ -43,14 +54,14 @@ def install(replace, changes, mc):
 void CMenus::RenderSettingsAvoid(CUIRect MainView)
 {
 	static int s_Page = 0;
-	static CButtonContainer s_aTabs[4], s_Mode, s_Reset;
-	const char *apTitles[] = {"General", "Actions", "Defense", "Precision"};
+	static CButtonContainer s_aTabs[5], s_Mode, s_Reset;
+	const char *apTitles[] = {"General", "Actions", "Defense", "Precision", "Hook"};
 	const char *apModes[] = {"Mode: Soft", "Mode: Normal", "Mode: Strong", "Mode: Adaptive", "Mode: Custom"};
 	CUIRect Tabs, Button, Left, Right;
 	MainView.HSplitTop(32.0f, &Tabs, &MainView);
-	for(int i = 0; i < 4; ++i)
+	for(int i = 0; i < 5; ++i)
 	{
-		Tabs.VSplitLeft(MainView.w / 4.0f, &Button, &Tabs);
+		Tabs.VSplitLeft(MainView.w / 5.0f, &Button, &Tabs);
 		Button.Margin(2.0f, &Button);
 		if(DoButton_Menu(&s_aTabs[i], apTitles[i], i == s_Page, &Button))
 			s_Page = i;
@@ -96,6 +107,15 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
         menu += f'\t\tCheck(Left, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
     for name, _, low, high, title in PRECISION_SLIDERS:
         menu += f'\t\tRight.HSplitTop(32.0f, &Button, &Right);\n'
+        menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
+    menu += '\t}\n'
+    menu += '\telse if(s_Page == 4)\n\t{\n'
+    for j, name in enumerate(HOOK):
+        col = 'Left' if j < 8 else 'Right'
+        menu += f'\t\tCheck({col}, g_Config.m_ClAvoid{name}, "{label(name)}");\n'
+    for j, (name, _, low, high, title) in enumerate(HOOK_SLIDERS):
+        col = 'Left' if j == 0 else 'Right'
+        menu += f'\t\t{col}.HSplitTop(29.0f, &Button, &{col});\n'
         menu += f'\t\tUi()->DoScrollbarOption(&g_Config.m_ClAvoid{name}, &g_Config.m_ClAvoid{name}, &Button, "{title}", {low}, {high});\n'
     menu += '\t}\n'
     changes[mc] += menu + '}\n'

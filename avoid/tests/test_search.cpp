@@ -192,4 +192,34 @@ int main(){
  });
  assert(d.index && d.choice.turn==1);
  std::cout<<"PASS short braking after impact within two trials\n";
+ Options rope{};
+ rope.horizon=24;
+ rope.anchors[0]={0,0,1,0,-400};
+ rope.anchors[1]={0,0,1,400,0};
+ rope.anchors[2]={0,0,1,-400,0};
+ rope.count=3;
+ auto plans=Generate(manual,rope);
+ bool triple=false;
+ for(int i=0;i<plans.size;i++){
+  auto p=plans.data[i];
+  if(p.third>=rope.horizon) continue;
+  triple=true;
+  auto q=p;
+  for(int tick=0;tick<rope.horizon;tick++){
+   assert(Same(At(q,0),At(p,tick)));
+   q=Shift(q);
+  }
+  assert(!At(p,p.third-1).hook && At(p,p.third).hook);
+ }
+ assert(triple);
+ rope.rehook=false;
+ plans=Generate({0,0,1,80,-90},rope);
+ for(int i=0;i<plans.size;i++)assert(plans.data[i].refire==51 && plans.data[i].third==51);
+ std::cout<<"PASS three launches and disabled rehook\n";
+ rope.aim=false;
+ plans=Generate(manual,rope);
+ for(int i=0;i<plans.size;i++)for(int j=0;j<24;j++){
+  auto out=At(plans.data[i],j);assert(out.x==manual.x && out.y==manual.y);
+ }
+ std::cout<<"PASS all manual fire aim coordinates preserved\n";
 }
