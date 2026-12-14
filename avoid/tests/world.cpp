@@ -232,6 +232,8 @@ int AvoidBench()
 				if(variant == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
 					std::printf("WORK %s %d %s\n", names[s], n, advanced.Performance());
 				if(s == 34 && n >= 12 && variant == 2) Require(!changed, "control return");
+				if(s == 22 && variant == 2)
+					std::printf("HOLD %d x=%.0f vel=%.2f d=%d hook=%d %s\n", n, before.x, velocity.x, in.m_Direction, in.m_Hook, advanced.Status());
 				if(changed) ++changes;
 				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)
@@ -289,6 +291,7 @@ int AvoidBench()
 					Require(lost, "missing baseline hazard");
 			}
 			if(s >= 20) std::printf("EDGE %d %s maxX=%.2f endX=%.2f\n", variant, names[s], maxX, f.w.GetCharacterById(0)->Core()->m_Pos.x);
+			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
 			if(s == 33 && variant == 2) Require(!lost && maxX <= 342 && maxX >= 337, "target gap 12");
 			if(s == 23 && variant == 2)

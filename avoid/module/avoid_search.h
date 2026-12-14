@@ -166,6 +166,24 @@ inline CandidateList Generate(Action a, const Options &o)
 			add(resist);
 		}
 	}
+	// Verify a brief coast before resuming the counter. Permanent neutral
+	// input alone often fails under pull even when one neutral tick is safe.
+	if(o.hold && o.micro && o.counter && o.move && o.brake)
+	{
+		Candidate coast{a};
+		coast.turn = 1;
+		coast.direction = o.counter;
+		add(coast);
+		if(o.hook && o.aim && !a.hook && o.count)
+		{
+			coast.action.hook = 1;
+			coast.action.x = o.anchors[0].x;
+			coast.action.y = o.anchors[0].y;
+			add(coast);
+			coast.turn = 2;
+			add(coast);
+		}
+	}
 	if(o.hook && o.aim && !a.hook && (o.strike || o.emergency) && o.count)
 	{
 		Candidate escape{o.anchors[0]};

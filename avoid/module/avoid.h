@@ -575,7 +575,7 @@ public:
 		// Never carry it across a teleport, a tick gap or a manual departure.
 		const bool neutral = !manual.dir && !manual.jump && !manual.hook;
 		const bool stationary = local->IsGrounded() && std::abs(k->m_Vel.x) < 0.6f;
-		if(!next || !neutral || std::abs(k->m_Pos.x-m_HoldX) > 96.f ||
+		if((!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !neutral || std::abs(k->m_Pos.x-m_HoldX) > 96.f ||
 			!g_Config.m_ClAvoidPositionHold) m_Holding = false;
 		if(neutral && g_Config.m_ClAvoidPositionHold &&
 			(!m_Holding || (stationary && !ctx.pulls && !ctx.impact)))
@@ -605,24 +605,26 @@ public:
 				if(index && v.safe == horizon && (holding || tracking || drift) && m_Work.n > 1)
 				{
 					const float finish = m_Work.points[m_Work.n-1].x;
-					float peak = 0;
+					float peak = 0, nearError = 0;
 					bool transfer = false;
 					for(int j = 1; j < m_Work.n; ++j)
 					{
 						transfer |= m_Work.gap[j];
-						peak = std::max(peak, std::abs(m_Work.points[j].x-goal));
+						const float offset = std::abs(m_Work.points[j].x-goal);
+						peak = std::max(peak, offset);
+						if(j <= 3) nearError += offset * (4-j) / 6.f;
 					}
 					if(!transfer)
 					{
 						const float error = std::abs(finish-goal);
 						const float extra = std::max(0.f, peak - g_Config.m_ClAvoidMaxRetreat);
 						float penalty = tracking ? 96.f*error :
-							holding ? (error*0.25f + peak*0.12f)*g_Config.m_ClAvoidHoldStrength : 0.f;
+							holding ? (std::min(error, 80.f)*0.07f + std::min(peak, 80.f)*0.05f + nearError*0.65f)*g_Config.m_ClAvoidHoldStrength : 0.f;
 						if(drift) penalty += 18.f*error;
 						if(g_Config.m_ClAvoidAntiOvershoot)
 						{
 							if(tracking) penalty += 180.f*std::max(0.f, (finish-goal)*manual.dir);
-							else if(holding) penalty += 0.4f*extra*g_Config.m_ClAvoidHoldStrength;
+							else if(holding) penalty += 0.12f*std::min(extra, 64.f)*g_Config.m_ClAvoidHoldStrength;
 						}
 						deviation = std::max(deviation, (int)std::min(2200.f, penalty));
 					}
