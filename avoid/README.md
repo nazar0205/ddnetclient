@@ -2,7 +2,7 @@
 
 Экспериментальный клиент для своего сервера и площадок с разрешённой автоматизацией. По умолчанию Avoid выключен. Для обычной игры оставьте его выключенным.
 
-[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49188506283/artifacts/16707860540) · [Сборка №9](https://github.com/nazar0205/ddnetclient/actions/runs/49188506283) · [Результаты, ограничения и история](RESULTS.md)
+[Скачать APK в ZIP](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200/artifacts/16708498342) · [Сборка №12](https://github.com/nazar0205/ddnetclient/actions/runs/49192298200) · [Результаты, ограничения и история](RESULTS.md)
 
 ## Установка с телефона
 
