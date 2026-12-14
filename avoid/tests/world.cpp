@@ -199,7 +199,7 @@ int AvoidBench()
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
-	for(int pass = -42; pass < 3; ++pass)
+	for(int pass = -60; pass < 3; ++pass)
 	{
 		const int variant = pass < 0 ? 2 : pass;
 		g_TestPolicy = pass < 0 ? -pass : 0;

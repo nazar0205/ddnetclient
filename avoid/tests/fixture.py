@@ -20,16 +20,31 @@ patch('src/game/client/avoid/avoid.h', 'class CAvoid\n{', 'inline int g_TestPoli
 patch('src/game/client/avoid/avoid.h', 'options.directionWeight = 40;', '''
 options.directionWeight = 40;
 if(g_TestPolicy > 0) {
- int preset = (g_TestPolicy-1)%6;
- int aim = (g_TestPolicy-1)/6;
- options.anchorWeight = preset==0?0:preset==1?100:1000;
- options.directionWeight = preset<=2?0:preset==3?50:preset==4?250:1500;
- if(aim==1) options.exitDir = -options.exitDir;
- if(aim==2) options.exitDir = 0;
- if(aim==3) options.exitDir = delta.x > 0.f ? 1 : -1;
- if(aim==4) options.exitDir = delta.x > 0.f ? -1 : 1;
- if(aim==5) options.exitDir = std::abs(k->m_Vel.x)>2.f ? options.exitDir : 0;
- if(aim==6) options.exitDir = std::abs(k->m_Vel.x)>2.f ? -options.exitDir : 0;
+ int style = (g_TestPolicy-1)%6;
+ int approach = (g_TestPolicy-1)/6;
+ options.anchorWeight = 1000;
+ options.directionWeight = 250;
+ options.exitDir = -options.exitDir;
+ const int toward = delta.x > 0 ? -1 : 1;
+ const bool still = local->IsGrounded() && !ctx.impact;
+ if(still){
+   if(style==0)options.exitDir=0;
+   if(style==1)options.exitDir=toward;
+   if(style==2)options.exitDir=-toward;
+   if(style==3)options.exitDir=0;
+   if(style==4)options.exitDir=toward;
+   if(style==5)options.exitDir=-toward;
+   if(style>=3)options.directionWeight=1800;
+ }
+ if(approach==1 && !still) options.exitDir=toward;
+ if(approach==2 && !still) options.exitDir=-toward;
+ if(approach==3 && !still) options.exitDir=0;
+ if(approach==4 && !still) options.directionWeight=1500;
+ if(approach==5 && !still) options.directionWeight=0;
+ if(approach==6 && !still) options.exitDir=-options.exitDir;
+ if(approach==7 && !still) options.directionWeight=400;
+ if(approach==8 && !still) options.directionWeight=600;
+ if(approach==9 && !still) options.directionWeight=150;
 }
 ''')
 # Same physics, input trace and toolchain. Namespace the previous planner, with
