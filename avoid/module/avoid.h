@@ -568,6 +568,7 @@ public:
 		int baselineFloor = 0;
 		Scenario critical = Scenario::Hold;
 		int futureTicks = 0;
+		bool holdGround = false;
 		auto eval = [&](Plan plan, int index, int horizon) -> Result {
 			Result worst{};
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
@@ -602,7 +603,7 @@ public:
 			worst.uncertain |= uncertain;
 			worst.settled = allSettled;
 			worst.future = future;
-			if(count > 1 && worst.safe == horizon)
+			if(count > 1 && worst.safe == horizon && !holdGround)
 				worst.risk += combinedRisk / (4*count);
 			worst.nominal = nominal;
 			worst.passed = passed;
@@ -641,8 +642,12 @@ public:
 			const int full = free / count;
 			// A rejected rollout may leave enough budget for additional plans.
 			options.cap = 1 + full;
-			options.pilots = count > 1 ? std::clamp(free - 4*count, 0, std::min(16, ctx.limit/4)) : 0;
-			futureTicks = busy ? 5 : emergency ? 10 : o.mode == 2 || o.mode == 4 ? 15 : 6;
+			// On stable ground facing a hypothetical strike, keep the full
+			// response set. Do not trade a verified hold for a short preview.
+			holdGround = options.strike && !ctx.impact && !ctx.pulls && local->IsGrounded() &&
+				!manual.dir && !manual.jump && !manual.hook;
+			options.pilots = count > 1 && !holdGround ? std::clamp(free - 4*count, 0, std::min(16, ctx.limit/4)) : 0;
+			futureTicks = holdGround ? 0 : busy ? 5 : emergency ? 10 : o.mode == 2 || o.mode == 4 ? 15 : 6;
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
