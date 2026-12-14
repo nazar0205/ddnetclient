@@ -74,6 +74,8 @@ class CAirHold
 		cfg.m_PredictTiles=cfg.m_PredictDDRace=true;
 		cfg.m_PredictFreeze=1;
 		float total=0.f;
+		int hookEdges=0;
+		bool held=world.GetCharacterById(id)->Core()->m_HookState==HOOK_GRABBED;
 		bool attached=false;
 		const float speed=(float)g_Config.m_ClAvoidAirHoldMoveSpeed;
 		const bool travel=m_ManualDir!=0;
@@ -86,6 +88,8 @@ class CAirHold
 			auto *p=m_Sim.GetCharacterById(id);
 			if(!p)return false;
 			Write(in,avoid::At(plan,t));
+			if(held!=bool(in.m_Hook))++hookEdges;
+			held=in.m_Hook;
 			p->OnDirectInput(&in);
 			++m_Sim.m_GameTick;
 			p->OnPredictedInput(&in);
@@ -105,12 +109,19 @@ class CAirHold
 			const float tol=(float)g_Config.m_ClAvoidAirHoldTolerance;
 			total+=std::max(0.f,yerr-tol)*0.9f+xerr*0.35f+
 				std::abs(k->m_Vel.y)*0.4f+vxerr*0.2f;
+			if(!travel)
+			{
+				// Penalize momentum carrying us farther from the requested point.
+				const vec2 offset=k->m_Pos-m_Goal;
+				if(length(offset)>tol)
+					total+=std::max(0.f,dot(offset,k->m_Vel))/std::max(1.f,length(offset));
+			}
 			if(t==horizon-1)
 				total+=yerr*3.f+xerr*1.1f+std::abs(k->m_Vel.y)*2.f+vxerr;
 			if(travel && m_ClimbDir && k->m_Pos.y>m_Goal.y+tol)
 				total+=std::max(0.f,k->m_Vel.y)*1.5f;
 		}
-		score=total+(attached?0.f:12.f);
+		score=total+(attached?0.f:12.f)+hookEdges*2.f;
 		return true;
 	}
 public:
@@ -228,6 +239,16 @@ public:
 			const auto aim=normalize(anchors[i])*400.f;
 			avoid::Candidate hold{{steer,0,1,(int)aim.x,(int)aim.y}};
 			if(!evaluate(hold))break;
+			if(!manualDir && (wall || i<3))
+			{
+				for(int duration:{1,3,5})
+				{
+					hold.turn=duration;
+					hold.direction=0;
+					hold.drop=duration+2;
+					if(!evaluate(hold))break;
+				}
+			}
 		}
 		for(int i=0;i<n && Clock::now()<deadline;++i)
 		{
