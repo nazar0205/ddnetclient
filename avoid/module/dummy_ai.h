@@ -222,6 +222,7 @@ class CDummyAI
 		const float initialHazard=freezeIntel&&target?FreezeDistance(*m_Sim.Collision(),target->GetPos()):0.f;
 		const bool initialFrozen=target&&Frozen(*target);
 		float reward=0.f,safetyCost=0.f;
+		float closestHazard=initialHazard;
 		int safeRescueTicks=0;
 		bool hooked=false;
 		for(int tick=0;tick<horizon;++tick)
@@ -259,6 +260,8 @@ class CDummyAI
 				safetyCost+=std::max(0.f,80.f-FreezeDistance(*m_Sim.Collision(),self->GetPos()))*0.45f;
 				if(RiskSoon(m_Sim,*self,3))safetyCost+=180.f;
 			}
+			if(freezeIntel && tick%3==2)
+				closestHazard=std::min(closestHazard,FreezeDistance(*m_Sim.Collision(),target->GetPos()));
 			if(target && !guardian && Frozen(*target) && !initialFrozen)reward=std::max(reward,3000.f+20.f*(horizon-tick));
 			if(target && guardian && rescue)
 			{
@@ -288,6 +291,10 @@ class CDummyAI
 				if(freezeIntel)
 				{
 					const float finalHazard=FreezeDistance(*m_Sim.Collision(),dest);
+					// Keep a good push even if the target passes through a narrow strip.
+					score+=(initialHazard-closestHazard)*2.f;
+					const float coast=FreezeDistance(*m_Sim.Collision(),dest+target->Core()->m_Vel*3.f);
+					score+=std::clamp(finalHazard-coast,-40.f,40.f)*2.f;
 					score+=(initialHazard-finalHazard)*(3.f+3.f*aggression)-finalHazard;
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
@@ -313,7 +320,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		auto *threat=world.GetCharacterById(threatId);
 		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (RiskSoon(world,self,6) ||
 			(threat && (threat->Core()->HookedPlayer()==id || distance(threat->GetPos(),self.GetPos())<120.f)));
-		const int interval=(danger || rescue)?1:adaptive&&busy?3:power==2?1:2;
+		const int interval=(danger || rescue || (target && distance(self.GetPos(),target->GetPos())<80.f))?1:adaptive&&busy?3:power==2?1:2;
 		const auto pos=self.GetPos();
 		const vec2 delta=target?target->GetPos()-pos:vec2(0,-1);
 		// Online, bounded session adaptation from observed progress only.
@@ -375,6 +382,11 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			};
 			const Action stop{0,0,0,false,lead};
 			add(stop,0);
+			if(target && !guardian)
+			{
+				add({toward,0,0,true,delta},2);
+				add({toward,1,0,true,delta},2);
+			}
 			if(danger)
 			{
 				add({brake,0,0,false,lead},0);

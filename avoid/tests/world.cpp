@@ -326,7 +326,7 @@ static void BotBench()
 	g_Config.m_ClAvoidDummyPower=2;
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
-		int wins=0,unsafe=0,contacts=0;
+		int wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
 		for(int trial=0;trial<400;++trial)
 		{
 			AvoidFixture f(16);
@@ -344,7 +344,7 @@ static void BotBench()
 			CDummyAI bot;
 			std::array<bool,MAX_CLIENTS> allies{};
 			CNetObj_PlayerInput input{};
-			bool touched=false;
+			bool touched=false,hit=false,cross=false;
 			for(int tick=0;tick<24;++tick)
 			{
 				input=bot.Step(f.w,1,0,mode,allies,input,0.016f);
@@ -352,14 +352,18 @@ static void BotBench()
 				++f.w.m_GameTick;
 				self->OnPredictedInput(&input);
 				f.w.Tick();
+				hit|=f.w.m_AvoidHammerHit;
+				cross|=target->GetPos().x>=704.f;
 				touched|=self->Core()->HookedPlayer()==target->GetCid() || f.w.m_AvoidHammerHit;
 				if(self->m_FreezeTime)break;
 			}
+			hits+=hit;crossed+=cross;
 			contacts+=touched;
 			unsafe+=self->m_FreezeTime!=0;
 			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:target->m_FreezeTime>0);
 		}
-		std::printf("BOT %s wins=%d/400 contacts=%d unsafe=%d\\n",mode==dummy_ai::Guardian?"guardian":"aggressive",wins,contacts,unsafe);
+		std::printf("BOT hammer=%d reached_strip=%d\n",hits,crossed);
+		std::printf("BOT %s wins=%d/400 contacts=%d unsafe=%d\n",mode==dummy_ai::Guardian?"guardian":"aggressive",wins,contacts,unsafe);
 	}
 	double error=0;
 	int near=0;
@@ -387,7 +391,7 @@ static void BotBench()
 		error+=drift;
 		near+=drift<=16.f;
 	}
-	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\\n",near,error/200);
+	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
 }
 
 int AvoidBench()
