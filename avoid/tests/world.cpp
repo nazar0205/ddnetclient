@@ -120,6 +120,7 @@ public:
 			if(which==40) g_Config.m_ClAvoidAutoReturn=0;
 			if(which==42){g_Config.m_ClAvoidMode=2;g_Config.m_ClAvoidSimulationBudget=64;}
 			break;
+		case 51: case 52: case 53: case 54:
 		case 43: case 44: case 45: case 46: case 47:
 			hammer=true; Row(15, TILE_FREEZE); break;
 		case 48: Column(9, TILE_FREEZE); manual.m_Direction=-1; break;
@@ -145,7 +146,8 @@ public:
 		}
 		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26 || (which >= 37 && which <= 42)) Spawn(1, 600, y, 0, 0, true);
 		if(which == 7 || which == 41 || which == 42) Spawn(2, 253, y-35, -1, 0, true);
-		if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
+		if(which>=51) { Spawn(1,376,y,0,0); Spawn(2,304,y-15,0,0); }
+		else if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 48) { Spawn(1,367,y,-10,0); Spawn(2,402,y,-14,0); }
 		if(which == 49) { Spawn(1,304,y,14,0); Spawn(2,404,y,-12,0); }
 		if(which == 47) Spawn(3,600,y,0,0,true);
@@ -195,24 +197,19 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
-	for(int pass = -126; pass < 3; ++pass)
-	{
-		const int variant = pass < 0 ? 2 : pass;
-		g_TestPolicy = pass < 0 ? -pass : 0;
-		if(pass < 0) std::printf("POLICY %d ", -pass);
+	for(int variant = 0; variant < 3; ++variant)
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static float previousX[51]{};
-		static bool baseline[51]{}, previousLost[51]{};
+		static float previousX[55]{};
+		static bool baseline[55]{}, previousLost[55]{};
 		int lostWins=0;
-		for(int s = 0; s < 51; ++s)
+		for(int s = 0; s < 55; ++s)
 		{
-			if(pass < 0 && s != 8 && (s < 27 || s > 29) && (s < 43 || s > 47)) continue;
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
 			AvoidFixture f(s);
@@ -254,11 +251,11 @@ int AvoidBench()
 				Require(world.m_GameTick == 500+n && world.m_pChild == nullptr && !p->m_pChild &&
 					p->Core()->m_Pos == before && p->Core()->m_Vel == velocity &&
 					(!peer || (peer->Core()->m_Vel == other && !peer->m_pChild)), "source isolation");
-				if((pass==2 || pass==1) && f.hammer)
+				if(f.hammer && variant == 2)
 					std::printf("TRACE %s n=%d pos=%.0f,%.0f vy=%.2f d=%d hook=%d aim=%d,%d state=%d %s\n",
 						names[s], n, before.x, before.y, velocity.y, in.m_Direction, in.m_Hook,
 						in.m_TargetX, in.m_TargetY, (int)p->Core()->m_HookState, advanced.Status());
-				if(pass == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
+				if(variant == 2 && (s == 8 || s == 6 || s == 0) && n < 3)
 					std::printf("WORK %s %d %s\n", names[s], n, advanced.Performance());
 				if(s == 34 && n >= 12 && variant == 2) Require(!changed, "control return");
 				if(s == 22 && variant == 2)
@@ -311,8 +308,8 @@ int AvoidBench()
 						auto hit = q->AvoidInput();
 						hit.m_TargetX = (int)(before.x-q->Core()->m_Pos.x);
 						hit.m_TargetY = (int)(before.y-q->Core()->m_Pos.y);
-						const int first = s == 46 ? 8 : s == 45 ? 3 : s == 27 ? 0 : s == 28 ? 5 : s == 29 ? 2 : 1;
-						const int gap = s == 44 ? 0 : s == 45 ? 9 : s == 46 ? 6 : s == 27 ? 2 : s == 28 ? 4 : s == 29 ? 7 : 3;
+						const int first = s == 46 ? 8 : s == 45 ? 3 : (s == 27 || s == 52) ? 0 : (s == 28 || s == 53) ? 5 : (s == 29 || s == 54) ? 2 : 1;
+						const int gap = s == 44 ? 0 : s == 45 ? 9 : s == 46 ? 6 : (s == 27 || s == 52) ? 2 : (s == 28 || s == 53) ? 4 : (s == 29 || s == 54) ? 7 : 3;
 						const int t = n - first - (s==43 ? 2-id : id-1)*gap;
 						const bool fire = t == 0 || t == 16;
 						hit.m_Fire = (q->AvoidFire() + ((q->AvoidFire() & 1) != (int)fire)) & INPUT_STATE_MASK;
@@ -330,7 +327,6 @@ int AvoidBench()
 				hits += world.m_AvoidHammerHit;
 			}
 			const bool lost = f.Lost();
-			if(pass < 0) { std::printf("%d ",lost?n:99); continue; }
 			if(variant == 1) previousLost[s] = lost;
 			if(variant == 2 && lost && !previousLost[s])
 			{
@@ -372,8 +368,6 @@ int AvoidBench()
 			std::printf("STEER %d %s minX=%.0f changes=%d reversals=%d finalX=%.0f\n", variant, names[s], minX, transitions, reversals, f.w.GetCharacterById(0)->Core()->m_Pos.x);
 			std::printf("CASE %d %s ticks=%d lost=%d overrides=%d jumps=%d hooks=%d ground=%d air=%d\n", variant, names[s], n, (int)lost, changes, jumps, hooks, ground, air);
 		}
-		if(pass < 0) { std::puts(""); }
-		else {
 		std::printf("RESULT %d saved=%d/%d regressions=%d false=%d/%d\n", variant, saves, threats, regressions, falseActions, safeTicks);
 		for(auto *times : {&timings, &idle})
 		{
@@ -384,9 +378,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves >= 35 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
-		}
-		}
+		if(variant == 2) Require(saves >= 39 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	return 0;
 }

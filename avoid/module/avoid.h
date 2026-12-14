@@ -769,10 +769,13 @@ public:
 			if(options.combo)
 			{
 				const auto delta = k->m_Pos - source.GetCharacterById(ctx.hammer)->Core()->m_Pos;
-				options.exitDir = std::abs(k->m_Vel.x) > 2.f ? (k->m_Vel.x > 0 ? 1 : -1) :
-					(delta.x > 0.f ? 1 : -1);
-				options.anchorWeight = 80;
-				options.directionWeight = 40;
+				// Prefer counter-steering after a launch. On the ground, brace on
+				// the incoming side before the hit. Full replay is still mandatory.
+				const int incoming = delta.x > 0.f ? -1 : 1;
+				options.exitDir = local->IsGrounded() && !ctx.impact ? incoming :
+					std::abs(k->m_Vel.x) > 2.f ? (k->m_Vel.x > 0 ? -1 : 1) : incoming;
+				options.anchorWeight = 1000;
+				options.directionWeight = 250;
 			}
 			options.bounce = bounce && !options.combo && !ctx.pulls;
 			if(g_Config.m_ClAvoidEmergencyEscape && (options.strike || ctx.pulls || o.lifting) && base.safe <= 7)
@@ -798,6 +801,22 @@ public:
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
 			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(us/6)), cause);
+			if(options.combo && options.smart && options.count && k->m_HookState == HOOK_IDLE &&
+				Clock::now() < ctx.deadline)
+			{
+				const float side = k->m_Pos.x < source.GetCharacterById(ctx.hammer)->Core()->m_Pos.x ? 1.f : -1.f;
+				const vec2 dir(0.34202014f*side, 0.93969262f); // 20 degrees from vertical
+				const float launch = CCharacterCore::PhysicalSize()*1.5f;
+				const float reach = std::clamp((float)k->m_Tuning.m_HookLength, 0.f, 1600.f);
+				vec2 hit;
+				int tele = 0;
+				if(reach > launch && source.Collision()->IntersectLineTeleHook(k->m_Pos+dir*launch,
+					k->m_Pos+dir*reach, &hit, nullptr, &tele) == TILE_SOLID)
+				{
+					options.anchors[0].x = (int)std::lround(dir.x*400);
+					options.anchors[0].y = (int)std::lround(dir.y*400);
+				}
+			}
 		};
 		auto preview = [&](Plan p) -> Result {
 			if(ctx.limit-ctx.runs <= count || Clock::now()-start >= (ctx.deadline-start)*2/3) return {};
