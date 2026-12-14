@@ -84,6 +84,7 @@ struct Options
 	int counter = 0;
 	bool dragging = false, recast = false, constrained = false;
 	bool lifting = false, strike = false, edge = false;
+	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
@@ -149,7 +150,7 @@ inline CandidateList Generate(Action a, const Options &o)
 	}
 	// Balance excess anchor tension with a short, fully simulated input.
 	// Keep the anchor through the pulse, including the peer-release trial.
-	if(o.balance && o.move && o.brake && o.micro && o.hook && o.counter && !a.hook)
+	if(o.microCounter && o.balance && o.move && o.brake && o.micro && o.hook && o.counter && !a.hook)
 	{
 		Candidate trim{a};
 		trim.action.hook = 1;
@@ -164,7 +165,7 @@ inline CandidateList Generate(Action a, const Options &o)
 		Candidate resist{a};
 		resist.action.dir = o.counter;
 		add(resist);
-		if(o.dragging && o.brake)
+		if(o.dragging && o.microCounter && o.brake)
 		{
 			Candidate pulse = resist;
 			pulse.turn = 2;
@@ -208,7 +209,17 @@ inline CandidateList Generate(Action a, const Options &o)
 		if(o.release) { hold.drop = 3; add(hold); }
 	}
 	// Keep the initial pull and release candidates before finer steering.
-	if(o.micro && o.brake && o.move && (o.edge || o.hold || o.drift))
+	if(o.opposed && o.move && o.microCounter && o.brake)
+	{
+		for(int side : {-1, 1})
+		{
+			Candidate pulse{a};
+			pulse.action.dir = side;
+			pulse.turn = 1;
+			add(pulse);
+		}
+	}
+	if(o.micro && o.brake && o.move && (o.edge || (o.hold && o.microCounter) || o.drift))
 	{
 		const int direction = o.counter ? o.counter : o.brakeDir;
 		if(direction)
@@ -330,6 +341,14 @@ inline CandidateList Generate(Action a, const Options &o)
 		}
 	}
 	return list;
+}
+
+// Evaluate the actual simulated stop rather than extrapolating friction.
+inline bool ReturnImproves(float home, float current, float idle, float stop)
+{
+	const float error = std::abs(home-stop);
+	return error + 0.5f < std::abs(home-idle) && error < std::abs(home-current) &&
+		((home-current)*(home-stop) >= 0 || error <= 1.f);
 }
 
 struct Decision

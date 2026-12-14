@@ -10,7 +10,7 @@ FLAGS = [
      'AntiSpeedup', 'AntiDrag'],
     ['DrawPrediction', 'PerformanceHud']
 ]
-PRECISION = ['PositionHold', 'MicroBrake', 'AntiDrift', 'AntiOvershoot']
+PRECISION = ['PositionHold', 'MicroBrake', 'AntiDrift', 'AntiOvershoot', 'MicroCounter', 'AutoReturn']
 PRECISION_SLIDERS = [
     ('EdgeDistance', 1, 0, 32, 'Edge distance (units)'),
     ('HoldStrength', 65, 0, 100, 'Hold strength %'),

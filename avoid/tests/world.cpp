@@ -115,6 +115,11 @@ public:
 			break;
 		case 35: Column(11, TILE_FREEZE); vx = 7; duration=60; break;
 		case 36: Column(9, TILE_FREEZE); vx = -7; duration=60; break;
+		case 38: case 39: case 40: case 41: case 42:
+			Column(11, TILE_FREEZE); duration=72;
+			if(which==40) g_Config.m_ClAvoidAutoReturn=0;
+			if(which==42){g_Config.m_ClAvoidMode=2;g_Config.m_ClAvoidSimulationBudget=64;}
+			break;
 		case 37: Column(11, TILE_FREEZE); duration=96; break;
 		case 23: Column(11, TILE_FREEZE); manual.m_Direction = 1; break;
 		}
@@ -133,8 +138,8 @@ public:
 			core.m_Jumped = 2; core.m_JumpedTotal = 1;
 			p->SetCore(core);
 		}
-		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26 || which == 37) Spawn(1, 600, y, 0, 0, true);
-		if(which == 7) Spawn(2, 253, y-35, -1, 0, true);
+		if(which == 6 || which == 7 || which == 22 || which == 25 || which == 26 || which >= 37) Spawn(1, 600, y, 0, 0, true);
+		if(which == 7 || which == 41 || which == 42) Spawn(2, 253, y-35, -1, 0, true);
 		if(hammer) { Spawn(1, 296, y, 0, 0); Spawn(2, 368, y-15, 0, 0); }
 		if(which == 9) { Spawn(1, 305, y, 10, 0); Spawn(2, 270, y, 14, 0); }
 		// In the playback world only, enable the same local tile transfer as
@@ -182,7 +187,7 @@ static void CheckControls()
 
 int AvoidBench()
 {
-	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease"};
+	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
 	CheckControls();
@@ -190,10 +195,10 @@ int AvoidBench()
 	{
 		std::vector<double> timings, idle;
 		int saves = 0, threats = 0, falseActions = 0, safeTicks = 0, regressions = 0;
-		static float previousX[38]{};
-		static bool baseline[38]{}, previousLost[38]{};
+		static float previousX[43]{};
+		static bool baseline[43]{}, previousLost[43]{};
 		int lostWins=0;
-		for(int s = 0; s < 38; ++s)
+		for(int s = 0; s < 43; ++s)
 		{
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
@@ -202,13 +207,14 @@ int AvoidBench()
 			CLegacy previous;
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
 			bool teleported = false;
-			int hits = 0;
+			int hits = 0, returning = 0, attached = 0, simultaneous = 0;
 			float maxX = 0, minX = f.w.GetCharacterById(0)->Core()->m_Pos.x;
 			int transitions = 0, reversals = 0, lastDir = 0;
 			CNetObj_PlayerInput sent = f.manual;
 			for(; n < f.duration && !f.Lost(); ++n)
 			{
 				auto in = f.manual;
+				if(s == 39 && n >= 14) in.m_Direction = -1;
 				if(s == 34 && n >= 12) in.m_Direction = -1;
 				if(s == 31 || s == 30) in.m_TargetY = (n*13)%17 - 8;
 				if(s == 16) in.m_Direction = (n/40)%2 ? 1 : -1;
@@ -219,6 +225,14 @@ int AvoidBench()
 				const auto velocity = p->Core()->m_Vel;
 				auto *peer = world.GetCharacterById(1);
 				const vec2 other = peer ? peer->Core()->m_Vel : vec2(0,0);
+				int connected = 0;
+				for(int id : {1,2})
+				{
+					auto *q = world.GetCharacterById(id);
+					if(q && q->Core()->HookedPlayer()==0) ++connected;
+				}
+				attached += connected > 0;
+				simultaneous += connected > 1;
 				auto start = std::chrono::steady_clock::now();
 				bool changed = variant == 1 ? previous.Override(world, 0, in, f.lead) :
 					variant == 2 && advanced.Override(world, 0, in, f.lead);
@@ -236,6 +250,8 @@ int AvoidBench()
 				if(s == 34 && n >= 12 && variant == 2) Require(!changed, "control return");
 				if(s == 22 && variant == 2)
 					std::printf("HOLD %d x=%.0f vel=%.2f d=%d hook=%d %s\n", n, before.x, velocity.x, in.m_Direction, in.m_Hook, advanced.Status());
+				if(variant == 2 && std::strstr(advanced.Status(),"| return |")) ++returning;
+				if(variant == 2 && s == 39 && n >= 14) Require(!changed, "manual return cancellation");
 				if(changed) ++changes;
 				if(s == 16 || s == 17 || s == 20 || s == 31) { ++safeTicks; falseActions += changed; }
 				if(!f.loss || n%3 != 2)
@@ -252,10 +268,18 @@ int AvoidBench()
 				}
 				world.m_AvoidHammerHit = false;
 				p->OnDirectInput(&sent);
-				if(s == 25 || s == 26 || s == 37)
+				if(s == 25 || s == 26 || s >= 37)
 				{
 					auto pull = peer->AvoidInput();
-					pull.m_Hook = s == 25 || n < (s == 37 ? 30 : 13);
+					pull.m_Hook = s == 25 || n < (s == 37 ? 30 : s==42 ? 20 : 13);
+					if(s == 41 || s == 42)
+					{
+						auto *q = world.GetCharacterById(2);
+						auto alt = q->AvoidInput();
+						alt.m_Hook = n < (s==41 ? 6 : 28);
+						alt.m_Direction = n < 10 ? -1 : 0;
+						q->OnPredictedInput(&alt);
+					}
 					pull.m_Direction = n < 12 ? 1 : 0;
 					peer->OnPredictedInput(&pull);
 				}
@@ -307,6 +331,11 @@ int AvoidBench()
 				const float offset = std::abs(initial - f.w.GetCharacterById(0)->Core()->m_Pos.x);
 				if(offset > std::abs(initial-previousX[s])) ++lostWins;
 			}
+			if(attached || s>=38)
+				std::printf("PULL %d %s connected=%d simultaneous=%d returning=%d end=%.0f\n",
+					variant,names[s],attached,simultaneous,returning,f.w.GetCharacterById(0)->Core()->m_Pos.x);
+			if(variant == 2 && s==40) Require(!returning, "disabled auto return");
+			if(variant == 2 && s>=41) Require(simultaneous>0, "no competing pull");
 			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
 			if(s == 33 && variant == 2) Require(!lost && maxX <= 342 && maxX >= 337, "target gap 12");

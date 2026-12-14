@@ -164,4 +164,19 @@ int main(){
  });
  assert(d.index && d.best.safe==20);
  std::cout<<"PASS forced retreat takes priority over position hold\n";
+ assert(ReturnImproves(100,80,81,95));
+ assert(!ReturnImproves(100,80,99,95));
+ assert(!ReturnImproves(100,80,82,105));
+ assert(ReturnImproves(100,120,119,101));
+ std::cout<<"PASS return improves idle stop and avoids overshoot in both directions\n";
+ Options opposing{};
+ opposing.opposed=true;
+ auto sides=Generate({0,0,0,200,0},opposing);
+ bool left=false,right=false;
+ for(int i=0;i<sides.size;i++){
+  auto p=sides.data[i];
+  if(p.turn==1 && !p.direction){left|=p.action.dir<0;right|=p.action.dir>0;}
+ }
+ assert(left && right);
+ std::cout<<"PASS competing pulls have both short steering responses\n";
 }

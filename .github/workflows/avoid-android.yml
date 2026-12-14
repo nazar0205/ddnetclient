@@ -142,7 +142,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || 'da8afbef6e264425d3d03ac5096c5475c0624821' }}
+        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || '4ddf424a07fc3e091b5b3df16a8eec7b0e7ada84' }}
         path: previous
         persist-credentials: false
     - name: Prepare offline DDNet fixtures
