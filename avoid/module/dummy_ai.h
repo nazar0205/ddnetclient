@@ -1194,14 +1194,14 @@ public:
 			(targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
 		{task=dummy_ai::Guardian;targetId=ownerId;}
 		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
-		if(group && !rescue && task==dummy_ai::Guardian && selfId!=ownerId)
+		if(group && g_Config.m_ClAvoidFormationSpacing>0 && !rescue && task==dummy_ai::Guardian && selfId!=ownerId)
 		{
 			for(int id:*group)
 			{
 				if(id<0 || id==selfId || id==ownerId)continue;
 				auto *peer=world.GetCharacterById(id);
-				if(!peer || distance(peer->GetPos(),self->GetPos())>80.f)continue;
-				m_Follow=std::clamp(m_Follow+(selfId<id?-48:48),64,860);
+				if(!peer || distance(peer->GetPos(),self->GetPos())>g_Config.m_ClAvoidFormationSpacing)continue;
+				m_Follow=std::clamp(m_Follow+(selfId<id?-1:1)*std::min(96,g_Config.m_ClAvoidFormationSpacing*3/5),64,860);
 			}
 		}
 		const bool verify=rescue && m_SafeSince>=0;

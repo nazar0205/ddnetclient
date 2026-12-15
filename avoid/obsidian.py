@@ -83,6 +83,7 @@ DETAIL = {
 'HookAimPredict': ('Predicts short target motion using known velocity and map collision.', 'Кратко прогнозирует движение цели по скорости и столкновениям с картой.'),
 'HookAimDraw': ('Displays the aim cone in the game.', 'Показывает конус прицеливания в игре.'),
 'DummyMode': ('Off / Aggressive / Guardian / Hybrid; independent of camera selection. Requires a connected dummy.', 'Off / Aggressive / Guardian / Hybrid; независимо от выбора камеры. Нужен подключённый dummy.'),
+'FormationSpacing': ('Preferred minimum spacing between escorting allies; zero disables spacing correction.', 'Желаемая минимальная дистанция между сопровождающими; ноль отключает коррекцию.'),
 'MainMode': ('Session-only full control of the main character: 0 Off, 1 Aggressive, 2 Hybrid. Manual gameplay input does not turn it off. Stop via Legion Stop.', 'Полное управление основным персонажем на время сессии: 0 Off, 1 Aggressive, 2 Hybrid. Ручной ввод не выключает ИИ. Остановка через Legion Stop.'),
 'FollowMain': ('Optional dummy escort: return to the main character when far away or idle. Rescue takes priority.', 'Дополнительное сопровождение: dummy возвращается к основному персонажу на большой дистанции или без задачи. Спасение имеет приоритет.'),
 'DummyFollow': ('Desired Guardian distance from owner, in map units.', 'Желаемая дистанция Guardian от владельца в единицах карты.'),
@@ -111,7 +112,7 @@ DETAIL = {
 def command(name, label):
     return 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
 def page(name):
-    if name in ('MainMode','FollowMain'): return 12
+    if name in ('MainMode','FollowMain','FormationSpacing'): return 12
     if name in ('', 'Mode', 'Prediction', 'Sensitivity', 'SafetyMargin', 'ReactionThreshold', 'AutoPrediction'): return 0
     if name in ('SimulationBudget', 'BudgetUs', 'ButtonOpacity', 'DrawPrediction', 'PerformanceHud'): return 11
     if name in ('DummyAutoRescue','DummySelfDefense','DummyPredictRescue'): return 7
@@ -154,7 +155,7 @@ def install_menu(replace,changes,mc,options,label):
     assert set(DETAIL)=={n for n,*_ in options}, (set(DETAIL)^{n for n,*_ in options})
     assert len({command(n,label) for n,*_ in options})==len(options)
     # Native config serialization uses a 2048-byte line buffer.
-    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode','MainMode','FollowMain')) < 1950
+    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing')) < 1950
     cfg='src/engine/shared/config_variables.h'
     anchor='MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Shared ally exact names separated by commas")'
     extra=[
@@ -174,7 +175,7 @@ def install_menu(replace,changes,mc,options,label):
     for n,d,lo,hi,t in options:
         en,ru=DETAIL[n]
         title='Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
-        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain') else 'true'])+'}')
+        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing') else 'true'])+'}')
     for slot,key,cmd,d,lo,hi,en,ru in legion_options():
         rows.append('{'+', '.join([q(f'Slot {slot} {key}'),q(f'cl_legion_{cmd}_{slot}'),q(en),q(ru),f'&g_Config.m_ClLegion{key}{slot}',str(d),str(lo),str(hi),'12','false'])+'}')
     binds=[]

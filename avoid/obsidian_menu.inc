@@ -530,6 +530,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				if(Ready && SingleButton(45+s*3,Tr("Select character","Выбрать персонажа"),Selected==s))GameClient()->LegionSelect(s);
 				DrawOption(apMode[s]);DrawOption(apRescue[s]);DrawOption(apFollow[s]);DrawOption(apDistance[s]);
 			}
+			DrawOption(&g_Config.m_ClAvoidFormationSpacing);
 			Line(GameClient()->m_Controls.m_AiBudget.Line());
 		}
 		if(Page==7&&!s_aSearch[0])

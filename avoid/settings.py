@@ -45,7 +45,7 @@ def install(replace, changes, mc):
         for name in group:
             options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1,
                             'Preserve manual hook attached to another player only' if name == 'ManualHookPriority' else label(name)))
-    options += [('MainMode', 0, 0, 2, 'Main AI Off Aggressive Hybrid'), ('FollowMain', 0, 0, 1, 'Follow main character')]
+    options += [('MainMode', 0, 0, 2, 'Main AI Off Aggressive Hybrid'), ('FollowMain', 0, 0, 1, 'Follow main character'), ('FormationSpacing', 80, 0, 200, 'Squad escort spacing')]
     config = []
     for slot in range(5):
         for key,cmd,d,lo,hi in [('Rescue','rescue',1,0,1),('Follow','follow',0,0,1),('Distance','distance',300,100,700),('Mode','mode',0,0,3)]:

@@ -29,7 +29,7 @@ def install(get, replace):
 	struct CLegionPeer
 	{
 		bool m_Open=false, m_Sent=false;
-		int m_Id=-1;
+		int m_Id=-1,m_CrcErrors=0;
 		float m_Start=0;
 	};
 	CLegionPeer m_aPeers[LEGION_SLOTS]{};
@@ -207,6 +207,16 @@ int *CClient::LegionInput(int Tick,int d) const
 			else
 				'''+anchor+'''
 		}''')
+    # A broken auxiliary snapshot must not increment the native CRC failure counter.
+    begin='else if(Msg == NETMSG_SNAP || Msg == NETMSG_SNAPSINGLE || Msg == NETMSG_SNAPEMPTY)\n\t\t{'
+    end='else if(Conn == CONN_MAIN && Msg == NETMSG_RCONTYPE)'
+    source=get(c)
+    start=source.index(begin)
+    stop=source.index(end,start)
+    old=source[start:stop]
+    assert old.count('m_SnapCrcErrors')>0
+    new=old.replace('m_SnapCrcErrors','CrcErrors').replace(begin,begin+'\n\t\t\tint &CrcErrors=Conn>=2?m_aPeers[Conn].m_CrcErrors:m_SnapCrcErrors;',1)
+    replace(c,old,new)
     for graph in ('m_aInputtimeMarginGraphs','m_aGametimeMarginGraphs'):
         replace(c,graph+'{{128, 2, true}, {128, 2, true}}',
                 graph+'{'+', '.join(['{128, 2, true}']*5)+'}')

@@ -8,6 +8,10 @@ def install(replace):
 	CDummyAI m_aExtraAI[3];
 	int m_LegionView=0;
 	int m_aLegionCpuUs[dummy_ai::Slots]{};
+	int m_LegionAssignmentTick=-1;
+	std::array<int,dummy_ai::Slots> m_aLegionAssignment{},m_aLegionAssignIds{};
+	std::array<bool,dummy_ai::Slots> m_aLegionAssignHelpers{};
+	std::array<bool,MAX_CLIENTS> m_aLegionAssignAllies{};
 	bool LegionSelect(int Slot);
 	void LegionStop();
 	int LegionMode(int Slot) const;''')
@@ -19,8 +23,8 @@ def install(replace):
 	int m_LegionManualSlot=-1,m_LegionLeft=0,m_LegionRight=0;
 	void ClearLegionManual();
 	int *LegionInputVariable(int *pNative);''')
-    replace(cc,'void CControls::OnReset()\n{','void CControls::OnReset()\n{\n\tClearLegionManual();')
-    replace(cc,'void CControls::OnPlayerDeath()\n{','void CControls::OnPlayerDeath()\n{\n\tClearLegionManual();')
+    replace(cc,'for(auto &Aim : m_aHookAim) Aim.Reset();','for(auto &Aim : m_aHookAim) Aim.Reset();\n\tClearLegionManual();')
+    replace(cc,'m_aHookAim[g_Config.m_ClDummy].Reset();','m_aHookAim[g_Config.m_ClDummy].Reset();\n\tClearLegionManual();')
     replace(cc,'*pState->m_apVariables[g_Config.m_ClDummy] = Stroke;', '''int *pVariable=pState->m_pControls->LegionInputVariable(pState->m_apVariables[g_Config.m_ClDummy]);
 	if(!pVariable)return;
 	*pVariable=Stroke;''')
@@ -99,6 +103,7 @@ void CGameClient::LegionStop()
 	for(int i=0;i<dummy_ai::Slots;++i)
 		m_aLegionRelease[i]=m_aLegionRelease[i] || m_aLegionOwned[i] || (i>=2 && m_Controls.m_LegionManualSlot==i);
 	m_Controls.ClearLegionManual();
+	m_LegionAssignmentTick=-1;
 	g_Config.m_ClAvoidMainMode=0;
 	g_Config.m_ClAvoidDummyMode=0;
 	g_Config.m_ClLegionMode2=g_Config.m_ClLegionMode3=g_Config.m_ClLegionMode4=0;
@@ -107,6 +112,7 @@ void CGameClient::LegionStop()
 void CGameClient::LegionDrop(int Slot)
 {
 	if(Slot<2 || Slot>=dummy_ai::Slots)return;
+	m_LegionAssignmentTick=-1;
 	m_aExtraAI[Slot-2].Reset();
 	m_aLegionOwned[Slot]=m_aLegionRelease[Slot]=false;
 	m_aLegionCpuUs[Slot]=0;
@@ -185,11 +191,21 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 			if(Valid && m_Snap.m_pGameInfoObj && !IsWorldPaused() && !(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
 				!m_Snap.m_SpecInfo.m_Active && !g_Config.m_DbgStress)
 			{
-				const int Assigned=!Rescue[Slot]?-1:Active>1?CDummyAI::AssignRescue(m_PredictedWorld,Ids,Helpers,Allowed)[Slot]:-2;
+				const bool ReserveAvoid=m_LegionView<2 && LegionMode(g_Config.m_ClDummy)==0;
+				if(Active>1 && (m_LegionAssignmentTick!=m_PredictedWorld.GameTick() ||
+					m_aLegionAssignIds!=Ids || m_aLegionAssignHelpers!=Helpers || m_aLegionAssignAllies!=Allowed))
+				{
+					CAiBudget::Scope AssignCharge(&m_Controls.m_AiBudget,CAiBudget::Dummy,m_PredictedWorld.GameTick(),
+						Client()->FrameTimeAverage(),ReserveAvoid && g_Config.m_ClAvoid!=0);
+					m_aLegionAssignment=CDummyAI::AssignRescue(m_PredictedWorld,Ids,Helpers,Allowed);
+					m_LegionAssignmentTick=m_PredictedWorld.GameTick();
+					m_aLegionAssignIds=Ids;m_aLegionAssignHelpers=Helpers;m_aLegionAssignAllies=Allowed;
+				}
+				const int Assigned=!Rescue[Slot]?-1:Active>1?m_aLegionAssignment[Slot]:-2;
 				const int64_t CpuStart=time_get();
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
 					&m_Controls.m_AiBudget,Follow[Slot]!=0,
-					LegionMode(g_Config.m_ClDummy)==0,Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Assigned,Dist[Slot],&Ids);
+					ReserveAvoid,Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Assigned,Dist[Slot],&Ids);
 				m_aLegionCpuUs[Slot]=(int)((time_get()-CpuStart)*1000000/time_freq());
 				Out.m_NextWeapon=Previous.m_NextWeapon;
 				Out.m_PrevWeapon=Previous.m_PrevWeapon;
