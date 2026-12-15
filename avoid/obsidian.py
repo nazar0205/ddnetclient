@@ -199,7 +199,7 @@ def install_controls(replace,changes,get):
     cases.append('\tif(m_Command == "avoid_dummy_cycle")return g_Config.m_ClAvoidDummyMode!=0;')
     exact.append('avoid_dummy_cycle')
     exact.append('legion_stop')
-    cases.append('\tif(m_Command == "legion_stop")return g_Config.m_ClAvoidMainMode!=0 || g_Config.m_ClAvoidDummyMode!=0;')
+    cases.append('\tif(m_Command == "legion_stop")return g_Config.m_ClAvoidMainMode!=0 || g_Config.m_ClAvoidDummyMode!=0 || g_Config.m_ClLegionMode2 || g_Config.m_ClLegionMode3 || g_Config.m_ClLegionMode4;')
     # Keyboard repeat is blocked only for these exact single commands; custom chains are untouched.
     bp='src/game/client/components/binds.cpp'
     anchor='\t\t\t\tconst std::string BindCopy = m_aapKeyBindings[ActiveBind->m_ModifierMask][ActiveBind->m_Key];\n\t\t\t\tConsole()->ExecuteLineStroked(true, BindCopy.c_str(), IConsole::CLIENT_ID_UNSPECIFIED);'

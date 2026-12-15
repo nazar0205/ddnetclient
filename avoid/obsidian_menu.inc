@@ -430,7 +430,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			Text.HSplitTop(22.f,&Top,&Bottom);
 			char aName[180],aKey[64]{};
 			Binds.GetKey(Item.m_Command,aKey,sizeof(aKey));
-			const bool On=Item.m_On==-2?(g_Config.m_ClAvoidMainMode||g_Config.m_ClAvoidDummyMode):Item.m_On<0?*Item.m_pValue!=0:*Item.m_pValue==Item.m_On;
+			const bool On=Item.m_On==-2?(g_Config.m_ClAvoidMainMode||g_Config.m_ClAvoidDummyMode||g_Config.m_ClLegionMode2||g_Config.m_ClLegionMode3||g_Config.m_ClLegionMode4):Item.m_On<0?*Item.m_pValue!=0:*Item.m_pValue==Item.m_On;
 			str_format(aName,sizeof(aName),"%s  [%s]  %s",Item.m_Title,On?"ON":"OFF",aKey[0]?aKey:"--");
 			Label(Top,aName,12.f,TEXTALIGN_ML,On?Accent:White);
 			Label(Bottom,Item.m_Command,10.f,TEXTALIGN_ML,Muted);
@@ -478,15 +478,16 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		}
 		if(Page==12&&!s_aSearch[0])
 		{
-			Heading("LEGION AI / Dual control");
-			Line(Tr("Two native connections only; more slots are not implemented.","Два штатных подключения; дополнительные слоты ещё не реализованы."));
+			Heading("LEGION AI / Squad");
+			Line(Tr("Extra slots 2-4 require an authorized 0.6 training server.","Слоты 2–4 доступны на разрешённых тренировочных серверах 0.6."));
 			char aMainState[128],aDummyState[128];
 			str_format(aMainState,sizeof(aMainState),"Main %s | %s | %s",g_Config.m_ClDummy==0?"SELECTED":"BACKGROUND",aMain[std::clamp(g_Config.m_ClAvoidMainMode,0,2)],GameClient()->m_MainAI.Status());
 			str_format(aDummyState,sizeof(aDummyState),"Dummy %s | %s | %s",Client()->DummyConnected()?(g_Config.m_ClDummy==1?"SELECTED":"BACKGROUND"):"OFFLINE",aDummy[std::clamp(g_Config.m_ClAvoidDummyMode,0,3)],GameClient()->m_DummyAI.Status());
 			Line(aMainState,13.f,White);Line(aDummyState,13.f,White);
 			if(Client()->State()==IClient::STATE_ONLINE && Client()->DummyConnected())
 			{
-				if(SingleButton(33,Tr("Switch character","Сменить персонажа")))g_Config.m_ClDummy^=1;
+				if(SingleButton(33,Tr("Switch character","Сменить персонажа"))){GameClient()->m_LegionView=0;g_Config.m_ClDummy^=1;}
+				if(SingleButton(37,Tr("Disconnect dummy 1","Отключить dummy 1")))Client()->DummyDisconnect(nullptr);
 			}
 			else if(Client()->State()==IClient::STATE_ONLINE && !Client()->DummyConnecting())
 			{
@@ -496,6 +497,37 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			if(SingleButton(36,Tr("Shared whitelist / rescue settings","Список союзников / спасение")))ChangePage(7);
 			const int DummyMode=FindSetting(&g_Config.m_ClAvoidDummyMode);
 			if(DummyMode>=0)RenderSetting(DummyMode);
+			if(SingleButton(38,Tr("Camera / selected player","Камера / выбранный игрок")))GameClient()->m_LegionView=0;
+			int *apRescue[]={&g_Config.m_ClLegionRescue0,&g_Config.m_ClLegionRescue1,&g_Config.m_ClLegionRescue2,&g_Config.m_ClLegionRescue3,&g_Config.m_ClLegionRescue4};
+			int *apMode[]={&g_Config.m_ClLegionMode2,&g_Config.m_ClLegionMode3,&g_Config.m_ClLegionMode4};
+			int *apFollow[]={&g_Config.m_ClLegionFollow2,&g_Config.m_ClLegionFollow3,&g_Config.m_ClLegionFollow4};
+			int *apDistance[]={&g_Config.m_ClLegionDistance2,&g_Config.m_ClLegionDistance3,&g_Config.m_ClLegionDistance4};
+			for(int s=0;s<5;++s)
+			{
+				char aLabel[128];
+				str_format(aLabel,sizeof(aLabel),"%s %d / %s",s?"Dummy":"Main",s,Tr("Rescue","Спасение"));
+				if(SingleButton(39+s,aLabel,*apRescue[s]))*apRescue[s]^=1;
+				if(s<2)continue;
+				const int k=s-2,base=44+5*k;
+				const bool Open=Client()->LegionOpen(s);
+				const int Id=Client()->LegionId(s);
+				str_format(aLabel,sizeof(aLabel),"Dummy %d / %s",s,Open?(Id<0?"Connecting":"Disconnect"):"Connect");
+				if(Open || (Client()->State()==IClient::STATE_ONLINE && Client()->DummyAllowed() && !Client()->IsSixup()))
+				{
+					if(SingleButton(base,aLabel))
+					{
+						char aCmd[48];
+						str_format(aCmd,sizeof(aCmd),"legion_%s %d",Open?"disconnect":"connect",s);
+						Console()->ExecuteLine(aCmd);
+					}
+				}
+				str_format(aLabel,sizeof(aLabel),"Dummy %d / %s",s,aDummy[std::clamp(*apMode[k],0,3)]);
+				if(SingleButton(base+1,aLabel))*apMode[k]=(*apMode[k]+1)%4;
+				if(SingleButton(base+2,Tr("Follow main","Следовать за основным"),*apFollow[k]))*apFollow[k]^=1;
+				CUIRect Dist;
+				if(Row(30.f,Dist))Ui()->DoScrollbarOption(&s_aId[base+3],apDistance[k],100,700,&Dist,Tr("Distance","Дистанция"));
+				if(Id>=0 && SingleButton(base+4,Tr("Camera","Камера"),GameClient()->m_LegionView==s))GameClient()->m_LegionView=s;
+			}
 			Line(GameClient()->m_Controls.m_AiBudget.Line());
 		}
 		if(Page==7&&!s_aSearch[0])

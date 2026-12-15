@@ -58,6 +58,8 @@ try:
     settings.install(replace, changes, mc)
     hammer.install(replace)
     hook_aim.install(replace)
+    import legion_network
+    legion_network.install(get, replace)
     dummy_ai.install(replace)
     air_hold.install(replace)
     import obsidian

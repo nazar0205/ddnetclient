@@ -47,6 +47,11 @@ def install(replace, changes, mc):
                             'Preserve manual hook attached to another player only' if name == 'ManualHookPriority' else label(name)))
     options += [('MainMode', 0, 0, 2, 'Main AI Off Aggressive Hybrid'), ('FollowMain', 0, 0, 1, 'Follow main character')]
     config = []
+    for slot in range(5):
+        for key,cmd,d,lo,hi in [('Rescue','rescue',1,0,1),('Follow','follow',0,0,1),('Distance','distance',300,100,700),('Mode','mode',0,0,3)]:
+            if slot<2 and key!='Rescue': continue
+            flags='CFGFLAG_CLIENT' if key=='Mode' else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
+            config.append(f'MACRO_CONFIG_INT(ClLegion{key}{slot}, cl_legion_{cmd}_{slot}, {d}, {lo}, {hi}, {flags}, "Legion {key} slot {slot}")')
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
         flags = 'CFGFLAG_CLIENT' if name in ('DummyMode','AirHold','MainMode') else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
