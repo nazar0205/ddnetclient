@@ -35,7 +35,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	static RowState s_aRows[N];
 	static int s_aNav[13],s_aBindSelect[B],s_aBindCopy[B];
 	static int s_Guide=-1,s_Jump=-1,s_Bind=-1,s_LastPage=-1,s_ResetConfirm=0,s_ProfileConfirm=0,s_TouchRemove=0;
-	static bool s_FavoritesOnly=false,s_AdvancedBinds=false,s_SquadTuning=false,s_SquadAllies=false;
+	static bool s_FavoritesOnly=false,s_AdvancedBinds=false,s_SquadTuning=false,s_SquadAllies=false,s_AdvancedGuide=false;
 	static int s_SquadSlot=0,s_DisconnectConfirm=-1;
 	static int s_aSquadEdit[5]{},s_aSquadPlay[5]{},s_aSquadMode[5][4]{};
 	static char s_aSearch[128]{},s_aNotice[256]{},s_aTouchLabel[64]{};
@@ -101,7 +101,8 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	{
 		g_Config.m_ClObsidianPage=Page;
 		s_Pending=EMPTY_BIND_SLOT;s_Conflict.clear();
-		s_ResetConfirm=s_ProfileConfirm=s_TouchRemove=0;s_DisconnectConfirm=-1;
+		s_ResetConfirm=s_ProfileConfirm=s_TouchRemove=0;
+		s_DisconnectConfirm=-1;s_DisconnectConfirm=-1;
 		GameClient()->m_KeyBinder.AbortPendingKey();
 	};
 	auto FindSetting=[&](const int *pValue)
@@ -168,7 +169,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	Search.VSplitRight(83.f,&Search,&Status);
 	CUIRect Title,Sub;
 	Brand.HSplitTop(24.f,&Title,&Sub);
-	Label(Title,"AVOID  /  OBSIDIAN",20.f,TEXTALIGN_ML,White);
+	Label(Title,"OBSIDIAN 2.0",20.f,TEXTALIGN_ML,White);
 	Label(Sub,"BUILD @BUILD@   /   MINIMAL UI",10.f,TEXTALIGN_ML,Muted);
 	Search.Margin(5.f,&Search);
 	s_Search.SetEmptyText(Tr("Search settings / Guide / Binds","Поиск настроек, справки, биндов"));
@@ -188,11 +189,11 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	// Old saved page IDs are mapped without touching any gameplay setting.
 	if(g_Config.m_ClObsidianPage>=2 && g_Config.m_ClObsidianPage<=4)g_Config.m_ClObsidianPage=1;
 	if(g_Config.m_ClObsidianPage==6 || g_Config.m_ClObsidianPage==7)g_Config.m_ClObsidianPage=12;
-	for(int i:{0,5,12,8,10,9,11,1})
+	for(int i:{0,5,12,8,10,9,11})
 	{
 		CUIRect R={Nav.x,Nav.y,Nav.w,29.f};Nav.y+=33.f;
 		if(!s_Nav.AddRect(R))continue;
-		const bool Active=g_Config.m_ClObsidianPage==i;
+		const bool Active=g_Config.m_ClObsidianPage==i || (i==11 && g_Config.m_ClObsidianPage==1);
 		const int Click=Ui()->DoButtonLogic(&s_aNav[i],Active,&R,BUTTONFLAG_LEFT);
 		if(Active)R.Draw(Accent,IGraphics::CORNER_ALL,5.f);
 		else if(Ui()->HotItem()==&s_aNav[i])R.Draw(ColorRGBA(0.22f,0.23f,0.30f,1),IGraphics::CORNER_ALL,5.f);
@@ -291,12 +292,14 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Line(Tr("Search any function. Tap a card to expand.","Найдите функцию и откройте её карточку."));
 		Line(Tr("Legion: select slots 0-4 in Squad or Binds. Off allows manual control of the selected slot.","Legion: выбор слота 0–4 в Squad или Binds. Off — ручное управление выбранным слотом."));
 		Line(Tr("Extra connections require an authorized 0.6 server; extra manual controls have no native Avoid/HOLD assists.","Дополнительные подключения требуют разрешённый сервер 0.6; на ручных дополнительных слотах нет штатных Avoid/HOLD."));
+		if(SingleButton(105,s_AdvancedGuide?Tr("Hide internal algorithms","Скрыть алгоритмы"):Tr("Show internal algorithms","Показать алгоритмы"),s_AdvancedGuide))s_AdvancedGuide=!s_AdvancedGuide;
 		for(int Group:{0,5,12,8,11,1})
 		{
 			bool GroupHeading=false;
 			for(int i=0;i<N;++i)
 			{
 				const auto &S=aSettings[i];if(S.m_Page!=Group||!Matches(S))continue;
+				if(Group==1 && !s_AdvancedGuide && !s_aSearch[0] && s_Jump!=i && s_Guide!=i)continue;
 				if(!GroupHeading){Heading(Ru?aPagesRu[Group]:aPages[Group]);GroupHeading=true;}
 			CUIRect R,Text,Icon,Go;
 			const bool Reveal=s_Jump==i;
@@ -308,7 +311,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			IconLabel(Icon,aIcons[S.m_Page],Accent);
 			Label(Text,S.m_Title,13.f,TEXTALIGN_ML,White);
 			if(Ui()->DoButtonLogic(&s_aRows[i].m_Info,s_Guide==i,&Text,BUTTONFLAG_LEFT))s_Guide=s_Guide==i?-1:i;
-			if(Button(&s_aRows[i].m_Go,Go,Tr("Settings","Настр."))){s_Jump=i;s_FavoritesOnly=false;s_Search.Clear();if(S.m_Page==12)s_Search.Set(S.m_Command);ChangePage(S.m_Page); }
+			if(Button(&s_aRows[i].m_Go,Go,Tr("Settings","Настр."))){s_Jump=i;s_FavoritesOnly=false;s_Search.Clear();ChangePage(S.m_Page); }
 			if(s_Guide!=i)continue;
 			Line(Ru?aPagesRu[S.m_Page]:aPages[S.m_Page],11.f,Accent);
 			// Word-wrap without changing the engine's font or label state.
@@ -470,6 +473,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		}
 		if(Page==1&&!s_aSearch[0])
 		{
+			if(SingleButton(106,Tr("Back to System","Назад в систему")))ChangePage(11);
 			Line(Tr("Advanced controls for diagnostics. Defaults are recommended.","Расширенные настройки для диагностики. Рекомендуются значения по умолчанию."));
 			if(SingleButton(98,Tr("Restore internal algorithm defaults","Восстановить настройки алгоритмов")))
 			{
@@ -485,6 +489,15 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			int *apFollow[]={nullptr,&g_Config.m_ClAvoidFollowMain,&g_Config.m_ClLegionFollow2,&g_Config.m_ClLegionFollow3,&g_Config.m_ClLegionFollow4};
 			int *apDistance[]={nullptr,&g_Config.m_ClAvoidDummyFollow,&g_Config.m_ClLegionDistance2,&g_Config.m_ClLegionDistance3,&g_Config.m_ClLegionDistance4};
 			auto DrawOption=[&](int *p){if(p){const int i=FindSetting(p);if(i>=0)RenderSetting(i);}};
+			// Guide jumps open the correct slot or the shared panel without changing play control.
+			if(s_Jump>=0 && s_Jump<N && aSettings[s_Jump].m_Page==12)
+			{
+				const auto *p=aSettings[s_Jump].m_pValue;
+				int Slot=-1;
+				for(int j=0;j<5;++j)if(p==apMode[j] || p==apRescue[j] || p==apFollow[j] || p==apDistance[j])Slot=j;
+				if(Slot>=0)s_SquadSlot=Slot;
+				else s_SquadTuning=true;
+			}
 			const bool Online=Client()->State()==IClient::STATE_ONLINE;
 			const int Selected=GameClient()->m_LegionView>=2?GameClient()->m_LegionView:g_Config.m_ClDummy;
 			bool aOpen[5]{},aReady[5]{};
@@ -494,7 +507,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			{
 				aOpen[s]=s==0?Online:s==1?Client()->DummyConnected()||Client()->DummyConnecting():Client()->LegionOpen(s);
 				aLocal[s]=s<2?GameClient()->m_aLocalIds[s]:Client()->LegionId(s);
-				aReady[s]=aOpen[s] && aLocal[s]>=0 && aLocal[s]<MAX_CLIENTS && (s!=1 || Client()->DummyConnected());
+				aReady[s]=Online && aOpen[s] && aLocal[s]>=0 && aLocal[s]<MAX_CLIENTS && (s!=1 || Client()->DummyConnected());
 				Connected+=aReady[s];Active+=aReady[s] && *apMode[s]!=0;
 				if(s>0 && !aOpen[s] && Free<0 && (s==1 || !Client()->IsSixup()))Free=s;
 			}
@@ -519,7 +532,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				}
 				else Label(Right,Tr("No available slot","Нет доступного слота"),11.f,TEXTALIGN_MC,Muted);
 			}
-			Line(Tr("Tap a row to edit; Play switches the active character.","Строка — настройки; Играть — переключение персонажа."),11.f);
+			Line(Tr("Tap a row to edit. Select switches character; Off enables manual input.","Строка — настройки. Выбор — персонаж; Off — ручное управление."),11.f);
 			for(int s=0;s<5;++s)
 			{
 				if(!Row(39.f,R))continue;
@@ -538,9 +551,9 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				if(Ui()->DoButtonLogic(&s_aSquadEdit[s],s_SquadSlot==s,&Edit,BUTTONFLAG_LEFT)){s_SquadSlot=s;s_DisconnectConfirm=-1;}
 				if(aReady[s])
 				{
-					if(Button(&s_aSquadPlay[s],Play,Selected==s?Tr("Active","Активен"):Tr("Play","Играть"),Selected==s))
+					if(Button(&s_aSquadPlay[s],Play,Selected==s?Tr("Active","Активен"):Tr("Select","Выбрать"),Selected==s))
 					{
-						if(GameClient()->LegionSelect(s)){s_SquadSlot=s;s_DisconnectConfirm=-1;}
+						if(Selected==s || GameClient()->LegionSelect(s)){s_SquadSlot=s;s_DisconnectConfirm=-1;}
 						else Notice(Tr("Character unavailable","Персонаж недоступен"));
 					}
 				}
@@ -557,22 +570,31 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				const auto *pChar=GameClient()->m_PredictedWorld.GetCharacterById(Id);
 				const auto &AI=s==0?GameClient()->m_MainAI:s==1?GameClient()->m_DummyAI:GameClient()->m_aExtraAI[s-2];
 				const char *pFreeze=!pChar?"No character":pChar->Core()->m_DeepFrozen?"Deep freeze":pChar->Core()->m_LiveFrozen?"Live freeze":pChar->m_FreezeTime>0?"Frozen":"Unfrozen";
-				str_format(aStatus,sizeof(aStatus),"%s | %s | AI %.2f ms",pFreeze,AI.Status(),GameClient()->m_aLegionCpuUs[s]/1000.f);
+				str_format(aStatus,sizeof(aStatus),"%s | %s | AI %.2f ms",pFreeze,*apMode[s]?AI.Status():Tr("Off","Выкл"),*apMode[s]?GameClient()->m_aLegionCpuUs[s]/1000.f:0.f);
 				Line(aStatus,11.f);
 			}
-			// Direct mode selection, not a cycle through unwanted modes.
+			// Direct selection; use two columns on narrow screens so names remain readable.
+			Heading(Tr("AI mode","Режим ИИ"));
 			const int Count=s?4:3;
-			if(Row(34.f,R))
+			const int Columns=Content.w<360.f?2:Count;
+			const int ModeIndex=FindSetting(apMode[s]);
+			const bool Reveal=ModeIndex>=0 && s_Jump==ModeIndex;
+			for(int k=0;k<Count;k+=Columns)
 			{
-				const float W=R.w/Count;
-				for(int v=0;v<Count;++v)
+				if(!Row(34.f,R,Reveal && k==0))continue;
+				const float W=R.w/Columns;
+				for(int v=k;v<std::min(k+Columns,Count);++v)
 				{
-					CUIRect Cell={R.x+v*W,R.y,W-3.f,R.h};
-					const char *pMode=s?aDummy[v]:aMain[v];
-					if(v==0)pMode=Tr("Off","Выкл");
-					if(Button(&s_aSquadMode[s][v],Cell,pMode,*apMode[s]==v))*apMode[s]=v;
+					CUIRect Cell={R.x+(v-k)*W,R.y,W-3.f,R.h};
+					const char *pMode=v==0?Tr("Off / Manual","Выкл / Ручной"):s?aDummy[v]:aMain[v];
+					if(Button(&s_aSquadMode[s][v],Cell,pMode,*apMode[s]==v))
+					{
+						if(aReady[s] || v==0)*apMode[s]=v;
+						else Notice(Tr("Connect this slot first","Сначала подключите слот"));
+					}
 				}
 			}
+			if(Reveal)s_Jump=-1;
 			DrawOption(apRescue[s]);DrawOption(apFollow[s]);DrawOption(apDistance[s]);
 			if(s>0 && Online)
 			{

@@ -126,6 +126,7 @@ def page(name):
                 'DummyAutoRescue','DummyPredictRescue'):
         return 12
     if name.startswith('AirHold'): return 8
+    if name=='HookAimPredict': return 1
     if name.startswith('HookAim') or name in ('AutoHammer','IgnoreFrozen'): return 5
     return 1
 def q(s): return json.dumps(s, ensure_ascii=False)
@@ -159,6 +160,8 @@ def legion_commands():
 def install_menu(replace,changes,mc,options,label):
     assert set(DETAIL)=={n for n,*_ in options}, (set(DETAIL)^{n for n,*_ in options})
     assert len({command(n,label) for n,*_ in options})==len(options)
+    assert {page(n) for n,*_ in options} <= {0,1,5,8,11,12}
+    assert all(page(n)==1 for n in ('AutoJump','SmartDoubleJump','AntiFreeze','AntiDeepFreeze','AntiLiveFreeze','AntiDeath','DummyFreezeIntel','DummyCombo','DummyLearning'))
     # Native config serialization uses a 2048-byte line buffer.
     assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing')) < 1950
     cfg='src/engine/shared/config_variables.h'
