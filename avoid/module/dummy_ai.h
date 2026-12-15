@@ -38,23 +38,57 @@ class CDummyAI
 	CombatPlan m_Combat{};
 	std::array<std::array<float,5>,MAX_CLIENTS> m_Learned{};
 	int m_ProgressTick=-1,m_ProgressTarget=-1;
-	float m_BestGap=0.f;
+	float m_BestGap=0.f,m_BestHazard=0.f,m_LastHazard=0.f;
+	bool m_WasInside=false;
+	int m_VerifiedBranches=0;
 	int m_CombatTick=-1,m_ObserveTick=-1,m_LastFireTick=-1,m_ObserveId=-1;
 	int m_ObservedKind=0,m_CombatPower=-1;
 	float m_ObserveDistance=0.f;
 	bool m_ObserveFrozen=false;
 	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist };
+	struct Scenario { Reaction reaction=Observed; float probability=0.f; };
+	struct Forecast
+	{
+		std::array<Scenario,4> paths{};
+		int count=0;
+		void Add(Reaction r,float weight){paths[count++]={r,weight};}
+		void Normalize()
+		{
+			float total=0.f;
+			for(int i=0;i<count;++i)total+=paths[i].probability;
+			for(int i=0;i<count;++i)paths[i].probability/=total;
+		}
+		float Robust(const std::array<float,4> &scores)const
+		{
+			float expected=0.f,worst=scores[0];
+			for(int i=0;i<count;++i)
+			{
+				expected+=paths[i].probability*scores[i];
+				worst=std::min(worst,scores[i]);
+			}
+			return expected*0.65f+worst*0.35f;
+		}
+	};
 	struct Profile
 	{
 		float direction=0.f,jump=0.f,hook=0.f;
 		int tick=-1,lastJump=-1,jumpCount=0,previousMask=0;
-		float lastVy=0.f;
+		float lastVy=0.f,turns=0.f,acceleration=0.f,lastVx=0.f;
+		int lastDir=0;
 		void Update(CCharacter &p,int now)
 		{
 			if(tick==now)return;
 			if(now<tick || now-tick>150)*this={};
 			const auto input=p.AvoidInput();
-			direction=direction*0.9f+input.m_Direction*0.1f;
+			if(tick>=0 && now-tick<=3)
+			{
+				turns=turns*0.87f+(lastDir*input.m_Direction<0?0.13f:0.f);
+				const float change=(p.Core()->m_Vel.x-lastVx)/(now-tick);
+				acceleration=0.75f*acceleration+0.25f*std::clamp(change,-8.f,8.f);
+			}
+			lastVx=p.Core()->m_Vel.x;
+			lastDir=input.m_Direction;
+			direction=direction*0.9f+lastDir*0.1f;
 			const auto *core=p.Core();
 			const bool event=(core->m_TriggeredEvents & (COREEVENT_GROUND_JUMP|COREEVENT_AIR_JUMP))!=0;
 			const bool edge=tick>=0 && now-tick<=3 && ((core->m_Jumped & ~previousMask & 3) ||
@@ -67,13 +101,38 @@ class CDummyAI
 			hook=hook*0.9f+(input.m_Hook?0.1f:0.f);
 			tick=now;
 		}
-		Reaction Likely(int now)const
+		Forecast Predict(int now,bool predict,bool counter,bool extra)const
 		{
-			if(hook>0.4f)return Anchor;
-			if((lastJump>=0 && now-lastJump<8) || jump>0.2f)return DoubleJump;
-			if(std::abs(direction)>0.45f)return direction>0?RunRight:RunLeft;
-			constexpr Reaction probes[]={Evade,RunLeft,RunRight,DoubleJump,Anchor,Resist};
-			return probes[(unsigned(now)/3)%6];
+			// Relative likelihoods over the selected hypotheses, with a floor for unseen actions.
+			Forecast result;
+			result.Add(Observed,1.f+std::abs(direction));
+			if(predict)
+			{
+				const float bias=std::clamp(direction+0.12f*acceleration,-1.f,1.f);
+				const float recent=lastJump>=0 && now-lastJump<8?0.55f:0.f;
+				std::array<Scenario,6> choices{{
+					{RunLeft,0.12f+std::max(0.f,-bias)},
+					{RunRight,0.12f+std::max(0.f,bias)},
+					{DoubleJump,0.23f+jump*2.f+recent},
+					{Anchor,0.18f+hook*1.6f},
+					{Resist,0.16f+turns*3.f},
+					{Evade,0.32f+turns}}};
+				// Continuing in the same direction is already in Observed.
+				for(auto &c:choices)
+					if((lastDir<0 && c.reaction==RunLeft) || (lastDir>0 && c.reaction==RunRight))
+						c.probability=0.f;
+				for(int j=0;j<(extra?2:1);++j)
+				{
+					auto best=std::max_element(choices.begin(),choices.end(),[](const Scenario &a,const Scenario &b){
+						return a.probability<b.probability;
+					});
+					result.Add(best->reaction,best->probability);
+					best->probability=0.f;
+				}
+			}
+			if(counter)result.Add(Counter,0.24f+hook*0.4f);
+			result.Normalize();
+			return result;
 		}
 	};
 	std::array<Profile,MAX_CLIENTS> m_Profiles{};
@@ -335,7 +394,8 @@ class CDummyAI
 	}
 	Evaluation Trial(CGameWorld &source,int selfId,int targetId,int ownerId,int mode,bool rescue,
 		const Action &action,int horizon,float follow,int fire,Clock::time_point deadline,
-		const CombatPlan *plan=nullptr,Reaction reaction=Observed,vec2 waypoint=vec2(0,0),bool navigation=false,int threatId=-1)
+		const CombatPlan *plan=nullptr,Reaction reaction=Observed,vec2 waypoint=vec2(0,0),bool navigation=false,int threatId=-1,
+		vec2 *intercept=nullptr)
 	{
 		if(Clock::now()>=deadline)return {};
 		m_Sim.CopyWorldAvoid(&source);
@@ -381,6 +441,13 @@ class CDummyAI
 			self=m_Sim.GetCharacterById(selfId);
 			target=m_Sim.GetCharacterById(targetId);
 			if(!self || (guardian && rescue && !target))return {-20000.f,true};
+			if(intercept && target)
+			{
+				// First predicted crossing of the expanding hook front in the copied world.
+				const float reach=CCharacterCore::PhysicalSize()*1.5f+(tick+1)*(float)self->Core()->m_Tuning.m_HookFireSpeed;
+				if(length(*intercept)<0.01f && distance(start,target->GetPos())<=reach)
+					*intercept=target->GetPos()-start;
+			}
 			const int held=self->Core()->HookedPlayer();
 			if(held>=0 && ((guardian && (!rescue || held!=targetId)) ||
 				dummy_ai::ProtectedHook(held,targetId,rescue,Allied(held))))
@@ -441,6 +508,18 @@ class CDummyAI
 			else if(combat)
 			{
 				score-=dist*(0.6f+aggression*0.7f);
+				if(navigation || dist<112.f)
+				{
+					auto &map=*m_Sim.Collision();
+					if(map.IntersectLine(pos,dest,nullptr,nullptr))score-=65.f;
+					int exits=0;
+					for(float dx:{-32.f,32.f})
+					{
+						const vec2 step=pos+vec2(dx,0.f);
+						if(!TileRisk(map,step) && !map.TestBox(step,CCharacterCore::PhysicalSizeVec2()))++exits;
+					}
+					if(!exits)score-=48.f;
+				}
 				if(freezeIntel)
 				{
 					vec2 nearest=dest;
@@ -498,17 +577,23 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			if(tick<profile.tick || tick-profile.tick>150)m_Learned[targetId]={};
 			profile.Update(*target,tick);
 		}
-		if(combatLearning && m_LastMode==task && tick!=m_ObserveTick && target && targetId==m_ObserveId &&
-			tick>=m_ObserveTick && tick-m_ObserveTick<=4)
+		const bool inside=target && Frozen(*target) && OnFreeze(*world.Collision(),target->GetPos());
+		const float hazard=target && g_Config.m_ClAvoidDummyFreezeIntel?FreezeDistance(*world.Collision(),target->GetPos()):0.f;
+		if(combatLearning && m_LastMode==task && targetId==m_ObserveId && tick>m_ObserveTick && tick-m_ObserveTick<=4)
 		{
-			const float dist=length(delta);
-			const float gain=(m_ObserveDistance-dist)*2.f+(!m_ObserveFrozen&&Frozen(*target)?100.f:0.f);
-			m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],gain);
+			const float progress=std::clamp(m_LastHazard-hazard,-16.f,16.f);
+			float gain=progress*2.f+std::clamp(m_ObserveDistance-length(delta),-6.f,6.f)*0.25f;
+			if(inside && !m_WasInside)gain+=100.f;
+			if(!inside && m_WasInside)gain-=90.f;
+			if(Frozen(*target) && !m_ObserveFrozen && !inside)gain+=12.f;
+			if(!Frozen(*target) && m_ObserveFrozen)gain-=40.f;
+			m_Learned[targetId][m_ObservedKind]=dummy_ai::Learn(m_Learned[targetId][m_ObservedKind],gain);
 		}
 		if(tick!=m_ObserveTick || targetId!=m_ObserveId)
 		{
 			m_ObserveTick=tick;m_ObserveId=targetId;
 			m_ObserveDistance=length(delta);m_ObserveFrozen=target&&Frozen(*target);
+			m_LastHazard=hazard;m_WasInside=inside;
 		}
 		if(m_CombatTick<0 || tick<m_CombatTick || tick-m_CombatTick>=interval ||
 			(combatLearning && m_Profiles[targetId].lastJump==tick && m_CombatTick!=tick) ||
@@ -523,21 +608,30 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			}
 			const auto start=Clock::now();
 			const auto deadline=std::min(m_End,start+std::chrono::microseconds(budget));
-			const auto seedDeadline=start+(deadline-start)*45/100;
+			const bool predict=g_Config.m_ClAvoidDummyCombatPredict && (!guardian || threatId>=0);
+			const bool counter=g_Config.m_ClAvoidDummyCounter && (!guardian || threatId>=0);
+			const Profile cold{};
+			const auto &profile=combatLearning?m_Profiles[targetId]:cold;
+			const Forecast forecast=profile.Predict(tick,predict,counter,!guardian && power>0 && !busy);
+			const bool uncertain=forecast.count>=3 && forecast.paths[0].probability<0.6f;
+			const auto seedDeadline=start+(deadline-start)*(uncertain?38:45)/100;
 			int horizon=dummy_ai::CombatHorizon(guardian?g_Config.m_ClAvoidDummyHorizon:g_Config.m_ClAvoidDummyCombatHorizon,power,busy,adaptive);
 			if(adaptive && !busy)horizon=std::min(horizon,frame>0.013f?32:24);
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
-				gap<m_BestGap-12.f || gap<96.f || task!=m_LastMode || rescue!=m_LastRescue)
+				(gap>96.f && gap<m_BestGap-12.f) || hazard<m_BestHazard-8.f || inside ||
+				task!=m_LastMode || rescue!=m_LastRescue)
 			{
 				m_ProgressTick=tick;
 				m_ProgressTarget=targetId;
 				m_BestGap=gap;
+				m_BestHazard=hazard;
 			}
 			const bool stalled=target && (rescue || !guardian) && tick-m_ProgressTick>=20 && g_Config.m_ClAvoidDummyNavigation;
+			const int strategy=stalled?1+((tick-m_ProgressTick-20)/12)%3:0;
 			const bool nav=target&&g_Config.m_ClAvoidDummyNavigation &&
-				(stalled || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
+				((stalled && strategy==3) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
 			if(nav && Clock::now()<deadline)
@@ -578,9 +672,19 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int brake=self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0;
 			const float hookSpeed=std::max(1.f,(float)self.Core()->m_Tuning.m_HookFireSpeed);
 			vec2 lead=delta;
-			if(target)
-				for(int i=0;i<3;++i)
-					lead=delta+target->Core()->m_Vel*std::clamp((length(lead)-42.f)/hookSpeed,0.f,10.f);
+			const bool moving=target && (length(target->Core()->m_Vel)>0.5f || target->Core()->m_HookState!=HOOK_IDLE);
+			if(target && moving && predict && !guardian && !nav)
+			{
+				const auto interceptDeadline=start+(deadline-start)/8;
+				vec2 crossing{};
+				const Action pursue{toward,0,0,false,delta};
+				const CombatPlan approach{pursue,{},101,3};
+				const auto path=Trial(world,id,targetId,ownerId,task,rescue,pursue,std::min(shortH,8),
+					g_Config.m_ClAvoidDummyFollow,previous.m_Fire,interceptDeadline,&approach,Observed,pos,false,threatId,&crossing);
+				if(path.complete && path.score>-10000.f && length(crossing)>0.01f)lead=crossing;
+			}
+			else if(target && moving)
+				lead+=target->Core()->m_Vel*std::clamp((length(delta)-42.f)/hookSpeed,0.f,10.f);
 			std::array<CombatPlan,80> candidates{};
 			int n=0;
 			auto add=[&](Action a,int kind,Action b=Action{},int split=101)
@@ -598,13 +702,37 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			};
 			const Action stop{0,0,0,false,lead};
 			add(stop,0);
+			// Give the retained prefix a seed even on low budgets. Revalidate it every tick.
+			int continuation=-1;
+			const int age=tick-m_CombatTick;
+			if(target && m_CombatTick>=0 && age>0 && age<=3 && m_LastTarget==targetId &&
+				m_LastMode==task && m_LastRescue==rescue && !stalled && m_LastDanger==danger &&
+				(m_Combat.split==101 || g_Config.m_ClAvoidDummyCombo))
+			{
+				CombatPlan tail{At(m_Combat,age),{},101,m_Combat.kind};
+				tail.Append(m_Combat.split-age,m_Combat.second);
+				for(size_t i=0;i<m_Combat.starts.size() && m_Combat.starts[i]<101;++i)
+					tail.Append(m_Combat.starts[i]-age,m_Combat.extra[i]);
+				if(tail.first.hook && tail.first.swing)tail.first.aim=lead;
+				if(tail.first.hook || tail.first.swing || tail.first.jump || tail.first.dir || tail.split<101)
+				{
+					continuation=n;
+					candidates[n++]=tail;
+				}
+			}
+			if(stalled)
+			{
+				const int side=toward?toward:(delta.x<0?-1:1);
+				if(strategy==1)add({side,1,1,false,vec2(side*0.55f,-1.f)},3);
+				if(strategy==2 && g_Config.m_ClAvoidDummyCombo)
+					add({-side,1,0,false,route},3,{side,0,1,false,lead},3);
+				if(strategy==3)add({side,0,0,!guardian,delta},3);
+			}
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
 				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED ||
 				(combatLearning && m_Profiles[targetId].lastJump>=0 && tick-m_Profiles[targetId].lastJump<18)))
 			{
-				const float flight=std::clamp(length(lead)/hookSpeed,1.f,8.f);
-				vec2 intercept=lead;
-				intercept.y+=0.5f*(float)target->Core()->m_Tuning.m_Gravity*flight*flight;
+				const vec2 intercept=lead;
 				add({toward,1,1,true,intercept},1);
 				if(g_Config.m_ClAvoidDummyCombo)
 				{
@@ -655,21 +783,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				add({-brake,1,0,false,lead},0);
 				add({0,0,1,false,vec2(0,-1)},0);
 			}
-			// Recheck the remaining combo before the seed limit drops it.
-			const int age=tick-m_CombatTick;
-			if(target && g_Config.m_ClAvoidDummyCombo && m_CombatTick>=0 && age>0 && age<=3 &&
-				m_Combat.split<101 && m_LastTarget==targetId && m_LastMode==task && m_LastRescue==rescue)
-			{
-				Action next=At(m_Combat,age);
-				Action later=m_Combat.second;
-				if(next.swing || next.hook)next.aim=next.hook?lead:delta;
-				if(later.swing || later.hook)later.aim=later.hook?lead:delta;
-				CombatPlan tail{next,{},101,m_Combat.kind};
-				tail.Append(m_Combat.split-age,later);
-				for(size_t i=0;i<m_Combat.starts.size() && m_Combat.starts[i]<101;++i)
-					tail.Append(m_Combat.starts[i]-age,m_Combat.extra[i]);
-				candidates[n++]=tail;
-			}
+
 			if(target && !guardian && g_Config.m_ClAvoidDummyFreezeIntel && !nav && length(delta)>1.f)
 			{
 				const vec2 ahead=target->GetPos()+normalize(delta)*64.f;
@@ -683,12 +797,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 						add({toward,0,0,true,delta},4,{0,0,0,false,delta},2);
 				}
 			}
-			if(stalled)
-			{
-				const int side=toward?toward:(delta.x<0?-1:1);
-				add({side,1,1,false,vec2(side*0.55f,-1.f)},3);
-				add({-side,1,0,false,route},3,{side,0,1,false,lead},3);
-			}
+
 			if(nav && route.y<-15.f)
 			{
 				add({toward,1,0,false,route},3);
@@ -762,6 +871,12 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			struct Ranked {int index=-1;float score=-1e30f;};
 			std::array<Ranked,16> top{};
 			const int seedLimit=power==0?8:adaptive && busy?10:power==1?16:24;
+			auto preference=[&](int index,int kind){
+				const float learned=combatLearning?m_Learned[targetId][kind]:0.f;
+				const float stability=index==continuation && !danger && !rescue?4.f:0.f;
+				const float retry=stalled && kind==m_ObservedKind?12.f:0.f;
+				return learned+stability-retry;
+			};
 			int completed=0,escapeIndex=-1;
 			float escapeScore=-1e30f;
 			for(int i=0;i<n && i<seedLimit;++i)
@@ -777,23 +892,39 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					{escapeScore=result.score;escapeIndex=i;}
 					continue;
 				}
-				Ranked r{i,result.score+(combatLearning?m_Learned[targetId][candidate.kind]:0.f)};
+				Ranked r{i,result.score+preference(i,candidate.kind)};
 				for(auto &slot:top)if(r.score>slot.score)std::swap(r,slot);
 			}
 			// Expand surviving prefixes at successive decision points on the same short horizon.
-			// Reserve the final 35% for full trajectories and opponent reactions.
-			const auto branchDeadline=start+(deadline-start)*65/100;
+			// Use measured rollout cost to leave room for at least one full reaction set.
+			const auto elapsed=Clock::now()-start;
+			const auto perSeed=elapsed/std::max(1,completed);
+			const int reserve=uncertain?48:37;
+			const auto branchDeadline=start+(deadline-start)*(100-reserve)/100;
+			const int widthCap=power==2?(adaptive?6:16):4;
+			const int affordable=(int)((branchDeadline-Clock::now())/std::max(perSeed,Clock::duration(1)));
+			const int width=std::clamp(affordable/3,1,widthCap);
 			if(target && power>0 && g_Config.m_ClAvoidDummyCombo && !(adaptive && busy))
 			{
 				for(int split:{2,4,6,8,10})
 				{
 					if(split>=shortH || Clock::now()>=branchDeadline)break;
 					const auto parents=top;
-					for(int j=0;j<(power==2?(adaptive?6:16):4);++j)
+					std::array<bool,16> visited{};
+					std::array<bool,5> expanded{};
+					int visits=0;
+					// Expand distinct action families before trying siblings.
+					for(int pass=0;pass<2 && visits<width;++pass)
+					for(int j=0;j<(int)parents.size() && visits<width;++j)
 					{
 						if(parents[j].index<0 || Clock::now()>=branchDeadline)break;
 						const auto parent=candidates[parents[j].index];
 						if(parent.split!=101 && parent.split>=split)continue;
+						if(pass==0 && expanded[parent.kind])continue;
+						if(visited[j])continue;
+						visited[j]=true;
+						expanded[parent.kind]=true;
+						++visits;
 						const auto prefix=At(parent,split-1);
 						const bool interact=!guardian || rescue;
 						const Action release{prefix.dir?-prefix.dir:brake,0,0,interact,delta};
@@ -809,7 +940,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 							const auto result=Trial(world,id,targetId,ownerId,task,rescue,child.first,
 								shortH,g_Config.m_ClAvoidDummyFollow,previous.m_Fire,branchDeadline,&child,Observed,waypoint,nav,threatId);
 							if(!result.complete || result.score<=-10000.f)continue;
-							const float score=result.score+(combatLearning?m_Learned[targetId][child.kind]:0.f);
+							const float score=result.score+preference(n,child.kind);
 							if(score<=parents[j].score)continue;
 							candidates[n]=child;
 							Ranked branch{n++,score};
@@ -824,27 +955,32 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			std::array<bool,80> rejected{};
 			// No mixing short and long scores. Only completed equal-horizon
 			// reaction sets compete with one another.
-			const bool predict=g_Config.m_ClAvoidDummyCombatPredict && (!guardian || threatId>=0);
-			const bool counter=g_Config.m_ClAvoidDummyCounter && (!guardian || threatId>=0);
+			m_VerifiedBranches=0;
 			for(int i=0;i<(power==0?2:power==1?3:4);++i)
 			{
 				if(top[i].index<0 || Clock::now()>=deadline)break;
 				const auto &candidate=candidates[top[i].index];
 				auto run=[&](Reaction r){return Trial(world,id,targetId,ownerId,task,rescue,
 					candidate.first,horizon,g_Config.m_ClAvoidDummyFollow,previous.m_Fire,deadline,&candidate,r,waypoint,nav,threatId);};
-				const auto a=run(Observed);
-				if(!a.complete)break;
-				if(a.score<=-10000.f){rejected[top[i].index]=true;continue;}
-				const Reaction response=combatLearning?m_Profiles[targetId].Likely(tick):Evade;
-				const auto b=predict?run(response):a;
-				if(!b.complete)break;
-				if(b.score<=-10000.f){rejected[top[i].index]=true;continue;}
-				const auto c=counter?run(Counter):a;
-				if(!c.complete)break;
-				if(c.score<=-10000.f){rejected[top[i].index]=true;continue;}
+				std::array<float,4> scores{};
+				int finished=0;
+				for(int j=0;j<forecast.count;++j)
+				{
+					const auto result=run(forecast.paths[j].reaction);
+					if(!result.complete)break;
+					if(result.score<=-10000.f)
+					{
+						rejected[top[i].index]=true;
+						break;
+					}
+					scores[j]=result.score;
+					++finished;
+				}
+				if(rejected[top[i].index])continue;
+				if(finished!=forecast.count)break;
 				++verified;
-				const float score=dummy_ai::RobustScore(a.score,b.score,c.score)+
-					(combatLearning?m_Learned[targetId][candidate.kind]:0.f);
+				m_VerifiedBranches=forecast.count;
+				const float score=forecast.Robust(scores)+preference(top[i].index,candidate.kind);
 				if(score>best){best=score;chosen=candidate;}
 			}
 			// A rejected long result must never become the quick fallback.
@@ -879,9 +1015,10 @@ public:
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
 		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
+	int VerifiedBranches() const{return m_VerifiedBranches;}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveFrozen=false;m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_ObservedKind=0;m_ObserveDistance=m_LastHazard=0.f;m_WasInside=m_ObserveFrozen=false;m_VerifiedBranches=0;m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -917,6 +1054,7 @@ public:
 	{
 		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame);
 		m_End=charge.Deadline();
+		m_VerifiedBranches=0;
 		m_Owned=true;
 		CNetObj_PlayerInput neutral{};
 		neutral.m_PlayerFlags=PLAYERFLAG_PLAYING;neutral.m_TargetY=-1;

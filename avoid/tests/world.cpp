@@ -3,13 +3,14 @@
 #include <game/client/avoid/hook_aim.h>
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
-#include <game/client/avoid/dummy_ai_47.h>
-#include <game/client/avoid/air_hold_47.h>
+#include <game/client/avoid/dummy_ai_49.h>
+#include <game/client/avoid/air_hold_49.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+#include <type_traits>
 
 static void Require(bool ok, const char *what)
 {
@@ -32,6 +33,17 @@ public:
 			actual.m_Fire==trial.m_Fire && actual.m_TargetX==trial.m_TargetX && actual.m_TargetY==trial.m_TargetY,
 			"first-tick hook release parity");
 		std::puts("PASS first-tick hook release parity");
+		CDummyAI::Profile profile{};
+		profile.hook=0.9f;
+		const auto model=profile.Predict(500,true,true,true);
+		float sum=0.f;
+		for(int j=0;j<model.count;++j)sum+=model.paths[j].probability;
+		Require(model.count==4 && std::abs(sum-1.f)<0.0001f && model.paths[1].reaction==CDummyAI::Anchor,"hook probability");
+		profile.hook=0.f;
+		profile.lastJump=499;
+		Require(profile.Predict(500,true,true,true).paths[1].reaction==CDummyAI::DoubleJump,"jump probability");
+		Require(model.Robust({80,80,80,80})>model.Robust({120,120,120,-100}),"robust multi-path ranking");
+		std::puts("PASS normalized forecasts, jump and hook adaptation, downside risk");
 	}
 	static constexpr int W = 32, H = 22;
 	CTile tiles[W*H]{}, front[W*H]{};
@@ -424,7 +436,7 @@ template<class Bot> static void MovingBench(const char *version)
 {
 	for(int style=0;style<6;++style)
 	{
-		int frozen=0,inside=0,unsafe=0;
+		int frozen=0,inside=0,unsafe=0,multiple=0;
 		for(int trial=0;trial<40;++trial)
 		{
 			AvoidFixture f(16);
@@ -441,6 +453,7 @@ template<class Bot> static void MovingBench(const char *version)
 			for(int tick=0;tick<60;++tick)
 			{
 				input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+				if constexpr(std::is_same_v<Bot,CDummyAI>)multiple+=bot.VerifiedBranches()>=3;
 				auto opponent=f.manual;
 				opponent.m_Direction=style>=4?0:(style==0 && (tick/10)%2?1:-1);
 				opponent.m_Jump=(style==1 || style==4) && tick%16==3;
@@ -461,6 +474,11 @@ template<class Bot> static void MovingBench(const char *version)
 				++frozen;
 				inside+=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
 			}
+		}
+		if constexpr(std::is_same_v<Bot,CDummyAI>)
+		{
+			std::printf("MULTI style=%d verified_ticks=%d\n",style,multiple);
+			Require(multiple>0,"multi-path validation never completed");
 		}
 		std::printf("BOT moving %s style=%d frozen=%d/40 inside=%d unsafe=%d\n",version,style,frozen,inside,unsafe);
 	}
@@ -860,10 +878,10 @@ int AvoidBench()
 		if(variant == 2) Require(saves >= 51 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	g_Config.m_ClAvoidDummyAdaptive=1;
-	BotBench<CDummyAI47,CAirHold47>("47");
+	BotBench<CDummyAI49,CAirHold49>("49");
 	BotBench<CDummyAI,CAirHold>("current");
 	TimerBench();
-	MovingBench<CDummyAI47>("47");
+	MovingBench<CDummyAI49>("49");
 	MovingBench<CDummyAI>("current");
 	CheckSharedBudget();
 	return 0;
