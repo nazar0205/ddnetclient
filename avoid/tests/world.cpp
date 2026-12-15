@@ -4,6 +4,7 @@
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
 #include <game/client/avoid/dummy_ai_49.h>
+#include <game/client/avoid/dummy_ai_51.h>
 #include <game/client/avoid/dummy_ai_66.h>
 #include <game/client/avoid/air_hold_49.h>
 #include <game/mapbugs.h>
@@ -925,6 +926,129 @@ static void BotBench(const char *version)
 	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
 }
 
+// The same isolated fixture and per-controller cap for each historical core.
+// The active-count label here emulates the share, not actual network peers.
+template<class Bot> static void LegionSliceBench(const char *version)
+{
+	for(float frame:{0.016f,0.025f})
+	for(int active=1;active<=dummy_ai::Slots;++active)
+	{
+		constexpr int Trials=40;
+		const int cap=dummy_ai::Share(frame,active);
+		int stable=0,unsafe=0,hit=0,strip=0,idleTicks=0,budgetTicks=0,totalTicks=0;
+		double cpu=0;
+		for(int trial=0;trial<Trials;++trial)
+		{
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *self=f.Spawn(1,480,561,trial%10-5,0);
+			auto *target=f.Spawn(2,512+4*trial,561,0,0);
+			f.Column(22,TILE_FREEZE);
+			f.w.m_AvoidTargetId=2;f.w.m_LocalClientId=1;self->m_IsLocal=true;
+			Bot bot;CAiBudget ledger;ledger.SetBenchSlice(cap);
+			std::array<bool,MAX_CLIENTS> allies{};allies[0]=true;
+			CNetObj_PlayerInput input{};
+			bool touched=false,crossed=false;
+			for(int tick=0;tick<60;++tick)
+			{
+				const auto start=std::chrono::steady_clock::now();
+				const int fire=input.m_Fire;
+				input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,frame,&ledger);
+				cpu+=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+				++totalTicks;
+				idleTicks+=!input.m_Direction && !input.m_Jump && !input.m_Hook && input.m_Fire==fire;
+				budgetTicks+=std::strstr(bot.Status(),"budget")!=nullptr;
+				self->OnDirectInput(&input);
+				++f.w.m_GameTick;
+				self->OnPredictedInput(&input);f.w.Tick();
+				touched|=f.w.m_AvoidHammerHit;crossed|=target->GetPos().x>=704.f;
+				if(self->m_FreezeTime)break;
+			}
+			hit+=touched;strip+=crossed;unsafe+=self->m_FreezeTime!=0;
+			FreezeStats stats;
+			stable+=!self->m_FreezeTime && stats.Verify(f.w,2,input);
+		}
+		std::printf("LEGION_SLICE version=%s frame_ms=%.0f active=%d cap_us=%d stable=%d/%d hit=%d strip=%d unsafe=%d idle=%d budget=%d ticks=%d mean_us=%.2f\n",
+			version,frame*1000.f,active,cap,stable,Trials,hit,strip,unsafe,idleTicks,budgetTicks,totalTicks,cpu/std::max(1,totalTicks));
+	}
+}
+
+// Actual multiple controllers and a single ledger in the same detached world.
+// Only authorized allies; no rescue/follow diversion, so this measures combat
+// planning and resource contention. Five active includes the main character.
+template<class Bot> static void LegionCombatGroupBench(const char *version)
+{
+	for(int active=1;active<=dummy_ai::Slots;++active)
+	{
+		constexpr int Trials=16;
+		constexpr float Frame=0.016f;
+		const int cap=dummy_ai::Share(Frame,active);
+		int stable=0,unsafe=0,hit=0,strip=0,idleTicks=0,budgetTicks=0,totalTicks=0;
+		double cpu=0;
+		for(int trial=0;trial<Trials;++trial)
+		{
+			AvoidFixture f(16);f.hammer=true;
+			const int first=active==5?0:1;
+			std::vector<Bot> bots(active);
+			std::array<int,dummy_ai::Slots> ids{};ids.fill(-1);
+			std::array<CNetObj_PlayerInput,dummy_ai::Slots> inputs{};
+			std::array<bool,MAX_CLIENTS> allies{};allies[0]=true;
+			for(int i=0;i<active;++i)
+			{
+				const int id=first+i;ids[i]=id;allies[id]=true;
+				if(id!=0)f.Spawn(id,480-36*i,561,0,0)->m_IsLocal=true;
+			}
+			auto *target=f.Spawn(7,520+trial*8,561,0,0);
+			f.Column(22,TILE_FREEZE);
+			f.w.m_AvoidTargetId=7;f.w.m_LocalClientId=first;
+			CAiBudget ledger;ledger.SetBenchSlice(cap);
+			bool touched=false,crossed=false,failed=false;
+			for(int tick=0;tick<60;++tick)
+			{
+				// Rotate evaluation order and calculate all inputs before applying any.
+				ledger.Begin(f.w.GameTick(),Frame,false);
+				for(int j=0;j<active;++j)
+				{
+					const int i=(tick+j)%active;
+					const int fire=inputs[i].m_Fire;
+					const auto start=std::chrono::steady_clock::now();
+					inputs[i]=bots[i].Step(f.w,ids[i],0,dummy_ai::Aggressive,allies,inputs[i],Frame,&ledger);
+					cpu+=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-start).count();
+					++totalTicks;
+					idleTicks+=!inputs[i].m_Direction && !inputs[i].m_Jump && !inputs[i].m_Hook && inputs[i].m_Fire==fire;
+					budgetTicks+=std::strstr(bots[i].Status(),"budget")!=nullptr;
+				}
+				for(int i=0;i<active;++i)f.w.GetCharacterById(ids[i])->OnDirectInput(&inputs[i]);
+				++f.w.m_GameTick;
+				for(int i=0;i<active;++i)f.w.GetCharacterById(ids[i])->OnPredictedInput(&inputs[i]);
+				f.w.Tick();
+				touched|=f.w.m_AvoidHammerHit;crossed|=target->GetPos().x>=704.f;
+				for(int i=0;i<active;++i)failed|=f.w.GetCharacterById(ids[i])->m_FreezeTime!=0;
+				if(failed)break;
+			}
+			hit+=touched;strip+=crossed;unsafe+=failed;
+			dummy_ai::FreezeWindow window(dummy_ai::SampleFreeze(f.map,*target));
+			for(int i=0;i<active;++i)
+			{
+				auto &in=inputs[i];
+				in.m_Direction=in.m_Jump=in.m_Hook=0;
+				in.m_Fire=dummy_ai::Fire(in.m_Fire,false,INPUT_STATE_MASK);
+			}
+			for(int tick=0;tick<dummy_ai::FreezeWindow::Duration;++tick)
+			{
+				for(int i=0;i<active;++i)f.w.GetCharacterById(ids[i])->OnDirectInput(&inputs[i]);
+				++f.w.m_GameTick;
+				for(int i=0;i<active;++i)f.w.GetCharacterById(ids[i])->OnPredictedInput(&inputs[i]);
+				f.w.Tick();
+				window.Tick(dummy_ai::SampleFreeze(f.map,*target));
+			}
+			stable+=!failed && window.Stable();
+		}
+		std::printf("LEGION_GROUP_COMBAT version=%s active=%d cap_us=%d stable=%d/%d hit=%d strip=%d unsafe=%d idle=%d budget=%d ticks=%d mean_us=%.2f\n",
+			version,active,cap,stable,Trials,hit,strip,unsafe,idleTicks,budgetTicks,totalTicks,cpu/std::max(1,totalTicks));
+	}
+}
+
 static void CheckSharedBudget()
 {
 	AvoidFixture f(16);
@@ -1236,5 +1360,16 @@ int AvoidBench()
 	MovingBench<CDummyAI>("current");
 	MovingFailureDiagnostics();
 	CheckSharedBudget();
+#include "defaults.h"
+	g_Config.m_ClAvoidDummyPower=2;
+	g_Config.m_ClAvoidDummyBudget=3000;
+	g_Config.m_ClAvoidDummyAutoRescue=0;
+	g_Config.m_ClAvoidDummyAdaptive=1;
+	LegionSliceBench<CDummyAI49>("49");
+	LegionSliceBench<CDummyAI51>("51");
+	LegionSliceBench<CDummyAI>("current");
+	LegionCombatGroupBench<CDummyAI49>("49");
+	LegionCombatGroupBench<CDummyAI51>("51");
+	LegionCombatGroupBench<CDummyAI>("current");
 	return 0;
 }

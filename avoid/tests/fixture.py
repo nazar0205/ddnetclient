@@ -34,6 +34,19 @@ for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
     dest = root / 'src/game/client/avoid' / (header + '_49.h')
     dest.write_text(source.replace('class ' + cls, 'class ' + cls + '49'))
 
+# Build 51 is a separate pinned baseline, even when previous is overridden.
+source = (Path('baseline51/avoid/module') / 'dummy_ai.h').read_text()
+(root / 'src/game/client/avoid/dummy_ai_51.h').write_text(source.replace('class CDummyAI', 'class CDummyAI51', 1))
+
+# Test-only per-controller cap on the real shared ledger. This is not present
+# in Android builds; all three historical planners see identical limits.
+patch('src/game/client/avoid/ai_budget.h', 'int m_Tick=-1,m_Limit=3400;',
+      'int m_Tick=-1,m_Limit=3400;\n\tint m_BenchSlice=1000000;')
+patch('src/game/client/avoid/ai_budget.h', 'enum Part { Avoid, Dummy, Hold };',
+      'enum Part { Avoid, Dummy, Hold };\n\tvoid SetBenchSlice(int us){m_BenchSlice=us;}')
+patch('src/game/client/avoid/ai_budget.h', 'm_pBudget->Available(m_Part));',
+      'std::min(m_pBudget->Available(m_Part), m_Part==Dummy?m_pBudget->m_BenchSlice:1000000));')
+
 # Build 66 is pinned and replayed on the same runner. The common freeze
 # sampler is identical in both classes; remove only its duplicate definition.
 source = (Path('baseline66/avoid/module') / 'dummy_ai.h').read_text()
