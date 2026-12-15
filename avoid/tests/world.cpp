@@ -4,6 +4,7 @@
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
 #include <game/client/avoid/dummy_ai_49.h>
+#include <game/client/avoid/dummy_ai_66.h>
 #include <game/client/avoid/air_hold_49.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
@@ -1227,9 +1228,11 @@ int AvoidBench()
 	}
 	g_Config.m_ClAvoidDummyAdaptive=1;
 	BotBench<CDummyAI49,CAirHold49>("49");
+	BotBench<CDummyAI66,CAirHold>("66");
 	BotBench<CDummyAI,CAirHold>("current");
 	TimerBench();
 	MovingBench<CDummyAI49>("49");
+	MovingBench<CDummyAI66>("66");
 	MovingBench<CDummyAI>("current");
 	MovingFailureDiagnostics();
 	CheckSharedBudget();

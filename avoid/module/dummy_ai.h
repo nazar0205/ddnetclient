@@ -505,7 +505,7 @@ class CDummyAI
 				if(!NeedsReturn(*m_Sim.Collision(),*target))reward+=2600.f;
 				reward-=length(target->Core()->m_Vel)*22.f;
 			}
-			else if(Frozen(*target))reward=-float(std::clamp(50-target->m_FreezeTime,0,50));
+			else if(Frozen(*target))reward=dummy_ai::IntermediateFreezeReward(initialFrozen);
 			else if(initialFrozen && target->m_FreezeTime==0)reward=-120.f;
 		}
 		float score=reward-safetyCost;
@@ -602,7 +602,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			float gain=progress*2.f+std::clamp(m_ObserveDistance-length(delta),-6.f,6.f)*0.25f;
 			if(inside && !m_WasInside)gain+=100.f;
 			if(!inside && m_WasInside)gain-=90.f;
-			if(Frozen(*target) && !m_ObserveFrozen && !inside)gain-=4.f;
+			if(Frozen(*target) && !m_ObserveFrozen && !inside)gain+=12.f; // intermediate progress, not a completed result
 			if(!Frozen(*target) && m_ObserveFrozen)gain-=40.f;
 			m_Learned[targetId][m_ObservedKind]=dummy_ai::Learn(m_Learned[targetId][m_ObservedKind],gain);
 		}

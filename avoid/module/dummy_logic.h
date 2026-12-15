@@ -30,6 +30,10 @@ struct FreezeWindow
 	}
 	bool Stable() const { return continuous && ticks>=Duration; }
 };
+// Planning feedback is distinct from the 180-tick completion criterion.
+// A new intermediate freeze receives a one-time shaping reward; merely
+// refreshing an existing freeze does not. FreezeWindow is unchanged.
+inline float IntermediateFreezeReward(bool initiallyFrozen){return initiallyFrozen?0.f:450.f;}
 enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
 // Main config has no Guardian position: 0 Off, 1 Aggressive, 2 Hybrid.
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}

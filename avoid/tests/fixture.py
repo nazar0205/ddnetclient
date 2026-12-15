@@ -34,6 +34,16 @@ for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
     dest = root / 'src/game/client/avoid' / (header + '_49.h')
     dest.write_text(source.replace('class ' + cls, 'class ' + cls + '49'))
 
+# Build 66 is pinned and replayed on the same runner. The common freeze
+# sampler is identical in both classes; remove only its duplicate definition.
+source = (Path('baseline66/avoid/module') / 'dummy_ai.h').read_text()
+start = source.index('namespace dummy_ai')
+stop = source.index('class CDummyAI', start)
+current = (root / 'src/game/client/avoid/dummy_ai.h').read_text()
+assert source[start:stop] in current, 'baseline freeze sampler changed'
+source = source[:start] + source[stop:]
+(root / 'src/game/client/avoid/dummy_ai_66.h').write_text(source.replace('class CDummyAI', 'class CDummyAI66', 1))
+
 patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\n\tfriend class AvoidFixture;')
 
 patch('src/game/client/avoid/avoid.h','class CAvoid\n{','class CAvoid\n{\n\tfriend class AvoidFixture;')

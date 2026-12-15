@@ -33,6 +33,11 @@ int main()
 		assert(lost.thawed && lost.exited && lost.temporary && outside.temporary);
 	}
 	assert(!(FreezeSample{Normal,Live}.Inside()));
+	assert(IntermediateFreezeReward(false)==450.f && IntermediateFreezeReward(true)==0.f);
+	FreezeWindow temporaryResult({Normal,0});
+	for(int i=0;i<180;++i)temporaryResult.Tick({Normal,0});
+	assert(!temporaryResult.Stable() && temporaryResult.temporary);
+	std::cout<<"PASS intermediate planning reward does not change sustained-freeze outcome\n";
 	assert(AllowedName("Alice, Bob,Player One","Bob"));
 	assert(AllowedName("Alice, Bob,Player One","Player One"));
 	assert(!AllowedName("Alice, Bob","Bo"));
