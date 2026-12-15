@@ -73,15 +73,26 @@ void CGameClient::LegionStop()
 				Allowed[i]=m_aClients[i].m_Active && dummy_ai::AllowedName(g_Config.m_ClAvoidDummyWhitelist,m_aClients[i].m_aName);
 			}
 			for(int Id:m_aLocalIds)if(Id>=0&&Id<MAX_CLIENTS)Allowed[Id]=true;
-			const bool Dual=LegionMode(0)!=0 && LegionMode(1)!=0 && Client()->DummyConnected();
-			const int Other=m_aLocalIds[!Slot];
+			std::array<int,dummy_ai::Slots> Ids;
+			Ids.fill(-1);
+			std::array<bool,dummy_ai::Slots> Helpers{};
+			int Active=0;
+			for(int s=0;s<NUM_DUMMIES;++s)
+			{
+				if(s==1 && !Client()->DummyConnected())continue;
+				Ids[s]=m_aLocalIds[s];
+				Helpers[s]=dummy_ai::RescueEnabled(LegionMode(s),g_Config.m_ClAvoidDummyAutoRescue);
+				if(Ids[s]>=0 && LegionMode(s))++Active;
+			}
+			const int Other=Ids[0];
 			const int Owner=Other>=0 && m_PredictedWorld.GetCharacterById(Other)?Other:Self;
 			if(Valid && m_Snap.m_pGameInfoObj && !IsWorldPaused() && !(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
 				!m_Snap.m_SpecInfo.m_Active && !g_Config.m_DbgStress)
 			{
+				const int Assigned=Active>1?CDummyAI::AssignRescue(m_PredictedWorld,Ids,Helpers,Allowed)[Slot]:-2;
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
 					&m_Controls.m_AiBudget,Slot==1 && g_Config.m_ClAvoidFollowMain,
-					LegionMode(g_Config.m_ClDummy)==0,Dual?dummy_ai::DualLimit(Client()->FrameTimeAverage()):0);
+					LegionMode(g_Config.m_ClDummy)==0,Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Assigned,0,&Ids);
 				Out.m_NextWeapon=Previous.m_NextWeapon;
 				Out.m_PrevWeapon=Previous.m_PrevWeapon;
 			}

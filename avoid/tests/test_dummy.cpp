@@ -4,6 +4,18 @@
 int main()
 {
 	using namespace dummy_ai;
+	for(int n=2;n<=Slots;++n)
+	{
+		std::array<std::array<float,6>,Slots> cost;
+		for(auto &row:cost)row.fill(1e30f);
+		for(int i=0;i<n;++i){cost[i][0]=float(i);cost[i][i+1]=10.f;}
+		auto assignment=Assign(cost);
+		assert(assignment[0]==0);
+		for(int i=1;i<n;++i)assert(assignment[i]==i+1);
+		assert(n*Share(.025f,n)<=2300);
+		cost[0].fill(1e30f);
+		assert(Assign(cost)[1]==0);
+	}
 	for(int type:{Normal,Deep,Live})
 	{
 		FreezeWindow ok({type,type|Normal}),lost({type,type}),outside({type,0});

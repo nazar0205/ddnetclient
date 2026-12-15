@@ -34,7 +34,35 @@ enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
 // Main config has no Guardian position: 0 Off, 1 Aggressive, 2 Hybrid.
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
-inline int DualLimit(float frame){return (frame>0.019f?2300:frame>0.f && frame<0.011f?2600:3400)/2;}
+constexpr int Slots=5;
+inline int Share(float frame,int active)
+{
+	return (frame>0.019f?2300:frame>0.f && frame<0.011f?2600:3400)/std::clamp(active,1,Slots);
+}
+inline int DualLimit(float frame){return Share(frame,2);}
+template<size_t N>
+std::array<int,Slots> Assign(const std::array<std::array<float,N>,Slots> &cost)
+{
+	std::array<int,Slots> result;
+	result.fill(-1);
+	std::array<bool,N> taken{};
+	for(int pass=0;pass<Slots;++pass)
+	{
+		float best=1e20f;
+		int slot=-1,id=-1;
+		for(int s=0;s<Slots;++s)
+			if(result[s]<0)
+				for(size_t i=0;i<N;++i)
+					if(!taken[i] && cost[s][i]<best)
+					{
+						slot=s;id=int(i);best=cost[s][i];
+					}
+		if(slot<0)break;
+		taken[id]=true;
+		result[slot]=id;
+	}
+	return result;
+}
 inline bool AllowedName(const char *list,const char *name)
 {
 	if(!name || !*name || !list)return false;
