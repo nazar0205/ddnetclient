@@ -52,6 +52,8 @@ void CClient::LegionDisconnect(int Slot)
 	m_aSnapshotParts[Slot]=0;
 	m_aSnapshotIncomingDataSize[Slot]=m_aCurrentRecvTick[Slot]=m_aReceivedSnapshots[Slot]=0;
 	m_aAckGameTick[Slot]=-1;
+	m_aCurGameTick[Slot]=m_aPrevGameTick[Slot]=m_aPredTick[Slot]=0;
+	m_aDidPostConnect[Slot]=false;
 	m_aCurrentInput[Slot]=0;
 	for(auto &Input:m_aInputs[Slot])Input.m_Tick=-1;
 	GameClient()->LegionDrop(Slot);

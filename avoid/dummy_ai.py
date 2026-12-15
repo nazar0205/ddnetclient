@@ -7,11 +7,61 @@ def install(replace):
 	bool m_aLegionRelease[dummy_ai::Slots]{};
 	CDummyAI m_aExtraAI[3];
 	int m_LegionView=0;
+	int m_aLegionCpuUs[dummy_ai::Slots]{};
+	bool LegionSelect(int Slot);
 	void LegionStop();
 	int LegionMode(int Slot) const;''')
     ch = 'src/game/client/components/controls.h'
     replace(ch, '#include <game/client/avoid/hook_aim.h>', '#include <game/client/avoid/hook_aim.h>\n#include <game/client/avoid/dummy_ai.h>')
     cc = 'src/game/client/components/controls.cpp'
+    replace(ch, 'int SnapInput(int *pData);', '''int SnapInput(int *pData);
+	CNetObj_PlayerInput m_LegionManual{};
+	int m_LegionManualSlot=-1,m_LegionLeft=0,m_LegionRight=0;
+	void ClearLegionManual();
+	int *LegionInputVariable(int *pNative);''')
+    replace(cc,'void CControls::OnReset()\n{','void CControls::OnReset()\n{\n\tClearLegionManual();')
+    replace(cc,'void CControls::OnPlayerDeath()\n{','void CControls::OnPlayerDeath()\n{\n\tClearLegionManual();')
+    replace(cc,'*pState->m_apVariables[g_Config.m_ClDummy] = Stroke;', '''int *pVariable=pState->m_pControls->LegionInputVariable(pState->m_apVariables[g_Config.m_ClDummy]);
+	if(!pVariable)return;
+	*pVariable=Stroke;''')
+    replace(cc,'int *pVariable = pState->m_apVariables[g_Config.m_ClDummy];','int *pVariable = pState->m_pControls->LegionInputVariable(pState->m_apVariables[g_Config.m_ClDummy]);\n\tif(!pVariable)return;')
+    replace(cc,'*pSet->m_apVariables[g_Config.m_ClDummy] = pSet->m_Value;', '''if(int *pVariable=pSet->m_pControls->LegionInputVariable(pSet->m_apVariables[g_Config.m_ClDummy]))
+			*pVariable=pSet->m_Value;''')
+    replace(cc,'pSet->m_pControls->m_aInputData[g_Config.m_ClDummy].m_WantedWeapon = 0;', '''if(int *pWeapon=pSet->m_pControls->LegionInputVariable(&pSet->m_pControls->m_aInputData[g_Config.m_ClDummy].m_WantedWeapon))
+		*pWeapon=0;''')
+    replace(cc,'int CControls::SnapInput(int *pData)\n{','''void CControls::ClearLegionManual()
+{
+	m_LegionManual={};m_LegionManualSlot=-1;
+	m_LegionLeft=m_LegionRight=0;
+}
+
+int *CControls::LegionInputVariable(int *pNative)
+{
+	const int Slot=GameClient()->m_LegionView;
+	if(Slot<2)return pNative;
+	if(Slot>=dummy_ai::Slots || !dummy_ai::ManualSelected(Slot,m_LegionManualSlot,GameClient()->LegionMode(Slot),
+		GameClient()->m_aLegionOwned[Slot],GameClient()->m_aLegionRelease[Slot]))return nullptr;
+	const int Bank=g_Config.m_ClDummy;
+	auto &Native=m_aInputData[Bank];
+	if(pNative==&m_aInputDirectionLeft[Bank])return &m_LegionLeft;
+	if(pNative==&m_aInputDirectionRight[Bank])return &m_LegionRight;
+	if(pNative==&Native.m_Jump)return &m_LegionManual.m_Jump;
+	if(pNative==&Native.m_Hook)return &m_LegionManual.m_Hook;
+	if(pNative==&Native.m_Fire)return &m_LegionManual.m_Fire;
+	if(pNative==&Native.m_NextWeapon)return &m_LegionManual.m_NextWeapon;
+	if(pNative==&Native.m_PrevWeapon)return &m_LegionManual.m_PrevWeapon;
+	if(pNative==&Native.m_WantedWeapon)return &m_LegionManual.m_WantedWeapon;
+	return nullptr;
+}
+
+int CControls::SnapInput(int *pData)
+{''')
+    replace(cc,'if(g_Config.m_ClAutoswitchWeaponsOutOfAmmo &&','if(GameClient()->m_LegionView<2 && g_Config.m_ClAutoswitchWeaponsOutOfAmmo &&')
+    replace(cc,'m_aTargetPos[g_Config.m_ClDummy] = GameClient()->m_LocalCharacterPos + m_aMousePos[g_Config.m_ClDummy] - DyncamOffsetDelta + DyncamOffsetDelta / Zoom;', '''const int View=Client()->LegionId(GameClient()->m_LegionView);
+		if(View>=0 && GameClient()->m_Snap.m_aCharacters[View].m_Active)
+			m_aTargetPos[g_Config.m_ClDummy]=GameClient()->m_aClients[View].m_RenderPos+m_aMousePos[g_Config.m_ClDummy];
+		else
+			m_aTargetPos[g_Config.m_ClDummy] = GameClient()->m_LocalCharacterPos + m_aMousePos[g_Config.m_ClDummy] - DyncamOffsetDelta + DyncamOffsetDelta / Zoom;''')
     for mode in ('CopyMoves','Control'):
         anchor=f'if(g_Config.m_ClDummy{mode})\n\t\t{{'
         replace(cc,anchor,f'if(g_Config.m_ClDummy{mode} && !GameClient()->LegionMode(!g_Config.m_ClDummy) && !GameClient()->m_aLegionOwned[!g_Config.m_ClDummy])\n\t\t{{')
@@ -23,11 +73,32 @@ def install(replace):
 		Slot==2?g_Config.m_ClLegionMode2:Slot==3?g_Config.m_ClLegionMode3:Slot==4?g_Config.m_ClLegionMode4:dummy_ai::Off;
 }
 
+bool CGameClient::LegionSelect(int Slot)
+{
+	if(Slot<0 || Slot>=dummy_ai::Slots || Client()->State()!=IClient::STATE_ONLINE)return false;
+	if(Slot==1 && !Client()->DummyConnected())return false;
+	if(Slot>=2 && Client()->LegionId(Slot)<0)return false;
+	m_Controls.ClearLegionManual();
+	for(int s=0;s<2;++s)
+	{
+		m_Controls.ResetInput(s);
+		m_Controls.m_aInputData[s].m_Hook=0;
+		m_Controls.m_aLastData[s].m_Hook=0;
+	}
+	m_Controls.m_Avoid.Reset();
+	m_Controls.m_AirHold.Reset();
+	g_Config.m_ClAvoidAirHold=0;
+	m_LegionView=Slot>=2?Slot:0;
+	if(Slot<2)g_Config.m_ClDummy=Slot;
+	return true;
+}
+
 void CGameClient::LegionStop()
 {
 	// Ownership remains until the next wire callback sends a neutral release.
 	for(int i=0;i<dummy_ai::Slots;++i)
-		m_aLegionRelease[i]=m_aLegionOwned[i];
+		m_aLegionRelease[i]=m_aLegionRelease[i] || m_aLegionOwned[i] || (i>=2 && m_Controls.m_LegionManualSlot==i);
+	m_Controls.ClearLegionManual();
 	g_Config.m_ClAvoidMainMode=0;
 	g_Config.m_ClAvoidDummyMode=0;
 	g_Config.m_ClLegionMode2=g_Config.m_ClLegionMode3=g_Config.m_ClLegionMode4=0;
@@ -38,7 +109,8 @@ void CGameClient::LegionDrop(int Slot)
 	if(Slot<2 || Slot>=dummy_ai::Slots)return;
 	m_aExtraAI[Slot-2].Reset();
 	m_aLegionOwned[Slot]=m_aLegionRelease[Slot]=false;
-	if(Slot==m_LegionView)m_LegionView=0;
+	m_aLegionCpuUs[Slot]=0;
+	if(Slot==m_LegionView){m_LegionView=0;m_Controls.ClearLegionManual();}
 	if(Slot==2)g_Config.m_ClLegionMode2=0;
 	if(Slot==3)g_Config.m_ClLegionMode3=0;
 	if(Slot==4)g_Config.m_ClLegionMode4=0;
@@ -46,7 +118,9 @@ void CGameClient::LegionDrop(int Slot)
 
 int CGameClient::LegionSnap(int Slot,int *pData)
 {
+	if(Slot<0 || Slot>=dummy_ai::Slots)return 0;
 	const bool Extra=Slot>=2;
+	m_aLegionCpuUs[Slot]=0;
 	const bool Dummy=!Extra && Slot!=g_Config.m_ClDummy;
 	auto &AI=Slot==0?m_MainAI:Slot==1?m_DummyAI:m_aExtraAI[Slot-2];
 	const int Rescue[]={g_Config.m_ClLegionRescue0,g_Config.m_ClLegionRescue1,g_Config.m_ClLegionRescue2,g_Config.m_ClLegionRescue3,g_Config.m_ClLegionRescue4};
@@ -72,6 +146,7 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 		Out.m_PrevWeapon=Previous.m_PrevWeapon;
 		if(Mode)
 		{
+			if(Extra && m_Controls.m_LegionManualSlot==Slot)m_Controls.ClearLegionManual();
 			if(!m_aLegionOwned[Slot])
 			{
 				AI.Reset();
@@ -111,9 +186,11 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 				!m_Snap.m_SpecInfo.m_Active && !g_Config.m_DbgStress)
 			{
 				const int Assigned=!Rescue[Slot]?-1:Active>1?CDummyAI::AssignRescue(m_PredictedWorld,Ids,Helpers,Allowed)[Slot]:-2;
+				const int64_t CpuStart=time_get();
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
 					&m_Controls.m_AiBudget,Follow[Slot]!=0,
 					LegionMode(g_Config.m_ClDummy)==0,Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Assigned,Dist[Slot],&Ids);
+				m_aLegionCpuUs[Slot]=(int)((time_get()-CpuStart)*1000000/time_freq());
 				Out.m_NextWeapon=Previous.m_NextWeapon;
 				Out.m_PrevWeapon=Previous.m_PrevWeapon;
 			}
@@ -121,9 +198,37 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 		}
 		else
 		{
+			const bool Releasing=m_aLegionOwned[Slot] || m_aLegionRelease[Slot];
 			if(m_aLegionOwned[Slot])AI.Reset();
 			m_aLegionOwned[Slot]=false;m_aLegionRelease[Slot]=false;
-			if(Extra){mem_copy(pData,&Out,sizeof(Out));return sizeof(Out);}
+			if(Extra)
+			{
+				const bool Manual=!Releasing && Slot==m_LegionView && Valid &&
+					m_Snap.m_pGameInfoObj && !IsWorldPaused() &&
+					!(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
+					!m_Snap.m_SpecInfo.m_Active && !m_Chat.IsActive() && !m_Menus.IsActive() &&
+					!m_Spectator.IsActive() && !g_Config.m_DbgStress &&
+					m_PredictedWorld.GetCharacterById(Self);
+				if(Manual)
+				{
+					if(m_Controls.m_LegionManualSlot!=Slot)
+					{
+						m_Controls.ClearLegionManual();
+						m_Controls.m_LegionManualSlot=Slot;
+						m_Controls.m_LegionManual=Out; // seed counters from this connection
+						m_Controls.m_LegionManual.m_NextWeapon=(Previous.m_NextWeapon+(Previous.m_NextWeapon&1))&INPUT_STATE_MASK;
+						m_Controls.m_LegionManual.m_PrevWeapon=(Previous.m_PrevWeapon+(Previous.m_PrevWeapon&1))&INPUT_STATE_MASK;
+					}
+					Out=m_Controls.m_LegionManual;
+					Out.m_Direction=(m_Controls.m_LegionRight!=0)-(m_Controls.m_LegionLeft!=0);
+					const auto Aim=m_Controls.m_aMousePos[g_Config.m_ClDummy];
+					Out.m_TargetX=(int)Aim.x;Out.m_TargetY=(int)Aim.y;
+					if(!Out.m_TargetX && !Out.m_TargetY)Out.m_TargetX=1;
+					Out.m_PlayerFlags=PLAYERFLAG_PLAYING;
+				}
+				else if(m_Controls.m_LegionManualSlot==Slot)m_Controls.ClearLegionManual();
+				mem_copy(pData,&Out,sizeof(Out));return sizeof(Out);
+			}
 			m_Controls.ResetInput(Slot);
 			m_Controls.m_aInputData[Slot]=Out;
 			if(Dummy)m_DummyFire=0;
@@ -147,17 +252,24 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 
 '''+anchor+'''
 	const int Slot=dummy_ai::ConnectionSlot(g_Config.m_ClDummy,Dummy);
-	if((LegionMode(Slot) || m_aLegionOwned[Slot]) && Client()->State()==IClient::STATE_ONLINE)
+	if((LegionMode(Slot) || m_aLegionOwned[Slot] || m_aLegionRelease[Slot] || m_LegionView>=2) && Client()->State()==IClient::STATE_ONLINE)
 		return LegionSnap(Slot,pData);
 ''')
     # Preserve per-character modes through stock camera switching. Reset only
     # the selected-character Avoid cache, not the two independent AI planners.
-    replace(gc,'void CGameClient::OnDummySwap()\n{','void CGameClient::OnDummySwap()\n{\n\tm_Controls.m_Avoid.Reset();')
+    replace(gc,'void CGameClient::OnDummySwap()\n{','void CGameClient::OnDummySwap()\n{\n\tm_Controls.m_Avoid.Reset();\n\tm_Controls.ClearLegionManual();m_LegionView=0;')
     for fn in ('OnConnected','OnReset'):
         anchor=f'void CGameClient::{fn}()\n{{'
-        replace(gc,anchor,anchor+'\n\tLegionStop();for(int s=2;s<dummy_ai::Slots;++s)LegionDrop(s);m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;m_aLegionRelease[0]=m_aLegionRelease[1]=false;')
+        replace(gc,anchor,anchor+'\n\tLegionStop();for(int s=2;s<dummy_ai::Slots;++s)LegionDrop(s);m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;m_aLegionRelease[0]=m_aLegionRelease[1]=false;\n\tm_LegionView=0;m_Controls.ClearLegionManual();')
     replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_DummyAI.Reset();m_aLegionOwned[1]=m_aLegionRelease[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
     replace(cc,'void CControls::OnConsoleInit()\n{','void CControls::OnConsoleInit()\n{\n\tConsole()->Register("legion_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CControls *>(pUser)->GameClient()->LegionStop(); }, this, "Stop all Legion AI controllers");')
+    replace(cc,'void CControls::OnConsoleInit()\n{','''void CControls::OnConsoleInit()
+{
+	Console()->Register("legion_select", "i[slot]", CFGFLAG_CLIENT, [](IConsole::IResult *p, void *u) {
+		auto *pControls=static_cast<CControls *>(u);
+		if(!pControls->GameClient()->LegionSelect(p->GetInteger(0)))
+			pControls->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD,"legion","Slot not connected or unavailable");
+	},this,"Select a connected Legion character (0-4); Off uses manual controls");''')
     anchor='const bool Aim = m_aHookAim[Dummy].Apply'
     replace(cc,anchor,'''bool aLegionAllies[MAX_CLIENTS]{};
 	if(Playing && (g_Config.m_ClAvoidAutoHammer || g_Config.m_ClAvoidHookAim))

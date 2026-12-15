@@ -35,6 +35,10 @@ enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
 constexpr int Slots=5;
+inline bool ManualSelected(int view,int initialized,int mode,bool owned,bool release)
+{
+	return view>=2 && view<Slots && view==initialized && mode==Off && !owned && !release;
+}
 inline int Share(float frame,int active)
 {
 	return (frame>0.019f?2300:frame>0.f && frame<0.011f?2600:3400)/std::clamp(active,1,Slots);
