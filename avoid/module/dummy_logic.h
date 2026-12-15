@@ -6,6 +6,30 @@
 
 namespace dummy_ai
 {
+enum FreezeMask { Normal=1, Deep=2, Live=4 };
+struct FreezeSample
+{
+	int state,zone;
+	bool Inside() const { return (state&zone)!=0; }
+};
+struct FreezeWindow
+{
+	static constexpr int Duration=180;
+	FreezeSample previous;
+	int ticks=0;
+	bool temporary=false,thawed=false,exited=false,continuous;
+	explicit FreezeWindow(FreezeSample start):previous(start),temporary(start.state && !start.zone),continuous(start.Inside()) {}
+	void Tick(FreezeSample now)
+	{
+		temporary|=now.state && !now.zone;
+		thawed|=previous.state && !now.state;
+		exited|=previous.zone && !now.zone;
+		continuous&=now.Inside();
+		previous=now;
+		++ticks;
+	}
+	bool Stable() const { return continuous && ticks>=Duration; }
+};
 enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
 // Main config has no Guardian position: 0 Off, 1 Aggressive, 2 Hybrid.
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}

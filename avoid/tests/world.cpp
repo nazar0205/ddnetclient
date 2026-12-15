@@ -450,8 +450,49 @@ static void CheckDummyAI()
 	std::puts("PASS dummy target selection and guardian authorization");
 }
 
+// Observe the exact DDNet world after the last action. Only the diagnostic
+// midpoint needs a detached copy, since its original run must continue.
+struct FreezeStats
+{
+	int temporary=0,stable=0,thawed=0,exited=0;
+	bool Verify(CGameWorld &w,int id,CNetObj_PlayerInput input)
+	{
+		auto *target=w.GetCharacterById(id);
+		if(!target)return false;
+		dummy_ai::FreezeWindow window(dummy_ai::SampleFreeze(*w.Collision(),*target));
+		CNetObj_PlayerInput idle{};
+		idle.m_PlayerFlags=PLAYERFLAG_PLAYING;
+		idle.m_TargetY=-1;
+		idle.m_Fire=dummy_ai::Fire(input.m_Fire,false,INPUT_STATE_MASK);
+		idle.m_NextWeapon=input.m_NextWeapon;
+		idle.m_PrevWeapon=input.m_PrevWeapon;
+		for(int tick=0;tick<dummy_ai::FreezeWindow::Duration;++tick)
+		{
+			auto *self=w.GetCharacterById(1);
+			if(!self)break;
+			self->OnDirectInput(&idle);
+			++w.m_GameTick;
+			self->OnPredictedInput(&idle);
+			w.Tick();
+			target=w.GetCharacterById(id);
+			if(!target || target->GameLayerClipped(target->GetPos()))break;
+			window.Tick(dummy_ai::SampleFreeze(*w.Collision(),*target));
+		}
+		temporary+=window.temporary;
+		stable+=window.Stable();
+		thawed+=window.thawed;
+		exited+=window.exited;
+		return window.Stable();
+	}
+	void Print(const char *test) const
+	{
+		std::printf("FREEZE %s temporary=%d stable180=%d thawed=%d exited=%d\n",test,temporary,stable,thawed,exited);
+	}
+};
+
 static void TimerBench()
 {
+	FreezeStats stats;
 	int returned=0,unsafe=0,active=0,persistent=0;
 	for(int trial=0;trial<80;++trial)
 	{
@@ -491,28 +532,16 @@ static void TimerBench()
 			self->OnPredictedInput(&input);
 			f.w.Tick();
 			if(self->m_FreezeTime)break;
-			const int idx=f.map.GetPureMapIndex(target->GetPos());
-			streak=target->m_FreezeTime>0 && layer[idx].m_Index==TILE_FREEZE?streak+1:0;
+			streak=dummy_ai::SampleFreeze(f.map,*target).Inside()?streak+1:0;
 		}
 		active+=acted;
 		unsafe+=self->m_FreezeTime!=0;
 		returned+=streak>=5 && !self->m_FreezeTime;
-		bool stays=streak>=5 && !self->m_FreezeTime;
-		CNetObj_PlayerInput idle{};
-		idle.m_PlayerFlags=PLAYERFLAG_PLAYING;
-		idle.m_TargetY=-1;
-		idle.m_Fire=input.m_Fire;
-		for(int tick=0;stays && tick<180;++tick)
-		{
-			self->OnDirectInput(&idle);
-			++f.w.m_GameTick;
-			self->OnPredictedInput(&idle);
-			f.w.Tick();
-			stays=target->m_FreezeTime>0 && layer[f.map.GetPureMapIndex(target->GetPos())].m_Index==TILE_FREEZE;
-		}
-		persistent+=stays;
+		const bool eligible=streak>=5 && !self->m_FreezeTime;
+		persistent+=stats.Verify(f.w,2,input) && eligible;
 	}
-	std::printf("BOT timer active=%d/80 stable=%d/80 unsafe=%d\n",active,returned,unsafe);
+	stats.Print("timer");
+	std::printf("BOT timer active=%d/80 inside5=%d/80 unsafe=%d\n",active,returned,unsafe);
 	std::printf("BOT timer persistent180=%d/80\n",persistent);
 	Require(active>=70 && returned>=60 && persistent>=50 && !unsafe,"timer return regression");
 }
@@ -521,6 +550,7 @@ template<class Bot> static void MovingBench(const char *version)
 {
 	for(int style=0;style<6;++style)
 	{
+		FreezeStats stats;
 		int frozen=0,inside=0,unsafe=0,multiple=0;
 		for(int trial=0;trial<40;++trial)
 		{
@@ -557,9 +587,11 @@ template<class Bot> static void MovingBench(const char *version)
 			if(!self->m_FreezeTime && target->m_FreezeTime>0)
 			{
 				++frozen;
-				inside+=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
+				inside+=dummy_ai::SampleFreeze(f.map,*target).Inside();
 			}
+			if(!self->m_FreezeTime)stats.Verify(f.w,2,input);
 		}
+		stats.Print("moving");
 		if constexpr(std::is_same_v<Bot,CDummyAI>)
 		{
 			std::printf("MULTI style=%d verified_ticks=%d\n",style,multiple);
@@ -590,6 +622,7 @@ static void MovingFailureDiagnostics()
 		const int duration=variant==0?180:60;
 		for(int style=1;style<=3;++style)
 		{
+			FreezeStats checks;
 			int wins60=0,winsEnd=0,noContact=0,noHit=0,noFreeze=0,lostFreeze=0,unsafe=0,late=0;
 			for(int trial=0;trial<40;++trial)
 			{
@@ -648,8 +681,9 @@ static void MovingFailureDiagnostics()
 					const float gap=distance(self->GetPos(),target->GetPos());
 					const bool hit=f.w.m_AvoidHammerHit;
 					const bool hooked=self->Core()->HookedPlayer()==2;
-					const bool inFreeze=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
-					const bool frozen=target->m_FreezeTime>0;
+					const auto sample=dummy_ai::SampleFreeze(f.map,*target);
+					const bool inFreeze=sample.Inside();
+					const bool frozen=sample.state!=0;
 					st.ticks=tick+1;
 					st.minGap=std::min(st.minGap,gap);
 					st.maxX=std::max(st.maxX,target->GetPos().x);
@@ -665,7 +699,13 @@ static void MovingFailureDiagnostics()
 					st.verified+=bot.VerifiedBranches()>=3;
 					st.quick+=std::strcmp(bot.Status(),"ATTACK: quick")==0;
 					st.ownFrozen=self->m_FreezeTime!=0;
-					st.finalFrozen=frozen;
+					st.finalFrozen=false;
+					if((tick==59 || tick==duration-1) && !st.ownFrozen && inFreeze)
+					{
+						CGameWorld snapshot;
+						snapshot.CopyWorldAvoid(&f.w);
+						st.finalFrozen=checks.Verify(snapshot,2,input);
+					}
 					if(variant==0)
 						trace.push_back({tick,self->GetPos(),self->Core()->m_Vel,target->GetPos(),target->Core()->m_Vel,
 							input,opponent,hit,self->Core()->HookedPlayer(),target->Core()->HookedPlayer(),
@@ -727,6 +767,7 @@ static void BotBench(const char *version)
 	};
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
+		FreezeStats stats;
 		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
 		for(int trial=0;trial<400;++trial)
 		{
@@ -764,8 +805,9 @@ static void BotBench(const char *version)
 			hits+=hit;crossed+=cross;
 			contacts+=touched;
 			unsafe+=self->m_FreezeTime!=0;
-			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:target->m_FreezeTime>0);
+			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:stats.Verify(f.w,2,input));
 		}
+		if(mode==dummy_ai::Aggressive)stats.Print("attack");
 		report(mode==dummy_ai::Aggressive?"attack":"rescue");
 		if(mode==dummy_ai::Aggressive)std::printf("BOT aggressive24=%d/400\n",early);
 		std::printf("BOT hammer=%d reached_strip=%d\n",hits,crossed);

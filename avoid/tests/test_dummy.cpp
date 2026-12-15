@@ -4,6 +4,20 @@
 int main()
 {
 	using namespace dummy_ai;
+	for(int type:{Normal,Deep,Live})
+	{
+		FreezeWindow ok({type,type|Normal}),lost({type,type}),outside({type,0});
+		for(int i=0;i<180;++i)
+		{
+			assert(!ok.Stable());
+			ok.Tick({type,type});
+			lost.Tick({i==45?0:type,i==44?0:type});
+			outside.Tick({type,0});
+		}
+		assert(ok.Stable() && !lost.Stable() && !outside.Stable());
+		assert(lost.thawed && lost.exited && lost.temporary && outside.temporary);
+	}
+	assert(!(FreezeSample{Normal,Live}.Inside()));
 	assert(AllowedName("Alice, Bob,Player One","Bob"));
 	assert(AllowedName("Alice, Bob,Player One","Player One"));
 	assert(!AllowedName("Alice, Bob","Bo"));

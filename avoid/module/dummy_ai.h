@@ -10,6 +10,18 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
+namespace dummy_ai
+{
+inline FreezeSample SampleFreeze(CCollision &map,const CCharacter &p)
+{
+	const auto *k=p.Core();
+	const int state=(p.m_FreezeTime>0?Normal:0)|(k->m_DeepFrozen?Deep:0)|(k->m_LiveFrozen?Live:0);
+	const int i=map.GetPureMapIndex(p.GetPos());
+	auto mask=[](int t){return t==TILE_FREEZE?Normal:t==TILE_DFREEZE?Deep:t==TILE_LFREEZE?Live:0;};
+	return {state,i<0?0:mask(map.GetTileIndex(i))|mask(map.GetFrontTileIndex(i))};
+}
+}
+
 class CDummyAI
 {
 	using Clock=std::chrono::steady_clock;
@@ -196,9 +208,10 @@ class CDummyAI
 	static bool NeedsReturn(CCollision &map,const CCharacter &p)
 	{
 		const auto *k=p.Core();
-		if(p.m_FreezeTime<=0 || k->m_DeepFrozen || k->m_LiveFrozen)return false;
+		const auto sample=dummy_ai::SampleFreeze(map,p);
+		if(!sample.state)return false;
+		if(!sample.Inside())return true;
 		auto pos=p.GetPos();
-		if(!OnFreeze(map,pos))return true;
 		// Watch a sliding target until it comes to rest inside the strip.
 		auto vel=k->m_Vel;
 		for(int i=0;i<3;++i)
@@ -472,7 +485,7 @@ class CDummyAI
 			
 			if(target && combat)
 			{
-				if(Frozen(*target) && OnFreeze(*m_Sim.Collision(),target->GetPos()))++insideTicks;
+				if(dummy_ai::SampleFreeze(*m_Sim.Collision(),*target).Inside())++insideTicks;
 				else insideTicks=0;
 			}
 			if(target && guardian && rescue)
@@ -491,7 +504,7 @@ class CDummyAI
 				if(!NeedsReturn(*m_Sim.Collision(),*target))reward+=2600.f;
 				reward-=length(target->Core()->m_Vel)*22.f;
 			}
-			else if(Frozen(*target))reward=initialFrozen?0.f:450.f;
+			else if(Frozen(*target))reward=-float(std::clamp(50-target->m_FreezeTime,0,50));
 			else if(initialFrozen && target->m_FreezeTime==0)reward=-120.f;
 		}
 		float score=reward-safetyCost;
@@ -580,7 +593,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			if(tick<profile.tick || tick-profile.tick>150)m_Learned[targetId]={};
 			profile.Update(*target,tick);
 		}
-		const bool inside=target && Frozen(*target) && OnFreeze(*world.Collision(),target->GetPos());
+		const bool inside=target && dummy_ai::SampleFreeze(*world.Collision(),*target).Inside();
 		const float hazard=target && g_Config.m_ClAvoidDummyFreezeIntel?FreezeDistance(*world.Collision(),target->GetPos()):0.f;
 		if(combatLearning && m_LastMode==task && targetId==m_ObserveId && tick>m_ObserveTick && tick-m_ObserveTick<=4)
 		{
@@ -588,7 +601,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			float gain=progress*2.f+std::clamp(m_ObserveDistance-length(delta),-6.f,6.f)*0.25f;
 			if(inside && !m_WasInside)gain+=100.f;
 			if(!inside && m_WasInside)gain-=90.f;
-			if(Frozen(*target) && !m_ObserveFrozen && !inside)gain+=12.f;
+			if(Frozen(*target) && !m_ObserveFrozen && !inside)gain-=4.f;
 			if(!Frozen(*target) && m_ObserveFrozen)gain-=40.f;
 			m_Learned[targetId][m_ObservedKind]=dummy_ai::Learn(m_Learned[targetId][m_ObservedKind],gain);
 		}
