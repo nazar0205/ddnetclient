@@ -511,21 +511,21 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				const int k=s-2,base=44+5*k;
 				const bool Open=Client()->LegionOpen(s);
 				const int Id=Client()->LegionId(s);
-				str_format(aLabel,sizeof(aLabel),"Dummy %d / %s",s,Open?(Id<0?"Connecting":"Disconnect"):"Connect");
+				str_format(aLabel,sizeof(aLabel),"Dummy %d / %s",s,Open?(Id<0?"Cancel connection":"Disconnect"):"Connect");
 				if(Open || (Client()->State()==IClient::STATE_ONLINE && Client()->DummyAllowed() && !Client()->IsSixup()))
 				{
 					if(SingleButton(base,aLabel))
 					{
 						char aCmd[48];
 						str_format(aCmd,sizeof(aCmd),"legion_%s %d",Open?"disconnect":"connect",s);
-						Console()->ExecuteLine(aCmd);
+						Console()->ExecuteLine(aCmd,IConsole::CLIENT_ID_UNSPECIFIED);
 					}
 				}
 				str_format(aLabel,sizeof(aLabel),"Dummy %d / %s",s,aDummy[std::clamp(*apMode[k],0,3)]);
 				if(SingleButton(base+1,aLabel))*apMode[k]=(*apMode[k]+1)%4;
 				if(SingleButton(base+2,Tr("Follow main","Следовать за основным"),*apFollow[k]))*apFollow[k]^=1;
 				CUIRect Dist;
-				if(Row(30.f,Dist))Ui()->DoScrollbarOption(&s_aId[base+3],apDistance[k],100,700,&Dist,Tr("Distance","Дистанция"));
+				if(Row(30.f,Dist))Ui()->DoScrollbarOption(&s_aId[base+3],apDistance[k],&Dist,Tr("Distance","Дистанция"),100,700);
 				if(Id>=0 && SingleButton(base+4,Tr("Camera","Камера"),GameClient()->m_LegionView==s))GameClient()->m_LegionView=s;
 			}
 			Line(GameClient()->m_Controls.m_AiBudget.Line());
