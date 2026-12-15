@@ -484,6 +484,144 @@ template<class Bot> static void MovingBench(const char *version)
 	}
 }
 
+// Diagnostic-only replay: keep the original moving benchmark unchanged.
+// Classify observations, not speculative causes. Trace data includes the
+// actual outgoing inputs and physics results; no live bot behavior changes.
+static void MovingFailureDiagnostics()
+{
+	const int savedAdaptive=g_Config.m_ClAvoidDummyAdaptive;
+	const int savedBudget=g_Config.m_ClAvoidDummyBudget;
+	const int savedPower=g_Config.m_ClAvoidDummyPower;
+	const int savedRange=g_Config.m_ClAvoidDummyRange;
+	g_Config.m_ClAvoidDummyPower=2;
+	g_Config.m_ClAvoidDummyRange=800;
+	std::puts("DIAG schema=1 style=1,2,3 trial=0..39 variants=baseline180,owner_far60,nonadaptive60");
+	std::puts("DIAG trace fields=t,self_x,self_y,self_vx,self_vy,target_x,target_y,target_vx,target_vy,dir,jump,hook,fire,aimx,aimy,target_dir,target_jump,target_hook,actual_hit,self_hooked,target_hooked,self_freeze,target_freeze,inside,branches,status");
+	for(int variant=0;variant<3;++variant)
+	{
+		g_Config.m_ClAvoidDummyAdaptive=variant==2?0:savedAdaptive;
+		g_Config.m_ClAvoidDummyBudget=savedBudget;
+		const char *name=variant==0?"baseline180":variant==1?"owner_far60":"nonadaptive60";
+		const int duration=variant==0?180:60;
+		for(int style=1;style<=3;++style)
+		{
+			int wins60=0,winsEnd=0,noContact=0,noHit=0,noFreeze=0,lostFreeze=0,unsafe=0,late=0;
+			for(int trial=0;trial<40;++trial)
+			{
+				AvoidFixture f(16);
+				f.hammer=true;
+				auto *owner=f.w.GetCharacterById(0);
+				auto *self=f.Spawn(1,480,561,0,0);
+				auto *target=f.Spawn(2,520+trial*4,561,0,0);
+				f.Column(22,TILE_FREEZE);
+				if(variant==1)
+				{
+					auto core=owner->GetCore();
+					core.m_Pos=vec2(944,561);core.m_Vel=vec2(0,0);
+					owner->SetCore(core);
+				}
+				f.w.m_AvoidTargetId=2;f.w.m_LocalClientId=1;
+				self->m_IsLocal=true;
+				CDummyAI bot;
+				std::array<bool,MAX_CLIENTS> allies{};
+				CNetObj_PlayerInput input{};
+				struct Stats
+				{
+					int ticks=0,near=0,fire=0,hits=0,hook=0,targetHook=0,freeze=0,inside=0,ownerNear=0,verified=0,quick=0;
+					int firstNear=-1,firstHit=-1,firstHook=-1,firstFreeze=-1,firstInside=-1;
+					float minGap=1e30f,maxX=-1e30f,minX=1e30f;
+					bool ownFrozen=false,finalFrozen=false;
+				} st,at60;
+				// Trace buffered as a vector of small records so printing does
+				// not perturb the measured planner between simulated ticks.
+				struct Trace
+				{
+					int tick;
+					vec2 selfPos,selfVel,targetPos,targetVel;
+					CNetObj_PlayerInput input,opponent;
+					int hit,selfHook,targetHook,selfFreeze,targetFreeze,inside,branches;
+					const char *status;
+				};
+				std::vector<Trace> trace;
+				trace.reserve(duration);
+				for(int tick=0;tick<duration;++tick)
+				{
+					const int prevFire=input.m_Fire;
+					input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+					auto opponent=f.manual;
+					opponent.m_Direction=-1;
+					opponent.m_Jump=style==1 && tick%16==3;
+					opponent.m_Hook=style==2 && tick%18<14;
+					opponent.m_TargetX=-280;opponent.m_TargetY=-240;
+					f.w.m_AvoidHammerHit=false;
+					self->OnDirectInput(&input);
+					target->OnDirectInput(&opponent);
+					++f.w.m_GameTick;
+					self->OnPredictedInput(&input);
+					target->OnPredictedInput(&opponent);
+					f.w.Tick();
+					const float gap=distance(self->GetPos(),target->GetPos());
+					const bool hit=f.w.m_AvoidHammerHit;
+					const bool hooked=self->Core()->HookedPlayer()==2;
+					const bool inFreeze=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
+					const bool frozen=target->m_FreezeTime>0;
+					st.ticks=tick+1;
+					st.minGap=std::min(st.minGap,gap);
+					st.maxX=std::max(st.maxX,target->GetPos().x);
+					st.minX=std::min(st.minX,target->GetPos().x);
+					if(gap<63.f){++st.near;if(st.firstNear<0)st.firstNear=tick;}
+					if(input.m_Fire!=prevFire)++st.fire;
+					if(hit){++st.hits;if(st.firstHit<0)st.firstHit=tick;}
+					if(hooked){++st.hook;if(st.firstHook<0)st.firstHook=tick;}
+					if(target->Core()->m_HookState==HOOK_GRABBED)++st.targetHook;
+					if(frozen){++st.freeze;if(st.firstFreeze<0)st.firstFreeze=tick;}
+					if(inFreeze){++st.inside;if(st.firstInside<0)st.firstInside=tick;}
+					if(distance(owner->GetPos(),self->GetPos())<80.f || distance(owner->GetPos(),target->GetPos())<80.f)++st.ownerNear;
+					st.verified+=bot.VerifiedBranches()>=3;
+					st.quick+=std::strcmp(bot.Status(),"ATTACK: quick")==0;
+					st.ownFrozen=self->m_FreezeTime!=0;
+					st.finalFrozen=frozen;
+					if(variant==0)
+						trace.push_back({tick,self->GetPos(),self->Core()->m_Vel,target->GetPos(),target->Core()->m_Vel,
+							input,opponent,hit,self->Core()->HookedPlayer(),target->Core()->HookedPlayer(),
+							self->m_FreezeTime,target->m_FreezeTime,inFreeze,bot.VerifiedBranches(),bot.Status()});
+					if(tick==59 || st.ownFrozen)at60=st;
+					if(st.ownFrozen)break;
+				}
+				const bool ok60=!at60.ownFrozen && at60.finalFrozen;
+				const bool okEnd=!st.ownFrozen && st.finalFrozen;
+				wins60+=ok60;winsEnd+=okEnd;late+=!ok60 && okEnd;
+				const char *category="SUCCESS";
+				if(at60.ownFrozen){category="SELF_FROZEN";++unsafe;}
+				else if(!ok60)
+				{
+					if(at60.freeze){category="FREEZE_NOT_SUSTAINED";++lostFreeze;}
+					else if(!at60.near && !at60.hook && !at60.hits){category="NO_CONTACT";++noContact;}
+					else if(!at60.hits){category="CONTACT_NO_HAMMER_HIT";++noHit;}
+					else {category="HAMMER_HIT_NO_FREEZE";++noFreeze;}
+				}
+				std::printf("DIAG case variant=%s style=%d trial=%d category=%s ticks=%d gap=%.1f x_min=%.1f x_max=%.1f near=%d fire_changes=%d hits=%d hook_ticks=%d opponent_grab_ticks=%d freeze_ticks=%d inside_ticks=%d owner_near=%d verified=%d quick=%d first_near=%d first_hit=%d first_hook=%d first_freeze=%d first_inside=%d final60=%d final%d=%d\n",
+					name,style,trial,category,at60.ticks,at60.minGap,at60.minX,at60.maxX,at60.near,at60.fire,at60.hits,at60.hook,at60.targetHook,at60.freeze,at60.inside,at60.ownerNear,at60.verified,at60.quick,at60.firstNear,at60.firstHit,at60.firstHook,at60.firstFreeze,at60.firstInside,ok60,duration,okEnd);
+				if(variant==0 && !ok60)
+				{
+					for(const auto &tr:trace)
+						std::printf("DIAG tick %d %d %d,%.1f,%.1f,%.2f,%.2f,%.1f,%.1f,%.2f,%.2f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%s\n",
+							style,trial,tr.tick,tr.selfPos.x,tr.selfPos.y,tr.selfVel.x,tr.selfVel.y,tr.targetPos.x,tr.targetPos.y,tr.targetVel.x,tr.targetVel.y,
+							tr.input.m_Direction,tr.input.m_Jump,tr.input.m_Hook,tr.input.m_Fire,tr.input.m_TargetX,tr.input.m_TargetY,
+							tr.opponent.m_Direction,tr.opponent.m_Jump,tr.opponent.m_Hook,tr.hit,tr.selfHook,tr.targetHook,tr.selfFreeze,tr.targetFreeze,tr.inside,tr.branches,tr.status);
+				}
+			}
+			std::printf("DIAG summary variant=%s style=%d wins60=%d/40 wins_end=%d/40 late=%d self_freeze=%d no_contact=%d no_hit=%d hit_no_freeze=%d lost_freeze=%d\n",
+				name,style,wins60,winsEnd,late,unsafe,noContact,noHit,noFreeze,lostFreeze);
+			Require(wins60+unsafe+noContact+noHit+noFreeze+lostFreeze==40,"diagnostic classification completeness");
+		}
+	}
+	g_Config.m_ClAvoidDummyAdaptive=savedAdaptive;
+	g_Config.m_ClAvoidDummyBudget=savedBudget;
+	g_Config.m_ClAvoidDummyPower=savedPower;
+	g_Config.m_ClAvoidDummyRange=savedRange;
+}
+
 template<class Bot,class Hold>
 static void BotBench(const char *version)
 {
@@ -883,6 +1021,7 @@ int AvoidBench()
 	TimerBench();
 	MovingBench<CDummyAI49>("49");
 	MovingBench<CDummyAI>("current");
+	MovingFailureDiagnostics();
 	CheckSharedBudget();
 	return 0;
 }
