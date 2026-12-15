@@ -4,6 +4,7 @@ def install(replace):
     replace(h, 'CNetObj_PlayerInput m_DummyInput;', '''CNetObj_PlayerInput m_DummyInput;
 	CDummyAI m_DummyAI, m_MainAI;
 	bool m_aLegionOwned[NUM_DUMMIES]{};
+	bool m_aLegionRelease[NUM_DUMMIES]{};
 	void LegionStop();
 	int LegionMode(int Slot) const;''')
     ch = 'src/game/client/components/controls.h'
@@ -22,6 +23,8 @@ def install(replace):
 void CGameClient::LegionStop()
 {
 	// Ownership remains until the next wire callback sends a neutral release.
+	for(int i=0;i<NUM_DUMMIES;++i)
+		m_aLegionRelease[i]=m_aLegionOwned[i];
 	g_Config.m_ClAvoidMainMode=0;
 	g_Config.m_ClAvoidDummyMode=0;
 }
@@ -29,11 +32,13 @@ void CGameClient::LegionStop()
 '''+anchor+'''
 	const int Slot=dummy_ai::ConnectionSlot(g_Config.m_ClDummy,Dummy);
 	auto &AI=Slot==0?m_MainAI:m_DummyAI;
-	const int Mode=LegionMode(Slot);
+	const int Mode=m_aLegionRelease[Slot]?0:LegionMode(Slot);
 	if((Mode || m_aLegionOwned[Slot]) && Client()->State()==IClient::STATE_ONLINE)
 	{
 		const int Self=m_aLocalIds[Slot];
-		if(Self<0 || (Slot==1 && !Client()->DummyConnected()))return 0;
+		if(Slot==1 && !Client()->DummyConnected())return 0;
+		const bool Valid=Self>=0 && Self<MAX_CLIENTS;
+		if(!Valid && !m_aLegionOwned[Slot])return 0;
 		CNetObj_PlayerInput Previous=Dummy?m_DummyInput:m_Controls.m_aInputData[Slot];
 		// Wire history is indexed relative to the selected connection. Never use
 		// a manual button counter from a different character after switching.
@@ -71,7 +76,7 @@ void CGameClient::LegionStop()
 			const bool Dual=LegionMode(0)!=0 && LegionMode(1)!=0 && Client()->DummyConnected();
 			const int Other=m_aLocalIds[!Slot];
 			const int Owner=Other>=0 && m_PredictedWorld.GetCharacterById(Other)?Other:Self;
-			if(m_Snap.m_pGameInfoObj && !IsWorldPaused() && !(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
+			if(Valid && m_Snap.m_pGameInfoObj && !IsWorldPaused() && !(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
 				!m_Snap.m_SpecInfo.m_Active && !g_Config.m_DbgStress)
 			{
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
@@ -84,7 +89,7 @@ void CGameClient::LegionStop()
 		}
 		else
 		{
-			AI.Reset();m_aLegionOwned[Slot]=false;
+			AI.Reset();m_aLegionOwned[Slot]=false;m_aLegionRelease[Slot]=false;
 			m_Controls.ResetInput(Slot);
 			m_Controls.m_aInputData[Slot]=Out;
 			if(Dummy)m_DummyFire=0;
@@ -94,7 +99,11 @@ void CGameClient::LegionStop()
 		m_Controls.m_aInputData[Slot].m_NextWeapon=Out.m_NextWeapon;
 		m_Controls.m_aInputData[Slot].m_PrevWeapon=Out.m_PrevWeapon;
 		m_Controls.m_aLastData[Slot]=Out;
-		if(Dummy)m_DummyInput=Out;
+		if(Dummy)
+		{
+			m_DummyInput=Out;
+			m_HammerInput=Out;
+		}
 		mem_copy(pData,&Out,sizeof(Out));
 		return sizeof(Out);
 	}
@@ -104,8 +113,8 @@ void CGameClient::LegionStop()
     replace(gc,'void CGameClient::OnDummySwap()\n{','void CGameClient::OnDummySwap()\n{\n\tm_Controls.m_Avoid.Reset();')
     for fn in ('OnConnected','OnReset'):
         anchor=f'void CGameClient::{fn}()\n{{'
-        replace(gc,anchor,anchor+'\n\tLegionStop();m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;')
-    replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_DummyAI.Reset();m_aLegionOwned[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
+        replace(gc,anchor,anchor+'\n\tLegionStop();m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;m_aLegionRelease[0]=m_aLegionRelease[1]=false;')
+    replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_DummyAI.Reset();m_aLegionOwned[1]=m_aLegionRelease[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
     replace(cc,'void CControls::OnConsoleInit()\n{','void CControls::OnConsoleInit()\n{\n\tConsole()->Register("legion_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CControls *>(pUser)->GameClient()->LegionStop(); }, this, "Stop all Legion AI controllers");')
     hud='src/game/client/components/hud.cpp'
     anchor='\t\t\tif(g_Config.m_ClShowhudHealthAmmo)'
