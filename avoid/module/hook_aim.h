@@ -75,7 +75,7 @@ class CHookAim
 	}
 public:
 	void Reset(){m_Held=m_Latched=false;}
-	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool eligible,bool manualHook)
+	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool eligible,bool manualHook,const bool *allies=nullptr)
 	{
 		const bool pressed=manualHook&&!m_Held;
 		m_Held=manualHook;
@@ -119,6 +119,7 @@ public:
 		for(int i=0;i<count;++i)
 		{
 			const auto &tr=tracks[i];
+			if(allies && allies[tr.id])continue;
 			for(int tick=0;tick<ticks;++tick)
 			{
 				const Point delta=P(tr.pos[tick]-self.pos[0]);
@@ -147,7 +148,8 @@ public:
 		for(int i=0;i<n;++i)
 		{
 			const auto &c=candidates[i];
-			if(Trace(world,tracks,count,self,V(Unit(c.aim)),reach,speed,ticks)<0)continue;
+			const int hit=Trace(world,tracks,count,self,V(Unit(c.aim)),reach,speed,ticks);
+			if(hit<0 || (allies && allies[hit]))continue;
 			m_Aim=V(c.aim);m_Latched=true;
 			in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
 			return true;

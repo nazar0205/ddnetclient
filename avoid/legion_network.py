@@ -10,7 +10,8 @@ def install(get, replace):
     def after(path,anchor,code):
         replace(path,anchor,anchor+code)
     # The contact socket is outside the contiguous range of playable connections.
-    replace(api,'CONN_CONTACT,','LEGION_SLOTS = 5,\n\t\tCONN_CONTACT = LEGION_SLOTS,')
+    before(api,'enum EClientState','static constexpr int LEGION_SLOTS=5;\n\t')
+    replace(api,'CONN_CONTACT,','CONN_CONTACT = LEGION_SLOTS,')
     for path in (api,h):
         for line in get(path).splitlines():
             if '[NUM_DUMMIES]' in line:

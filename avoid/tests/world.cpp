@@ -309,6 +309,9 @@ static void CheckHammer()
 	g_Config.m_ClAvoidIgnoreFrozen = 1;
 	Require(!hammer.Apply(f.w,0,in,true) && in.m_Fire == 0, "strict frozen overlap");
 	g_Config.m_ClAvoidIgnoreFrozen = 0;
+	bool allies[MAX_CLIENTS]{};
+	allies[2]=true;
+	Require(!hammer.Apply(f.w,0,in,true,allies) && in.m_Fire==0,"ally overlap blocks hammer");
 	Require(hammer.Apply(f.w,0,in,true) && in.m_Fire == 2, "hammer immediate fire");
 	Require(!hammer.Apply(f.w,0,in,true) && in.m_Fire == 2, "no repeat same tick");
 	hammer.Reset();
@@ -328,6 +331,10 @@ static void CheckHookAim()
 	CHookAim aim;
 	auto in=f.manual;
 	in.m_Hook=1;
+	bool allies[MAX_CLIENTS]{};
+	allies[1]=true;
+	Require(!aim.Apply(f.w,0,in,true,true,allies),"hook aim excludes ally");
+	aim.Reset();
 	Require(aim.Apply(f.w,0,in,true,true), "moving target hook aim");
 	Require(in.m_TargetY<0 && in.m_Hook==1, "hook direction and manual trigger");
 	aim.Reset();
@@ -339,6 +346,53 @@ static void CheckHookAim()
 	in=f.manual;
 	Require(!aim.Apply(f.w,0,in,true,false) && in.m_Hook==0, "never press hook");
 	std::puts("PASS hook aim moving target, FOV and manual-only activation");
+}
+
+static void CheckLegionGroup()
+{
+	const int range=g_Config.m_ClAvoidDummyRange;
+	g_Config.m_ClAvoidDummyRange=800;
+	for(int n=2;n<=dummy_ai::Slots;++n)
+	{
+		AvoidFixture f(16);
+		std::array<int,dummy_ai::Slots> ids;
+		ids.fill(-1);
+		std::array<bool,dummy_ai::Slots> helpers{};
+		std::array<bool,MAX_CLIENTS> allies{};
+		std::vector<CDummyAI> bots(n);
+		std::array<CNetObj_PlayerInput,dummy_ai::Slots> inputs{};
+		CAiBudget budget;
+		for(int i=0;i<n;++i)
+		{
+			if(i)f.Spawn(i,336+i*80,561,0,0)->m_IsLocal=true;
+			ids[i]=i;helpers[i]=allies[i]=true;
+			inputs[i].m_Fire=2*i+1;
+		}
+		f.w.GetCharacterById(0)->m_FreezeTime=100;
+		if(n>=4)f.w.GetCharacterById(n-1)->m_FreezeTime=100;
+		auto assignment=CDummyAI::AssignRescue(f.w,ids,helpers,allies);
+		Require(assignment[1]==0,"nearest helper assigned to main");
+		if(n>=4)Require(assignment[n-2]==n-1,"second simultaneous rescue");
+		for(int tick=0;tick<12;++tick)
+		{
+			assignment=CDummyAI::AssignRescue(f.w,ids,helpers,allies);
+			for(int j=0;j<n;++j)
+			{
+				const int i=(tick+j)%n;
+				inputs[i]=bots[i].Step(f.w,i,0,i?dummy_ai::Guardian:dummy_ai::Hybrid,allies,inputs[i],
+					0.025f,&budget,i!=0,false,dummy_ai::Share(.025f,n),assignment[i],120+40*i,&ids);
+				Require(inputs[i].m_PlayerFlags==PLAYERFLAG_PLAYING,"valid group input");
+				f.w.GetCharacterById(i)->OnDirectInput(&inputs[i]);
+			}
+			++f.w.m_GameTick;
+			for(int i=0;i<n;++i)f.w.GetCharacterById(i)->OnPredictedInput(&inputs[i]);
+			f.w.Tick();
+		}
+		bots[n-1].Reset();
+		Require(!bots[n-1].Owned() && bots[0].Owned(),"independent group reset");
+		std::printf("PASS Legion physics dummies=%d rotating input order and rescue allocation\n",n-1);
+	}
+	g_Config.m_ClAvoidDummyRange=range;
 }
 
 static void CheckLegionDual()
@@ -898,6 +952,7 @@ int AvoidBench()
 	CheckHookAim();
 	CheckDummyAI();
 	CheckLegionDual();
+	CheckLegionGroup();
 	AvoidFixture(16).VerifyInput();
 	AvoidFixture(16).VerifyDefense();
 	{

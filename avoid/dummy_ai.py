@@ -158,6 +158,25 @@ int CGameClient::LegionSnap(int Slot,int *pData)
         replace(gc,anchor,anchor+'\n\tLegionStop();for(int s=2;s<dummy_ai::Slots;++s)LegionDrop(s);m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;m_aLegionRelease[0]=m_aLegionRelease[1]=false;')
     replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_DummyAI.Reset();m_aLegionOwned[1]=m_aLegionRelease[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
     replace(cc,'void CControls::OnConsoleInit()\n{','void CControls::OnConsoleInit()\n{\n\tConsole()->Register("legion_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CControls *>(pUser)->GameClient()->LegionStop(); }, this, "Stop all Legion AI controllers");')
+    anchor='const bool Aim = m_aHookAim[Dummy].Apply'
+    replace(cc,anchor,'''bool aLegionAllies[MAX_CLIENTS]{};
+	if(Playing && (g_Config.m_ClAvoidAutoHammer || g_Config.m_ClAvoidHookAim))
+	{
+		for(int s=0;s<dummy_ai::Slots;++s)
+		{
+			const int Id=s<2?GameClient()->m_aLocalIds[s]:Client()->LegionId(s);
+			if(Id>=0 && Id<MAX_CLIENTS)aLegionAllies[Id]=true;
+		}
+		if(g_Config.m_ClAvoidDummyWhitelist[0])
+			for(int i=0;i<MAX_CLIENTS;++i)
+			{
+				const auto &Tee=GameClient()->m_aClients[i];
+				if(Tee.m_Active && dummy_ai::AllowedName(g_Config.m_ClAvoidDummyWhitelist,Tee.m_aName))aLegionAllies[i]=true;
+			}
+	}
+	'''+anchor)
+    replace(cc,'m_aInputData[Dummy].m_Hook != 0);','m_aInputData[Dummy].m_Hook != 0,aLegionAllies);')
+    replace(cc,'GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER);','GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER,aLegionAllies);')
     hud='src/game/client/components/hud.cpp'
     anchor='\t\t\tif(g_Config.m_ClShowhudHealthAmmo)'
     replace(hud,anchor,'''\t\t\tif((g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidMainMode) && Client()->State()==IClient::STATE_ONLINE)
