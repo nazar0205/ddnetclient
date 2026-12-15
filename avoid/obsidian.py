@@ -111,17 +111,22 @@ DETAIL = {
 }
 def command(name, label):
     return 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
+# Preserve command names, config defaults, saved profiles and legacy page IDs.
+# Internal algorithm switches are still accessible in Expert and via console.
 def page(name):
-    if name in ('MainMode','FollowMain','FormationSpacing'): return 12
-    if name in ('', 'Mode', 'Prediction', 'Sensitivity', 'SafetyMargin', 'ReactionThreshold', 'AutoPrediction'): return 0
-    if name in ('SimulationBudget', 'BudgetUs', 'ButtonOpacity', 'DrawPrediction', 'PerformanceHud'): return 11
-    if name in ('DummyAutoRescue','DummySelfDefense','DummyPredictRescue'): return 7
-    if name.startswith('Dummy'): return 6
+    if name in ('', 'Mode', 'Prediction', 'Sensitivity', 'SafetyMargin', 'ReactionThreshold',
+                'ManualHookPriority', 'EdgeDistance', 'HoldStrength', 'MaxRetreat',
+                'HookAccuracy', 'HookStability', 'ReleaseSensitivity', 'RehookSensitivity', 'HookSafetyMargin'):
+        return 0
+    if name in ('SimulationBudget', 'BudgetUs', 'HookBudget', 'HookCandidates',
+                'ButtonOpacity', 'DrawPrediction', 'PerformanceHud'):
+        return 11
+    if name in ('MainMode','FollowMain','FormationSpacing','DummyMode','DummyFollow','DummyRange',
+                'DummyHorizon','DummyBudget','DummyPower','DummyAggression','DummyCombatHorizon',
+                'DummyAutoRescue','DummyPredictRescue'):
+        return 12
     if name.startswith('AirHold'): return 8
     if name.startswith('HookAim') or name in ('AutoHammer','IgnoreFrozen'): return 5
-    if name in ('PrecisionEdge','PositionHold','MicroBrake','AntiDrift','AntiOvershoot','MicroCounter','AutoReturn','EdgeDistance','HoldStrength','MaxRetreat'): return 3
-    if name in ('HookLock','SmartRehook','HookBrake','AntiSwing','AntiCeiling','AntiCeilingHook','HookReserve','CounterHook','EmergencyHook','HookPrediction','ManualHookPriority','HookAccuracy','HookBudget','HookStability','ReleaseSensitivity','RehookSensitivity','HookSafetyMargin','HookCandidates'): return 4
-    if name.startswith('Anti') or name == 'MultiPullDefense': return 2
     return 1
 def q(s): return json.dumps(s, ensure_ascii=False)
 def bind_rows(options,label):

@@ -21,8 +21,8 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	};
 	constexpr int N=sizeof(aSettings)/sizeof(aSettings[0]);
 	constexpr int B=sizeof(aBinds)/sizeof(aBinds[0]);
-	static const char *const aPages[]={"Overview","Actions","Defense","Precision","Hook","Combat","Dummy AI","Team","Air Hold","Guide","Binds","System","Squad"};
-	static const char *const aPagesRu[]={"Обзор","Действия","Защита","Точность","Крюк","Бой","Боты","Команда","Полёт","Справочник","Бинды","Система","Отряд"};
+	static const char *const aPages[]={"Avoid","Expert","Defense","Precision","Hook","Combat","Dummy AI","Team","HOLD","Guide","Binds","System","Squad"};
+	static const char *const aPagesRu[]={"Avoid","Эксперт","Защита","Точность","Крюк","Бой","Боты","Команда","HOLD","Справочник","Бинды","Система","Отряд"};
 	static const char *const aIcons[]={FontIcon::HOUSE,FontIcon::ARROWS_LEFT_RIGHT,FontIcon::HEART,FontIcon::BORDER_ALL,FontIcon::ARROWS_ROTATE,FontIcon::CIRCLE_PLAY,FontIcon::USER,FontIcon::HEART,FontIcon::ARROWS_UP_DOWN,FontIcon::INFO,FontIcon::KEYBOARD,FontIcon::GEAR,FontIcon::LAYER_GROUP};
 	static const char *const aModes[]={"Soft","Normal","Strong","Adaptive","Custom"};
 	static const char *const aDummy[]={"Off","Aggressive","Guardian","Hybrid"};
@@ -35,7 +35,9 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	static RowState s_aRows[N];
 	static int s_aNav[13],s_aBindSelect[B],s_aBindCopy[B];
 	static int s_Guide=-1,s_Jump=-1,s_Bind=-1,s_LastPage=-1,s_ResetConfirm=0,s_ProfileConfirm=0,s_TouchRemove=0;
-	static bool s_FavoritesOnly=false;
+	static bool s_FavoritesOnly=false,s_AdvancedBinds=false,s_SquadTuning=false,s_SquadAllies=false;
+	static int s_SquadSlot=0,s_DisconnectConfirm=-1;
+	static int s_aSquadEdit[5]{},s_aSquadPlay[5]{},s_aSquadMode[5][4]{};
 	static char s_aSearch[128]{},s_aNotice[256]{},s_aTouchLabel[64]{};
 	static CLineInput s_Search(s_aSearch,sizeof(s_aSearch)),s_Label(s_aTouchLabel,sizeof(s_aTouchLabel));
 	static CLineInput s_Whitelist(g_Config.m_ClAvoidDummyWhitelist,sizeof(g_Config.m_ClAvoidDummyWhitelist));
@@ -44,7 +46,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	static CButtonContainer s_KeyReader,s_KeyClear;
 	static CBindSlot s_Pending=EMPTY_BIND_SLOT,s_Old=EMPTY_BIND_SLOT;
 	static std::string s_Conflict;
-	static int s_aId[96]{};
+	static int s_aId[128]{};
 	const bool Ru=g_Config.m_ClObsidianRussian!=0;
 	auto Tr=[&](const char *pEn,const char *pRu){return Ru?pRu:pEn;};
 	const auto Accent=aAccent[std::clamp(g_Config.m_ClObsidianAccent,0,3)];
@@ -99,7 +101,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	{
 		g_Config.m_ClObsidianPage=Page;
 		s_Pending=EMPTY_BIND_SLOT;s_Conflict.clear();
-		s_ResetConfirm=s_ProfileConfirm=s_TouchRemove=0;
+		s_ResetConfirm=s_ProfileConfirm=s_TouchRemove=0;s_DisconnectConfirm=-1;
 		GameClient()->m_KeyBinder.AbortPendingKey();
 	};
 	auto FindSetting=[&](const int *pValue)
@@ -167,7 +169,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	CUIRect Title,Sub;
 	Brand.HSplitTop(24.f,&Title,&Sub);
 	Label(Title,"AVOID  /  OBSIDIAN",20.f,TEXTALIGN_ML,White);
-	Label(Sub,"BUILD @BUILD@   /   NATIVE UI",10.f,TEXTALIGN_ML,Muted);
+	Label(Sub,"BUILD @BUILD@   /   MINIMAL UI",10.f,TEXTALIGN_ML,Muted);
 	Search.Margin(5.f,&Search);
 	s_Search.SetEmptyText(Tr("Search settings / Guide / Binds","Поиск настроек, справки, биндов"));
 	if(Ui()->DoEditBox_Search(&s_Search,&Search,12.f,false))
@@ -176,15 +178,17 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		s_FavoritesOnly=false;
 	}
 	Status.Margin(6.f,&Status);
-	Status.Draw(g_Config.m_ClAvoid?Accent:Panel,IGraphics::CORNER_ALL,6.f);
-	Label(Status,g_Config.m_ClAvoid?"AVOID ON":"AVOID OFF",12.f,TEXTALIGN_MC,White);
+	if(Button(&s_aId[96],Status,g_Config.m_ClAvoid?"AVOID ON":"AVOID OFF",g_Config.m_ClAvoid!=0))g_Config.m_ClAvoid^=1;
 	Nav.Draw(Panel,IGraphics::CORNER_ALL,7.f);
 	Nav.Margin(5.f,&Nav);
 	CScrollRegionParams Params;
 	Params.m_ScrollbarThickness=13.f;Params.m_ScrollbarMargin=2.f;Params.m_ScrollUnit=80.f;
 	Params.m_SliderColor=Accent;Params.m_SliderColorHover=Accent;Params.m_SliderColorGrabbed=Accent;
 	s_Nav.Begin(&Nav,&Params);
-	for(int i=0;i<13;++i)
+	// Old saved page IDs are mapped without touching any gameplay setting.
+	if(g_Config.m_ClObsidianPage>=2 && g_Config.m_ClObsidianPage<=4)g_Config.m_ClObsidianPage=1;
+	if(g_Config.m_ClObsidianPage==6 || g_Config.m_ClObsidianPage==7)g_Config.m_ClObsidianPage=12;
+	for(int i:{0,5,12,8,10,9,11,1})
 	{
 		CUIRect R={Nav.x,Nav.y,Nav.w,29.f};Nav.y+=33.f;
 		if(!s_Nav.AddRect(R))continue;
@@ -196,7 +200,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		R.VSplitLeft(24.f,&Icon,&Text);
 		IconLabel(Icon,aIcons[i],White);
 		Label(Text,Ru?aPagesRu[i]:aPages[i],12.f,TEXTALIGN_ML,White);
-		if(Click){ChangePage(i);s_Search.Clear();}
+		if(Click){ChangePage(i);s_Search.Clear();s_FavoritesOnly=false;}
 	}
 	s_Nav.End();
 
@@ -287,7 +291,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Line(Tr("Search any function. Tap a card to expand.","Найдите функцию и откройте её карточку."));
 		Line(Tr("Legion: select slots 0-4 in Squad or Binds. Off allows manual control of the selected slot.","Legion: выбор слота 0–4 в Squad или Binds. Off — ручное управление выбранным слотом."));
 		Line(Tr("Extra connections require an authorized 0.6 server; extra manual controls have no native Avoid/HOLD assists.","Дополнительные подключения требуют разрешённый сервер 0.6; на ручных дополнительных слотах нет штатных Avoid/HOLD."));
-		for(int Group:{0,1,2,3,4,5,6,7,8,11,12})
+		for(int Group:{0,5,12,8,11,1})
 		{
 			bool GroupHeading=false;
 			for(int i=0;i<N;++i)
@@ -304,7 +308,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			IconLabel(Icon,aIcons[S.m_Page],Accent);
 			Label(Text,S.m_Title,13.f,TEXTALIGN_ML,White);
 			if(Ui()->DoButtonLogic(&s_aRows[i].m_Info,s_Guide==i,&Text,BUTTONFLAG_LEFT))s_Guide=s_Guide==i?-1:i;
-			if(Button(&s_aRows[i].m_Go,Go,Tr("Settings","Настр."))){s_Jump=i;s_Search.Clear();ChangePage(S.m_Page);}
+			if(Button(&s_aRows[i].m_Go,Go,Tr("Settings","Настр."))){s_Jump=i;s_FavoritesOnly=false;s_Search.Clear();if(S.m_Page==12)s_Search.Set(S.m_Command);ChangePage(S.m_Page); }
 			if(s_Guide!=i)continue;
 			Line(Ru?aPagesRu[S.m_Page]:aPages[S.m_Page],11.f,Accent);
 			// Word-wrap without changing the engine's font or label state.
@@ -333,13 +337,14 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		Heading(Tr("Shared whitelist","Общий список союзников"));
 		Line(Tr("Exact comma-separated names; session only. Owner is always allied.","Имена через запятую, точное совпадение; только сессия. Владелец — союзник."));
 		Line("cl_avoid_dummy_whitelist",11.f,Accent);
-		if(SingleButton(30,Tr("Open Team settings","Открыть команду")))ChangePage(7);
+		if(SingleButton(30,Tr("Open squad whitelist","Открыть список союзников"))){s_SquadAllies=true;s_Search.Clear();ChangePage(12);}
 	}
 	else if(Page==10)
 	{
 		auto &Binds=GameClient()->m_Binds;
 		auto &Touch=GameClient()->m_TouchControls;
 		Line(Tr("Choose a command to assign a key or create a touch button.","Выберите команду, чтобы назначить клавишу или сенсорную кнопку."));
+		if(SingleButton(97,s_AdvancedBinds?Tr("Hide internal algorithm binds","Скрыть бинды алгоритмов"):Tr("Show internal algorithm binds","Показать бинды алгоритмов"),s_AdvancedBinds))s_AdvancedBinds=!s_AdvancedBinds;
 		if(s_Bind>=0&&s_Bind<B)
 		{
 			const auto &Item=aBinds[s_Bind];
@@ -424,6 +429,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 		{
 			const auto &Item=aBinds[i];
 			const int Index=FindSetting(Item.m_pValue);
+			if(!s_aSearch[0]&&!s_AdvancedBinds&&Index>=0&&aSettings[Index].m_Page==1&&s_Bind!=i)continue;
 			if(s_aSearch[0]&&!str_utf8_find_nocase(Item.m_Title,s_aSearch)&&!str_utf8_find_nocase(Item.m_Command,s_aSearch)&&(Index<0||!Matches(aSettings[Index])))continue;
 			CUIRect R,Text,Copy,Edit,Top,Bottom;
 			if(!Row(57.f,R))continue;
@@ -457,87 +463,151 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	{
 		if(Page==0&&!s_aSearch[0])
 		{
-			CUIRect R;
-			if(Row(60.f,R))
-			{
-				Paint(R);R.Margin(5.f,&R);CUIRect Top,Bottom;
-				R.HSplitTop(24.f,&Top,&Bottom);
-				char aInfo[160];str_format(aInfo,sizeof(aInfo),"%.0f FPS   |   %s: %d %s",1.f/std::max(Frame,0.001f),Tr("Configured prediction","Глубина настройки"),g_Config.m_ClAvoidPrediction,Tr("ticks","тиков"));
-				Label(Top,aInfo,15.f,TEXTALIGN_ML,White);
-				Label(Bottom,GameClient()->m_Controls.m_AiBudget.Line(),11.f,TEXTALIGN_ML,Muted);
-			}
+			Line(Tr("Core protection algorithms work together. Individual switches remain in Expert.","Алгоритмы защиты работают вместе. Отдельные переключатели — в разделе Эксперт."));
 			Line(GameClient()->m_Controls.m_Avoid.Status(),11.f,White);
-			Line(GameClient()->m_Controls.m_Avoid.Performance(),10.f);
-			Line(GameClient()->m_Controls.m_AirHold.Status(),11.f,White);
-			Line(GameClient()->m_DummyAI.Status(),11.f,White);
-			Line(GameClient()->m_MainAI.Status(),11.f,White);
-			if(SingleButton(32,Tr("DISABLE ALL AI","ОТКЛЮЧИТЬ ВСЕ ИИ")))GameClient()->LegionStop();
-			char aStatus[100];str_format(aStatus,sizeof(aStatus),"Dummy: %s   |   Hammer: %s   |   Aim: %s",aDummy[std::clamp(g_Config.m_ClAvoidDummyMode,0,3)],g_Config.m_ClAvoidAutoHammer?"ON":"OFF",g_Config.m_ClAvoidHookAim?"ON":"OFF");
-			Line(aStatus,11.f);
-			if(SingleButton(13,s_FavoritesOnly?Tr("Show all overview settings","Все настройки обзора"):Tr("Show favorites","Избранные настройки"),s_FavoritesOnly))s_FavoritesOnly=!s_FavoritesOnly;
+			if(SingleButton(13,s_FavoritesOnly?Tr("Show Avoid settings","Все настройки Avoid"):Tr("Favorites","Избранное"),s_FavoritesOnly))s_FavoritesOnly=!s_FavoritesOnly;
 			SettingWarning();
-			Heading(s_FavoritesOnly?Tr("Favorites","Избранное"):Tr("Protection and quick controls","Защита и быстрые функции"));
+		}
+		if(Page==1&&!s_aSearch[0])
+		{
+			Line(Tr("Advanced controls for diagnostics. Defaults are recommended.","Расширенные настройки для диагностики. Рекомендуются значения по умолчанию."));
+			if(SingleButton(98,Tr("Restore internal algorithm defaults","Восстановить настройки алгоритмов")))
+			{
+				for(const auto &S:aSettings)if(S.m_Page==1)*S.m_pValue=S.m_Default;
+				Notice(Tr("Internal defaults restored","Настройки алгоритмов восстановлены"));
+			}
+			SettingWarning();
 		}
 		if(Page==12&&!s_aSearch[0])
 		{
-			Heading("LEGION AI / Squad");
-			Line(Tr("Extra slots 2-4 require an authorized 0.6 training server.","Слоты 2–4 доступны на разрешённых тренировочных серверах 0.6."));
-			Line(Tr("Select a connected slot; Off routes manual movement, aim, jump, hook and weapons to that slot.","Выберите подключённый слот; Off передаёт ему движение, прицел, прыжок, крюк и оружие."));
-			if(SingleButton(35,Tr("DISABLE ALL AI","ОТКЛЮЧИТЬ ВСЕ ИИ")))GameClient()->LegionStop();
-			if(SingleButton(36,Tr("Shared whitelist / rescue settings","Список союзников / спасение")))ChangePage(7);
 			int *apRescue[]={&g_Config.m_ClLegionRescue0,&g_Config.m_ClLegionRescue1,&g_Config.m_ClLegionRescue2,&g_Config.m_ClLegionRescue3,&g_Config.m_ClLegionRescue4};
 			int *apMode[]={&g_Config.m_ClAvoidMainMode,&g_Config.m_ClAvoidDummyMode,&g_Config.m_ClLegionMode2,&g_Config.m_ClLegionMode3,&g_Config.m_ClLegionMode4};
 			int *apFollow[]={nullptr,&g_Config.m_ClAvoidFollowMain,&g_Config.m_ClLegionFollow2,&g_Config.m_ClLegionFollow3,&g_Config.m_ClLegionFollow4};
 			int *apDistance[]={nullptr,&g_Config.m_ClAvoidDummyFollow,&g_Config.m_ClLegionDistance2,&g_Config.m_ClLegionDistance3,&g_Config.m_ClLegionDistance4};
 			auto DrawOption=[&](int *p){if(p){const int i=FindSetting(p);if(i>=0)RenderSetting(i);}};
+			const bool Online=Client()->State()==IClient::STATE_ONLINE;
 			const int Selected=GameClient()->m_LegionView>=2?GameClient()->m_LegionView:g_Config.m_ClDummy;
+			bool aOpen[5]{},aReady[5]{};
+			int aLocal[5]{};
+			int Connected=0,Active=0,Free=-1;
 			for(int s=0;s<5;++s)
 			{
-				const bool Online=Client()->State()==IClient::STATE_ONLINE;
-				const bool Open=s==0?Online:s==1?Client()->DummyConnected()||Client()->DummyConnecting():Client()->LegionOpen(s);
-				const int Id=s<2?GameClient()->m_aLocalIds[s]:Client()->LegionId(s);
-				const bool Ready=Open && Id>=0 && Id<MAX_CLIENTS && (s!=1 || Client()->DummyConnected());
-				char aLabel[192],aStatus[192];
-				str_format(aLabel,sizeof(aLabel),"%s %d | %s%s",s?"Dummy":"Main",s,Ready?"ONLINE":Open?"CONNECTING":"OFFLINE",Ready && Selected==s?" / SELECTED":"");
-				Heading(aLabel);
-				if(Ready && GameClient()->m_aClients[Id].m_Active)
-				{
-					const auto &Tee=GameClient()->m_aClients[Id];
-					str_format(aLabel,sizeof(aLabel),"#%d  %s  |  skin: %s",Id,Tee.m_aName,Tee.m_aSkinName);
-					Line(aLabel,12.f,White);
-					const auto *pChar=GameClient()->m_PredictedWorld.GetCharacterById(Id);
-					const auto &AI=s==0?GameClient()->m_MainAI:s==1?GameClient()->m_DummyAI:GameClient()->m_aExtraAI[s-2];
-					const char *pFreeze=!pChar?"No character":pChar->Core()->m_DeepFrozen?"Deep freeze":pChar->Core()->m_LiveFrozen?"Live freeze":pChar->m_FreezeTime>0?"Frozen":"Unfrozen";
-					str_format(aStatus,sizeof(aStatus),"%s | %s | AI %.2f ms",pFreeze,AI.Status(),GameClient()->m_aLegionCpuUs[s]/1000.f);
-					Line(aStatus,11.f);
-				}
-				if(s && Online)
-				{
-					if(s==1)
-					{
-						if(Client()->DummyConnected() && SingleButton(44+s*3,Tr("Disconnect","Отключить")))Client()->DummyDisconnect(nullptr);
-						else if(!Open && Client()->DummyAllowed() && SingleButton(44+s*3,Tr("Connect","Подключить")))Client()->DummyConnect();
-					}
-					else if(Open || (Client()->DummyAllowed() && !Client()->IsSixup()))
-					{
-						if(SingleButton(44+s*3,Open?(Ready?Tr("Disconnect","Отключить"):Tr("Cancel connection","Отменить подключение")):Tr("Connect","Подключить")))
-						{
-							char aCmd[48];str_format(aCmd,sizeof(aCmd),"legion_%s %d",Open?"disconnect":"connect",s);
-							Console()->ExecuteLine(aCmd,IConsole::CLIENT_ID_UNSPECIFIED);
-						}
-					}
-				}
-				if(Ready && SingleButton(45+s*3,Tr("Select character","Выбрать персонажа"),Selected==s))GameClient()->LegionSelect(s);
-				DrawOption(apMode[s]);DrawOption(apRescue[s]);DrawOption(apFollow[s]);DrawOption(apDistance[s]);
+				aOpen[s]=s==0?Online:s==1?Client()->DummyConnected()||Client()->DummyConnecting():Client()->LegionOpen(s);
+				aLocal[s]=s<2?GameClient()->m_aLocalIds[s]:Client()->LegionId(s);
+				aReady[s]=aOpen[s] && aLocal[s]>=0 && aLocal[s]<MAX_CLIENTS && (s!=1 || Client()->DummyConnected());
+				Connected+=aReady[s];Active+=aReady[s] && *apMode[s]!=0;
+				if(s>0 && !aOpen[s] && Free<0 && (s==1 || !Client()->IsSixup()))Free=s;
 			}
-			DrawOption(&g_Config.m_ClAvoidFormationSpacing);
-			Line(GameClient()->m_Controls.m_AiBudget.Line());
-		}
-		if(Page==7&&!s_aSearch[0])
-		{
-			Heading(Tr("Allies / exact names","Союзники / точные имена"));
-			Line(Tr("Comma-separated, session only. Names are not authenticated.","Через запятую, только сессия. Имена не удостоверяют личность."));
-			CUIRect R;if(Row(32.f,R))Ui()->DoEditBox(&s_Whitelist,&R,13.f);
+			auto Connect=[&](int s)
+			{
+				if(!Online || !Client()->DummyAllowed() || s<1 || s>=5 || aOpen[s] || (s>=2 && Client()->IsSixup()))return;
+				if(s==1)Client()->DummyConnect();
+				else{char aCmd[48];str_format(aCmd,sizeof(aCmd),"legion_connect %d",s);Console()->ExecuteLine(aCmd,IConsole::CLIENT_ID_UNSPECIFIED);}
+				s_SquadSlot=s;s_DisconnectConfirm=-1;
+				Notice(Tr("Connection requested; check slot status","Подключение запрошено; проверьте статус слота"));
+			};
+			char aSummary[100];str_format(aSummary,sizeof(aSummary),"%s %d/5   |   AI %d",Tr("Connected","Подключено"),Connected,Active);
+			Heading(aSummary);
+			CUIRect R,L,Right;
+			if(Row(34.f,R))
+			{
+				R.VSplitMid(&L,&Right,5.f);
+				if(Button(&s_aId[35],L,Tr("STOP ALL AI","СТОП ВСЕ ИИ"),Active>0))GameClient()->LegionStop();
+				if(Online && Free>=1 && Client()->DummyAllowed())
+				{
+					if(Button(&s_aId[36],Right,Tr("+ Add dummy","+ Добавить dummy")))Connect(Free);
+				}
+				else Label(Right,Tr("No available slot","Нет доступного слота"),11.f,TEXTALIGN_MC,Muted);
+			}
+			Line(Tr("Tap a row to edit; Play switches the active character.","Строка — настройки; Играть — переключение персонажа."),11.f);
+			for(int s=0;s<5;++s)
+			{
+				if(!Row(39.f,R))continue;
+				Paint(R);R.Margin(3.f,&R);
+				CUIRect Edit,Play,Top,Bottom;
+				R.VSplitRight(std::min(69.f,R.w*0.30f),&Edit,&Play);
+				Edit.HSplitTop(17.f,&Top,&Bottom);
+				const int Id=aLocal[s];
+				char aName[128],aState[128];
+				const char *pName=aReady[s] && GameClient()->m_aClients[Id].m_Active?GameClient()->m_aClients[Id].m_aName:"";
+				str_format(aName,sizeof(aName),"%s %d%s%s%s",s?"Dummy":"Main",s,pName[0]?" / ":"",pName,aReady[s]&&Selected==s?" *":"");
+				const char *pMode=s?aDummy[std::clamp(*apMode[s],0,3)]:aMain[std::clamp(*apMode[s],0,2)];
+				str_format(aState,sizeof(aState),"%s | %s",aReady[s]?Tr("Online","В сети"):aOpen[s]?Tr("Connecting","Подключение"):Tr("Offline","Не в сети"),pMode);
+				if(s_SquadSlot==s)Edit.Draw(ColorRGBA(Accent.r,Accent.g,Accent.b,0.30f),IGraphics::CORNER_ALL,5.f);
+				Label(Top,aName,12.f,TEXTALIGN_ML,White);Label(Bottom,aState,10.f,TEXTALIGN_ML,Muted);
+				if(Ui()->DoButtonLogic(&s_aSquadEdit[s],s_SquadSlot==s,&Edit,BUTTONFLAG_LEFT)){s_SquadSlot=s;s_DisconnectConfirm=-1;}
+				if(aReady[s])
+				{
+					if(Button(&s_aSquadPlay[s],Play,Selected==s?Tr("Active","Активен"):Tr("Play","Играть"),Selected==s))
+					{
+						if(GameClient()->LegionSelect(s)){s_SquadSlot=s;s_DisconnectConfirm=-1;}
+						else Notice(Tr("Character unavailable","Персонаж недоступен"));
+					}
+				}
+				else Label(Play,"--",12.f,TEXTALIGN_MC,Muted);
+			}
+			const int s=std::clamp(s_SquadSlot,0,4),Id=aLocal[s];
+			char aLabel[192],aStatus[192];
+			str_format(aLabel,sizeof(aLabel),"%s %d / %s",s?"Dummy":"Main",s,Tr("Settings","Настройки"));
+			Heading(aLabel);
+			if(aReady[s] && GameClient()->m_aClients[Id].m_Active)
+			{
+				const auto &Tee=GameClient()->m_aClients[Id];
+				str_format(aLabel,sizeof(aLabel),"#%d  %s  |  skin: %s",Id,Tee.m_aName,Tee.m_aSkinName);Line(aLabel,12.f,White);
+				const auto *pChar=GameClient()->m_PredictedWorld.GetCharacterById(Id);
+				const auto &AI=s==0?GameClient()->m_MainAI:s==1?GameClient()->m_DummyAI:GameClient()->m_aExtraAI[s-2];
+				const char *pFreeze=!pChar?"No character":pChar->Core()->m_DeepFrozen?"Deep freeze":pChar->Core()->m_LiveFrozen?"Live freeze":pChar->m_FreezeTime>0?"Frozen":"Unfrozen";
+				str_format(aStatus,sizeof(aStatus),"%s | %s | AI %.2f ms",pFreeze,AI.Status(),GameClient()->m_aLegionCpuUs[s]/1000.f);
+				Line(aStatus,11.f);
+			}
+			// Direct mode selection, not a cycle through unwanted modes.
+			const int Count=s?4:3;
+			if(Row(34.f,R))
+			{
+				const float W=R.w/Count;
+				for(int v=0;v<Count;++v)
+				{
+					CUIRect Cell={R.x+v*W,R.y,W-3.f,R.h};
+					const char *pMode=s?aDummy[v]:aMain[v];
+					if(v==0)pMode=Tr("Off","Выкл");
+					if(Button(&s_aSquadMode[s][v],Cell,pMode,*apMode[s]==v))*apMode[s]=v;
+				}
+			}
+			DrawOption(apRescue[s]);DrawOption(apFollow[s]);DrawOption(apDistance[s]);
+			if(s>0 && Online)
+			{
+				if(!aOpen[s] && Client()->DummyAllowed() && (s==1 || !Client()->IsSixup()))
+				{
+					if(SingleButton(99,Tr("Connect this dummy","Подключить этого dummy")))Connect(s);
+				}
+				else if(aOpen[s] && (s>=2 || Client()->DummyConnected()))
+				{
+					if(SingleButton(100,s_DisconnectConfirm==s?Tr("Confirm disconnect","Подтвердить отключение"):Tr("Disconnect / cancel connection","Отключить / отменить подключение")))
+					{
+						if(s_DisconnectConfirm==s)
+						{
+							if(s==1)Client()->DummyDisconnect(nullptr);
+							else{char aCmd[48];str_format(aCmd,sizeof(aCmd),"legion_disconnect %d",s);Console()->ExecuteLine(aCmd,IConsole::CLIENT_ID_UNSPECIFIED);}
+							s_DisconnectConfirm=-1;
+						}
+						else s_DisconnectConfirm=s;
+					}
+					if(s_DisconnectConfirm==s && SingleButton(101,Tr("Cancel","Отмена")))s_DisconnectConfirm=-1;
+				}
+			}
+			if(SingleButton(102,s_SquadTuning?Tr("Hide shared tuning","Скрыть общие настройки"):Tr("Shared AI tuning","Общие настройки ИИ"),s_SquadTuning))s_SquadTuning=!s_SquadTuning;
+			if(s_SquadTuning)
+			{
+				for(int *p:{&g_Config.m_ClAvoidDummyPower,&g_Config.m_ClAvoidDummyAggression,&g_Config.m_ClAvoidDummyRange,&g_Config.m_ClAvoidDummyHorizon,&g_Config.m_ClAvoidDummyCombatHorizon,&g_Config.m_ClAvoidDummyBudget,&g_Config.m_ClAvoidFormationSpacing,&g_Config.m_ClAvoidDummyAutoRescue,&g_Config.m_ClAvoidDummyPredictRescue})DrawOption(p);
+				Line(GameClient()->m_Controls.m_AiBudget.Line());
+			}
+			if(SingleButton(103,s_SquadAllies?Tr("Hide whitelist","Скрыть союзников"):Tr("Shared whitelist","Общий список союзников"),s_SquadAllies))s_SquadAllies=!s_SquadAllies;
+			if(s_SquadAllies)
+			{
+				Line(Tr("Exact names, comma-separated; session only.","Точные имена через запятую; только сессия."));
+				if(Row(32.f,R))Ui()->DoEditBox(&s_Whitelist,&R,13.f);
+			}
+			Line(Tr("Extra slots require an authorized 0.6 server.","Дополнительные слоты требуют разрешённый сервер 0.6."),10.f);
 		}
 		bool Found=false;
 		for(int Section=0;Section<2;++Section)
@@ -549,17 +619,21 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 				if(!Matches(S))continue;
 				const bool Mode=S.m_pValue==&g_Config.m_ClAvoidMode||S.m_pValue==&g_Config.m_ClAvoidDummyMode||S.m_pValue==&g_Config.m_ClAvoidDummyPower||S.m_pValue==&g_Config.m_ClAvoidMainMode||str_startswith(S.m_Command,"cl_legion_mode_");
 				if((S.m_Max>1&&!Mode?1:0)!=Section)continue;
-				const bool Quick=Page==0&&(S.m_pValue==&g_Config.m_ClAvoidAutoHammer||S.m_pValue==&g_Config.m_ClAvoidHookAim||S.m_pValue==&g_Config.m_ClAvoidAirHold||S.m_pValue==&g_Config.m_ClAvoidDummyMode);
-				if(s_aSearch[0]||(Page==0&&s_FavoritesOnly?IsFavorite(i):(Page!=12&&S.m_Page==Page)||Quick))
+				if(s_aSearch[0]||(Page==0&&s_FavoritesOnly?IsFavorite(i):Page!=12&&S.m_Page==Page))
 				{
 					if(!HeaderDrawn){Heading(Section?Tr("Fine tuning","Точная настройка"):Tr("Core controls","Основные функции"));HeaderDrawn=true;}
 					RenderSetting(i);Found=true;
 				}
 			}
 		}
-		if(!Found)Line(Tr("No matching settings","Нет подходящих настроек"));
+		if(!Found && (Page!=12 || s_aSearch[0]))Line(Tr("No matching settings","Нет подходящих настроек"));
 		if(Page==11&&!s_aSearch[0])
 		{
+			Heading(Tr("Performance","Производительность"));
+			char aPerf[120];str_format(aPerf,sizeof(aPerf),"%.0f FPS",1.f/std::max(Frame,0.001f));Line(aPerf);
+			Line(GameClient()->m_Controls.m_AiBudget.Line());
+			Line(GameClient()->m_Controls.m_Avoid.Performance());
+			if(SingleButton(104,Tr("Expert settings","Расширенные настройки")))ChangePage(1);
 			Heading(Tr("Interface","Интерфейс"));
 			char aAccentName[64];str_format(aAccentName,sizeof(aAccentName),"%s: %s",Tr("Accent","Цвет"),aAccents[std::clamp(g_Config.m_ClObsidianAccent,0,3)]);
 			if(SingleButton(14,aAccentName,true))g_Config.m_ClObsidianAccent=(g_Config.m_ClObsidianAccent+1)%4;
