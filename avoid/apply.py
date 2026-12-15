@@ -60,6 +60,8 @@ try:
     hook_aim.install(replace)
     dummy_ai.install(replace)
     air_hold.install(replace)
+    import obsidian
+    obsidian.install_controls(replace, changes, get)
     tp='data/touch_controls.json'; touch=json.loads(get(tp)); touch['touch-buttons'].append({'x':600000,'y':16667,'w':125000,'h':100000,'shape':'rect','visibilities':['ingame'],'behavior':{'type':'bind','label':'Avoid','label-type':'plain','command':'toggle cl_avoid 0 1'}});touch['touch-buttons'].append({'x':600000,'y':133333,'w':125000,'h':100000,'shape':'rect','visibilities':['ingame'],'behavior':{'type':'bind','label':'HOLD','label-type':'plain','command':'toggle cl_avoid_air_hold 0 1'}});changes[tp]=json.dumps(touch,ensure_ascii=False,indent='\t')+'\n'
     for n in ('ai_budget.h','avoid.h','avoid_search.h','hammer.h','hammer_logic.h','hook_aim.h','hook_aim_logic.h','dummy_ai.h','dummy_logic.h','air_hold.h'):
         p='src/game/client/avoid/'+n
