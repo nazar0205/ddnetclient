@@ -66,14 +66,15 @@ class CDummyAI
 				expected+=paths[i].probability*scores[i];
 				worst=std::min(worst,scores[i]);
 			}
-			return expected*0.65f+worst*0.35f;
+			const float downside=std::clamp(0.65f*(1.f-paths[0].probability),0.12f,0.42f);
+			return expected*(1.f-downside)+worst*downside;
 		}
 	};
 	struct Profile
 	{
 		float direction=0.f,jump=0.f,hook=0.f;
 		int tick=-1,lastJump=-1,jumpCount=0,previousMask=0;
-		float lastVy=0.f,turns=0.f,acceleration=0.f,lastVx=0.f;
+		float quiet=0.f,lastVy=0.f,turns=0.f,acceleration=0.f,lastVx=0.f;
 		int lastDir=0;
 		void Update(CCharacter &p,int now)
 		{
@@ -86,6 +87,8 @@ class CDummyAI
 				const float change=(p.Core()->m_Vel.x-lastVx)/(now-tick);
 				acceleration=0.75f*acceleration+0.25f*std::clamp(change,-8.f,8.f);
 			}
+			const bool idle=!input.m_Direction && !input.m_Hook && length(p.Core()->m_Vel)<1.f;
+			quiet=idle?std::min(1.f,quiet+0.18f):quiet*0.55f;
 			lastVx=p.Core()->m_Vel.x;
 			lastDir=input.m_Direction;
 			direction=direction*0.9f+lastDir*0.1f;
@@ -105,7 +108,7 @@ class CDummyAI
 		{
 			// Relative likelihoods over the selected hypotheses, with a floor for unseen actions.
 			Forecast result;
-			result.Add(Observed,1.f+std::abs(direction));
+			result.Add(Observed,1.f+std::abs(direction)+quiet*2.f);
 			if(predict)
 			{
 				const float bias=std::clamp(direction+0.12f*acceleration,-1.f,1.f);
@@ -612,11 +615,13 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const bool counter=g_Config.m_ClAvoidDummyCounter && (!guardian || threatId>=0);
 			const Profile cold{};
 			const auto &profile=combatLearning?m_Profiles[targetId]:cold;
-			const Forecast forecast=profile.Predict(tick,predict,counter,!guardian && power>0 && !busy);
+			const Forecast forecast=profile.Predict(tick,predict,counter,!guardian && power>0 && !busy && profile.quiet<0.5f);
 			const bool uncertain=forecast.count>=3 && forecast.paths[0].probability<0.6f;
 			const auto seedDeadline=start+(deadline-start)*(uncertain?38:45)/100;
 			int horizon=dummy_ai::CombatHorizon(guardian?g_Config.m_ClAvoidDummyHorizon:g_Config.m_ClAvoidDummyCombatHorizon,power,busy,adaptive);
 			if(adaptive && !busy)horizon=std::min(horizon,frame>0.013f?32:24);
+			if(!guardian && adaptive && forecast.count>=3)
+				horizon=std::min(horizon,forecast.count==4?20:24);
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
@@ -672,7 +677,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int brake=self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0;
 			const float hookSpeed=std::max(1.f,(float)self.Core()->m_Tuning.m_HookFireSpeed);
 			vec2 lead=delta;
-			const bool moving=target && (length(target->Core()->m_Vel)>0.5f || target->Core()->m_HookState!=HOOK_IDLE);
+			const bool moving=target && (target->AvoidInput().m_Direction || length(target->Core()->m_Vel)>0.5f || target->Core()->m_HookState!=HOOK_IDLE);
 			if(target && moving && predict && !guardian && !nav)
 			{
 				const auto interceptDeadline=start+(deadline-start)/8;
@@ -756,6 +761,14 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					const bool behind=dot(push,delta)>0.f;
 					if(behind)
 					{
+						if(g_Config.m_ClAvoidDummyCombo && toward)
+						{
+							// Pursue to contact, then release the hook and brake before the strip.
+							const float closing=std::max(5.f,10.f-toward*target->Core()->m_Vel.x);
+							const int contact=std::clamp(int((gap-42.f)/closing)+1,1,shortH-1);
+							add({toward,0,0,true,delta},4,{-toward,0,0,true,delta},contact);
+							add({toward,0,0,true,delta},4,{0,0,0,true,delta},contact);
+						}
 						add({toward,0,0,true,delta},2);
 						add({0,0,0,true,delta},2);
 						if(g_Config.m_ClAvoidDummyCombo)
@@ -873,7 +886,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int seedLimit=power==0?8:adaptive && busy?10:power==1?16:24;
 			auto preference=[&](int index,int kind){
 				const float learned=combatLearning?m_Learned[targetId][kind]:0.f;
-				const float stability=index==continuation && !danger && !rescue?4.f:0.f;
+				const float stability=index==continuation && !danger && !rescue?1.5f:0.f;
 				const float retry=stalled && kind==m_ObservedKind?12.f:0.f;
 				return learned+stability-retry;
 			};
