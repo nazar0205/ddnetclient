@@ -537,7 +537,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 			if(p.drop < 2) flicker += o.stability;
 		}
 		// Favor a continuous line over an equivalent release/recast. Never delay escape.
-		if(o.lock && o.stability && survives && !o.emergency && !o.combo && !o.swing && !o.lifting)
+		if(o.lock && !o.hold && !o.dragging && !o.strike && !o.bounce && !o.opposed && o.stability && survives && !o.emergency && !o.combo && !o.swing && !o.lifting)
 		{
 			bool held=o.attached;
 			int transitions=0;
