@@ -422,7 +422,7 @@ static void TimerBench()
 
 template<class Bot> static void MovingBench(const char *version)
 {
-	for(int style=0;style<3;++style)
+	for(int style=0;style<6;++style)
 	{
 		int frozen=0,inside=0,unsafe=0;
 		for(int trial=0;trial<40;++trial)
@@ -442,9 +442,9 @@ template<class Bot> static void MovingBench(const char *version)
 			{
 				input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
 				auto opponent=f.manual;
-				opponent.m_Direction=style==0 && (tick/10)%2?1:-1;
-				opponent.m_Jump=style==1 && tick%16==3;
-				opponent.m_Hook=style==2 && tick%18<14;
+				opponent.m_Direction=style>=4?0:(style==0 && (tick/10)%2?1:-1);
+				opponent.m_Jump=(style==1 || style==4) && tick%16==3;
+				opponent.m_Hook=(style==2 || style==5) && tick%18<14;
 				opponent.m_TargetX=-280;
 				opponent.m_TargetY=-240;
 				self->OnDirectInput(&input);
@@ -560,6 +560,49 @@ static void BotBench(const char *version)
 	}
 	report("hold");
 	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
+}
+
+static void CheckSharedBudget()
+{
+	AvoidFixture f(16);
+	f.Row(7,TILE_SOLID);
+	f.hammer=true;
+	f.Spawn(1,480,561,0,0);
+	f.Spawn(2,560,561,0,0);
+	f.Column(22,TILE_FREEZE);
+	CAiBudget budget;
+	CAvoid avoid;
+	CAirHold hold;
+	CDummyAI bot;
+	std::array<bool,MAX_CLIENTS> allies{};
+	CNetObj_PlayerInput dummy{};
+	g_Config.m_ClAvoid=1;
+	g_Config.m_ClAvoidMode=3;
+	g_Config.m_ClAvoidDummyMode=dummy_ai::Aggressive;
+	g_Config.m_ClAvoidAirHold=1;
+	for(float frame:{0.008f,0.016f,0.025f})
+	{
+		int peak=0,over=0,held=0;
+		for(int tick=0;tick<80;++tick)
+		{
+			++f.w.m_GameTick;
+			auto input=f.manual;
+			budget.Begin(f.w.GameTick(),frame);
+			const int cap=budget.Remaining();
+			const auto start=std::chrono::steady_clock::now();
+			const bool applied=avoid.Override(f.w,0,input,0,frame,false,&budget);
+			const int afterAvoid=budget.Remaining();
+			held+=hold.Apply(f.w,0,input,true,!applied,0,&budget,frame);
+			const int afterHold=budget.Remaining();
+			dummy=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,dummy,frame,&budget);
+			Require(cap>=afterAvoid && afterAvoid>=afterHold && afterHold>=budget.Remaining(),"shared tick charge order");
+			const int elapsed=(int)std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now()-start).count();
+			peak=std::max(peak,elapsed);
+			over+=elapsed>cap+100;
+		}
+		Require(held>0,"shared hold active");
+		std::printf("SHARED frame_ms=%.1f peak_us=%d over100us=%d/80 hold=%d %s\n",frame*1000,peak,over,held,budget.Line());
+	}
 }
 
 int AvoidBench()
@@ -822,5 +865,6 @@ int AvoidBench()
 	TimerBench();
 	MovingBench<CDummyAI47>("47");
 	MovingBench<CDummyAI>("current");
+	CheckSharedBudget();
 	return 0;
 }

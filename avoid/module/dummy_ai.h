@@ -238,6 +238,9 @@ class CDummyAI
 		const auto delta=self.GetPos()-target.GetPos();
 		const int toward=delta.x>=0?1:-1;
 		in.m_Direction=reaction==Counter?toward:-toward;
+		// Keep lateral motion independent of jumps and terrain hooks.
+		if(reaction==DoubleJump || reaction==Anchor)
+			in.m_Direction=target.AvoidInput().m_Direction;
 		if(reaction==RunLeft)in.m_Direction=-1;
 		if(reaction==RunRight)in.m_Direction=1;
 		if(reaction==Resist)in.m_Direction=target.Core()->m_Vel.x>0?-1:1;
@@ -596,12 +599,21 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const Action stop{0,0,0,false,lead};
 			add(stop,0);
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
-				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED))
+				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED ||
+				(combatLearning && m_Profiles[targetId].lastJump>=0 && tick-m_Profiles[targetId].lastJump<18)))
 			{
 				const float flight=std::clamp(length(lead)/hookSpeed,1.f,8.f);
 				vec2 intercept=lead;
 				intercept.y+=0.5f*(float)target->Core()->m_Tuning.m_Gravity*flight*flight;
 				add({toward,1,1,true,intercept},1);
+				if(g_Config.m_ClAvoidDummyCombo)
+				{
+					// Test a delayed jump on crossing trajectories as well as immediate pursuit.
+					const int delay=std::clamp(int(gap/(6.f+std::abs(target->Core()->m_Vel.x))),1,6);
+					add({toward,0,0,true,delta},4,{toward,1,0,true,delta},delay);
+					add({0,1,0,true,delta},4,{toward,0,0,true,delta},2);
+					add({brake,0,1,false,intercept},4,{toward,1,0,true,delta},2);
+				}
 				if(g_Config.m_ClAvoidDummyCombo)
 					add({toward,0,0,false,delta},4,{toward,1,1,true,intercept},2);
 			}
@@ -865,7 +877,7 @@ public:
 		if(m_ObserveId==id)m_ObserveId=m_ObserveTick=-1;
 		if(m_RescueId==id)m_RescueId=m_SafeSince=-1;
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
-		if(m_Owner==id)m_TrailSize=0;
+		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
