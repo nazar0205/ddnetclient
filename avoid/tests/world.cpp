@@ -585,7 +585,7 @@ static void MovingFailureDiagnostics()
 						trace.push_back({tick,self->GetPos(),self->Core()->m_Vel,target->GetPos(),target->Core()->m_Vel,
 							input,opponent,hit,self->Core()->HookedPlayer(),target->Core()->HookedPlayer(),
 							self->m_FreezeTime,target->m_FreezeTime,inFreeze,bot.VerifiedBranches(),bot.Status()});
-					if(tick==59 || st.ownFrozen)at60=st;
+					if(tick==59 || (st.ownFrozen && tick<59))at60=st;
 					if(st.ownFrozen)break;
 				}
 				const bool ok60=!at60.ownFrozen && at60.finalFrozen;
