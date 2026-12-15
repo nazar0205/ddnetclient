@@ -544,6 +544,26 @@ struct FreezeStats
 	}
 };
 
+static void CheckFreezeLayers()
+{
+	for(int tile:{TILE_FREEZE,TILE_DFREEZE,TILE_LFREEZE})
+		for(int layer=0;layer<2;++layer)
+		{
+			AvoidFixture f(16);
+			f.Spawn(1,440,561,0,0);
+			auto *p=f.Spawn(2,592,561,0,0);
+			f.w.m_AvoidTargetId=2;
+			for(int y=1;y<18;++y)(layer?f.front:f.tiles)[y*AvoidFixture::W+18].m_Index=tile;
+			for(int i=0;i<3;++i){++f.w.m_GameTick;f.w.Tick();}
+			const int kind=tile==TILE_FREEZE?dummy_ai::Normal:tile==TILE_DFREEZE?dummy_ai::Deep:dummy_ai::Live;
+			const auto sample=dummy_ai::SampleFreeze(f.map,*p);
+			Require((sample.state & kind) && sample.zone==kind,"freeze type from DDNet tile");
+			FreezeStats stats;
+			Require(stats.Verify(f.w,2,f.manual),"sustained freeze on game and front layers");
+		}
+	std::puts("PASS three freeze types on both layers, 180 physics ticks each");
+}
+
 static void TimerBench()
 {
 	FreezeStats stats;
@@ -953,6 +973,7 @@ int AvoidBench()
 	CheckDummyAI();
 	CheckLegionDual();
 	CheckLegionGroup();
+	CheckFreezeLayers();
 	AvoidFixture(16).VerifyInput();
 	AvoidFixture(16).VerifyDefense();
 	{

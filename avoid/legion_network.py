@@ -70,6 +70,7 @@ void CClient::LegionConnect(int Slot)
 	m_aPeers[Slot].m_Open=true;
 	m_aPeers[Slot].m_Start=GlobalTime();
 	for(auto &Input:m_aInputs[Slot])Input.m_Tick=-1;
+	m_aInputtimeMarginGraphs[Slot].Init(-150.f,150.f);
 	m_aGametimeMarginGraphs[Slot].Init(-150.f,150.f);
 	m_aNetClient[Slot].Connect(m_aNetClient[CONN_MAIN].ServerAddress(),1);
 }
@@ -204,3 +205,6 @@ int *CClient::LegionInput(int Tick,int d) const
 			else
 				'''+anchor+'''
 		}''')
+    for graph in ('m_aInputtimeMarginGraphs','m_aGametimeMarginGraphs'):
+        replace(c,graph+'{{128, 2, true}, {128, 2, true}}',
+                graph+'{'+', '.join(['{128, 2, true}']*5)+'}')
