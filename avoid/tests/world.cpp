@@ -397,6 +397,11 @@ static void CheckLegionGroup()
 
 static void CheckLegionDual()
 {
+	for(int v=-1;v<=dummy_ai::Slots;++v)for(int b=-1;b<=dummy_ai::Slots;++b)
+	{
+		Require(dummy_ai::ManualSelected(v,b,dummy_ai::Off,false,false)==(v>=2&&v<dummy_ai::Slots&&v==b),"manual slot isolation");
+		Require(!dummy_ai::ManualSelected(v,b,dummy_ai::Hybrid,false,false) && !dummy_ai::ManualSelected(v,b,dummy_ai::Off,true,false) && !dummy_ai::ManualSelected(v,b,dummy_ai::Off,false,true),"manual ownership and pending release gate");
+	}
 	Require(dummy_ai::MainMode(0)==dummy_ai::Off && dummy_ai::MainMode(1)==dummy_ai::Aggressive &&
 		dummy_ai::MainMode(2)==dummy_ai::Hybrid && dummy_ai::MainMode(3)==dummy_ai::Off,"main mode mapping");
 	for(int selected=0;selected<2;++selected)

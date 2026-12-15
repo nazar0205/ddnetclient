@@ -133,6 +133,23 @@ def bind_rows(options,label):
     for title,n,value in rows:
         assert data[n][0]==0 and value<=data[n][1]
     return rows
+def legion_options():
+    for slot in range(5):
+        yield (slot,'Rescue','rescue',1,0,1,'Allow rescue assignment to this AI.','Разрешить назначение задач спасения этому ИИ.')
+        if slot>=2:
+            yield (slot,'Mode','mode',0,0,3,'Off / Aggressive / Guardian / Hybrid. Off is manual when selected.','Off / Aggressive / Guardian / Hybrid. Off — ручное управление при выборе.')
+            yield (slot,'Follow','follow',0,0,1,'Return to main when idle or outside escort range.','Возвращаться к основному при отсутствии задачи или превышении дистанции.')
+            yield (slot,'Distance','distance',300,100,700,'Desired escort distance in map units.','Дистанция сопровождения в единицах карты.')
+
+def legion_commands():
+    for slot in range(5):
+        yield (f'Select slot {slot}',f'legion_select {slot}')
+    yield ('Connect dummy 1','dummy_connect')
+    yield ('Disconnect dummy 1','dummy_disconnect')
+    for slot in range(2,5):
+        yield (f'Connect dummy {slot}',f'legion_connect {slot}')
+        yield (f'Disconnect dummy {slot}',f'legion_disconnect {slot}')
+
 def install_menu(replace,changes,mc,options,label):
     assert set(DETAIL)=={n for n,*_ in options}, (set(DETAIL)^{n for n,*_ in options})
     assert len({command(n,label) for n,*_ in options})==len(options)
@@ -158,11 +175,19 @@ def install_menu(replace,changes,mc,options,label):
         en,ru=DETAIL[n]
         title='Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
         rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain') else 'true'])+'}')
+    for slot,key,cmd,d,lo,hi,en,ru in legion_options():
+        rows.append('{'+', '.join([q(f'Slot {slot} {key}'),q(f'cl_legion_{cmd}_{slot}'),q(en),q(ru),f'&g_Config.m_ClLegion{key}{slot}',str(d),str(lo),str(hi),'12','false'])+'}')
     binds=[]
     for title,n,value in bind_rows(options,label):
         binds.append('{'+', '.join([q(title),q('toggle '+command(n,label)+' 0 '+str(value)),'&g_Config.m_ClAvoid'+n,str(value)])+'}')
     binds.insert(5,'{"Dummy cycle", "avoid_dummy_cycle", &g_Config.m_ClAvoidDummyMode, -1}')
     binds.insert(6,'{"Legion STOP", "legion_stop", &g_Config.m_ClAvoidMainMode, -2}')
+    for slot,key,cmd,d,lo,hi,en,ru in legion_options():
+        for value in (range(1,hi+1) if key=='Mode' else [1] if hi==1 else []):
+            suffix=['Off','Aggressive','Guardian','Hybrid'][value] if key=='Mode' else key
+            binds.append('{'+', '.join([q(f'Slot {slot} {suffix}'),q(f'toggle cl_legion_{cmd}_{slot} 0 {value}'),f'&g_Config.m_ClLegion{key}{slot}',str(value)])+'}')
+    for title,cmd in legion_commands():
+        binds.append('{'+', '.join([q(title),q(cmd),'nullptr','-3'])+'}')
     template=Path(__file__).with_name('obsidian_menu.inc').read_text(encoding='utf-8')
     build=os.environ.get('GITHUB_RUN_NUMBER','local')
     if not build.isdigit(): build='local'
@@ -200,6 +225,14 @@ def install_controls(replace,changes,get):
     exact.append('avoid_dummy_cycle')
     exact.append('legion_stop')
     cases.append('\tif(m_Command == "legion_stop")return g_Config.m_ClAvoidMainMode!=0 || g_Config.m_ClAvoidDummyMode!=0 || g_Config.m_ClLegionMode2 || g_Config.m_ClLegionMode3 || g_Config.m_ClLegionMode4;')
+    for slot,key,cmd,d,lo,hi,en,ru in legion_options():
+        for value in (range(1,hi+1) if key=='Mode' else [1] if hi==1 else []):
+            command=f'toggle cl_legion_{cmd}_{slot} 0 {value}'
+            exact.append(command)
+            cases.append(f'\tif(m_Command == "{command}")return g_Config.m_ClLegion{key}{slot}=={value};')
+    for title,cmd in legion_commands():
+        exact.append(cmd)
+        cases.append(f'\tif(m_Command == "{cmd}")return 0;')
     # Keyboard repeat is blocked only for these exact single commands; custom chains are untouched.
     bp='src/game/client/components/binds.cpp'
     anchor='\t\t\t\tconst std::string BindCopy = m_aapKeyBindings[ActiveBind->m_ModifierMask][ActiveBind->m_Key];\n\t\t\t\tConsole()->ExecuteLineStroked(true, BindCopy.c_str(), IConsole::CLIENT_ID_UNSPECIFIED);'

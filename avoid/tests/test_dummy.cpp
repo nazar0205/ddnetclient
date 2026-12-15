@@ -4,6 +4,9 @@
 int main()
 {
 	using namespace dummy_ai;
+	for(int view=-1;view<=Slots;++view)for(int initialized=-1;initialized<=Slots;++initialized)
+		for(int mode=Off;mode<=Hybrid;++mode)for(bool owned:{false,true})for(bool release:{false,true})
+			assert(ManualSelected(view,initialized,mode,owned,release)==(view>=2&&view<Slots&&view==initialized&&mode==Off&&!owned&&!release));
 	for(int n=2;n<=Slots;++n)
 	{
 		std::array<std::array<float,6>,Slots> cost;
