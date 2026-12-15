@@ -3,8 +3,8 @@
 #include <game/client/avoid/hook_aim.h>
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
-#include <game/client/avoid/dummy_ai_46.h>
-#include <game/client/avoid/air_hold_46.h>
+#include <game/client/avoid/dummy_ai_47.h>
+#include <game/client/avoid/air_hold_47.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
 #include <cstdlib>
@@ -18,6 +18,21 @@ static void Require(bool ok, const char *what)
 class AvoidFixture
 {
 public:
+	void VerifyInput()
+	{
+		CDummyAI bot;
+		auto *self=Spawn(1,480,561,0,0);
+		auto *target=Spawn(2,580,561,8,0);
+		Column(20,TILE_FREEZE);
+		CDummyAI::Action action{1,0,1,true,vec2(100,0)};
+		auto actual=bot.Input(w,*self,target,action,0,false,0);
+		bot.m_Sim.CopyWorldAvoid(&w);
+		auto trial=bot.Input(bot.m_Sim,*bot.m_Sim.GetCharacterById(1),bot.m_Sim.GetCharacterById(2),action,0,false,0);
+		Require(!actual.m_Hook && !trial.m_Hook && actual.m_Direction==trial.m_Direction &&
+			actual.m_Fire==trial.m_Fire && actual.m_TargetX==trial.m_TargetX && actual.m_TargetY==trial.m_TargetY,
+			"first-tick hook release parity");
+		std::puts("PASS first-tick hook release parity");
+	}
 	static constexpr int W = 32, H = 22;
 	CTile tiles[W*H]{}, front[W*H]{};
 	CSpeedupTile speed[W*H]{};
@@ -315,6 +330,24 @@ static void CheckDummyAI()
 	auto again=bot.Step(f.w,1,0,dummy_ai::Aggressive,allowed,out,0.016f);
 	Require(again.m_Fire==out.m_Fire,"combat same tick fire stable");
 	Require(other->GetPos()==before,"combat trials leave real target unchanged");
+	bot.Identity(2,"Test");
+	auto core=other->GetCore();
+	core.m_TriggeredEvents=COREEVENT_AIR_JUMP;
+	other->SetCore(core);
+	++f.w.m_GameTick;
+	g_Config.m_ClAvoidDummyLearning=1;
+	CAiBudget shared;
+	bot.Step(f.w,1,0,dummy_ai::Aggressive,allowed,previous,0.016f,&shared);
+	Require(bot.LastJump(2)==f.w.GameTick(),"physics jump without input");
+	Require(shared.Remaining()<3400,"dummy charged");
+	const int left=shared.Remaining();
+	shared.Begin(f.w.GameTick(),0.016f);
+	Require(shared.Remaining()==left,"same tick budget");
+	shared.Begin(f.w.GameTick()+1,0.022f);
+	Require(shared.Remaining()==2300,"busy frame reset");
+	bot.Identity(2,"New");
+	Require(bot.LastJump(2)==-1,"slot replacement reset");
+	std::puts("PASS physics jump, slot reset and shared accounting");
 	bot.Reset();
 	std::puts("PASS combat input, same-tick counter and detached simulation");
 	std::puts("PASS dummy target selection and guardian authorization");
@@ -387,7 +420,7 @@ static void TimerBench()
 	Require(active>=70 && returned>=60 && persistent>=50 && !unsafe,"timer return regression");
 }
 
-static void MovingBench()
+template<class Bot> static void MovingBench(const char *version)
 {
 	for(int style=0;style<3;++style)
 	{
@@ -402,7 +435,7 @@ static void MovingBench()
 			f.w.m_AvoidTargetId=2;
 			f.w.m_LocalClientId=1;
 			self->m_IsLocal=true;
-			CDummyAI bot;
+			Bot bot;
 			std::array<bool,MAX_CLIENTS> allies{};
 			CNetObj_PlayerInput input{};
 			for(int tick=0;tick<60;++tick)
@@ -429,7 +462,7 @@ static void MovingBench()
 				inside+=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
 			}
 		}
-		std::printf("BOT moving style=%d frozen=%d/40 inside=%d unsafe=%d\n",style,frozen,inside,unsafe);
+		std::printf("BOT moving %s style=%d frozen=%d/40 inside=%d unsafe=%d\n",version,style,frozen,inside,unsafe);
 	}
 }
 
@@ -538,6 +571,7 @@ int AvoidBench()
 	CheckHammer();
 	CheckHookAim();
 	CheckDummyAI();
+	AvoidFixture(16).VerifyInput();
 	{
 		AvoidFixture f(16);
 		CAirHold hold;
@@ -783,9 +817,10 @@ int AvoidBench()
 		if(variant == 2) Require(saves >= 51 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
 	}
 	g_Config.m_ClAvoidDummyAdaptive=1;
-	BotBench<CDummyAI46,CAirHold46>("46");
+	BotBench<CDummyAI47,CAirHold47>("47");
 	BotBench<CDummyAI,CAirHold>("current");
 	TimerBench();
-	MovingBench();
+	MovingBench<CDummyAI47>("47");
+	MovingBench<CDummyAI>("current");
 	return 0;
 }

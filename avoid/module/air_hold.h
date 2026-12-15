@@ -1,5 +1,6 @@
 #pragma once
 #include "avoid_search.h"
+#include "ai_budget.h"
 #include <array>
 #include <chrono>
 #include <engine/shared/config.h>
@@ -130,9 +131,10 @@ public:
 	vec2 Goal()const{return m_Goal;}
 	bool Active()const{return m_Active;}
 	bool Climbing()const{return m_ClimbDir!=0;}
-	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,bool eligible,int manualDir=0)
+	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,bool eligible,int manualDir=0,CAiBudget *budget=nullptr,float frame=0.016f)
 	{
 		if(!enabled){if(m_Active)Reset();return false;}
+		CAiBudget::Scope charge(budget,CAiBudget::Hold,world.GameTick(),frame);
 		auto *p=world.GetCharacterById(id);
 		if(!p || !world.Collision() || Unsafe(*p)){Reset();return false;}
 		const auto *k=p->Core();
@@ -181,7 +183,7 @@ public:
 		}
 		if(std::abs(pos.y-m_Goal.y)>384.f)
 		{m_Status="HOLD: height out of reach";return false;}
-		const auto deadline=Clock::now()+std::chrono::microseconds(m_ClimbDir?2200:1500);
+		const auto deadline=std::min(charge.Deadline(),Clock::now()+std::chrono::microseconds(m_ClimbDir?2200:1500));
 		const float reach=std::clamp((float)world.GetTuning(p->GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const float error=m_Goal.x-pos.x;
 		const int steer=manualDir?manualDir:error-k->m_Vel.x*4.f>1.f?1:error-k->m_Vel.x*4.f<-1.f?-1:0;

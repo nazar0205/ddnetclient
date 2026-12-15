@@ -1,5 +1,6 @@
 #pragma once
 #include "avoid_search.h"
+#include "ai_budget.h"
 
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
@@ -480,8 +481,9 @@ public:
 		m_Perf[0] = 0;
 	}
 
-	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false)
+	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false, CAiBudget *budget = nullptr)
 	{
+		CAiBudget::Scope charge(budget, CAiBudget::Avoid, source.GameTick(), frame);
 		const auto start = Clock::now();
 		auto *local = source.GetCharacterById(id);
 		if(!g_Config.m_ClAvoid || !local || !source.Collision() || Hazard(*local))
@@ -582,7 +584,7 @@ public:
 		int us = std::min(g_Config.m_ClAvoidBudgetUs, times[o.mode]);
 		if(o.mode==3 && (g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidAirHold))
 			us=std::min(us,frame>0.0185f?1400:pressure?2600:1800);
-		ctx.deadline = start + std::chrono::microseconds(us);
+		ctx.deadline = std::min(charge.Deadline(), start + std::chrono::microseconds(us));
 		const int depth[] = {8, 14, 22, busy ? 10 : 16, g_Config.m_ClAvoidPrediction};
 		o.horizon = g_Config.m_ClAvoidPrediction;
 		if(g_Config.m_ClAvoidAutoPrediction)
@@ -846,7 +848,7 @@ public:
 			if(emergency)
 			{
 				ctx.limit = std::min(maxRuns, ctx.limit + std::max(6, ctx.limit/2));
-				ctx.deadline = start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500));
+				ctx.deadline = std::min(charge.Deadline(), start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500)));
 			}
 			const int free = ctx.limit - ctx.runs;
 			const int full = free / count;

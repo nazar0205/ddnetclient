@@ -29,6 +29,8 @@ with (root / 'CMakeLists.txt').open('a') as out:
 
 # Baseline classes are compiled only into the offline benchmark.
 for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
-    source = (Path('baseline46/avoid/module') / (header + '.h')).read_text()
-    dest = root / 'src/game/client/avoid' / (header + '_46.h')
-    dest.write_text(source.replace('class ' + cls, 'class ' + cls + '46'))
+    source = (Path('baseline47/avoid/module') / (header + '.h')).read_text()
+    dest = root / 'src/game/client/avoid' / (header + '_47.h')
+    dest.write_text(source.replace('class ' + cls, 'class ' + cls + '47'))
+
+patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\n\tfriend class AvoidFixture;')

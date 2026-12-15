@@ -20,7 +20,10 @@ def install(replace):
 		}
 		std::array<bool,MAX_CLIENTS> Allowed{};
 		for(int i=0;i<MAX_CLIENTS;++i)
-			Allowed[i]=dummy_ai::AllowedName(g_Config.m_ClAvoidDummyWhitelist,m_aClients[i].m_aName);
+			{
+				m_DummyAI.Identity(i,m_aClients[i].m_Active?m_aClients[i].m_aName:"");
+				Allowed[i]=dummy_ai::AllowedName(g_Config.m_ClAvoidDummyWhitelist,m_aClients[i].m_aName);
+			}
 		if(!m_Snap.m_pGameInfoObj || IsWorldPaused() || m_Snap.m_SpecInfo.m_Active)
 		{
 			m_DummyInput.m_Direction=m_DummyInput.m_Jump=m_DummyInput.m_Hook=0;
@@ -29,7 +32,7 @@ def install(replace):
 		}
 		else
 			m_DummyInput=m_DummyAI.Step(m_PredictedWorld,m_aLocalIds[1],m_aLocalIds[0],
-				g_Config.m_ClAvoidDummyMode,Allowed,m_DummyInput,Client()->FrameTimeAverage());
+				g_Config.m_ClAvoidDummyMode,Allowed,m_DummyInput,Client()->FrameTimeAverage(),&m_Controls.m_AiBudget);
 		mem_copy(pData,&m_DummyInput,sizeof(m_DummyInput));
 		return sizeof(m_DummyInput);
 	}

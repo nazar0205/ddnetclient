@@ -13,7 +13,7 @@ def install(replace):
 		g_Config.m_ClAvoidAirHold=0;
 	const bool Air = m_AirHold.Apply(GameClient()->m_PredictedWorld,
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
-		g_Config.m_ClAvoidAirHold, Playing && !Applied, Manual.m_Direction);
+		g_Config.m_ClAvoidAirHold, Playing && !Applied, Manual.m_Direction, &m_AiBudget, Client()->FrameTimeAverage());
 	Applied = Applied || Air;
 ''' + anchor)
     replace(cc,'void CControls::OnReset()\n{\n\tm_Avoid.Reset();','void CControls::OnReset()\n{\n\tm_Avoid.Reset();\n\tm_AirHold.Reset();\n\tg_Config.m_ClAvoidAirHold=0;')
