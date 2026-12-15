@@ -7,6 +7,10 @@
 namespace dummy_ai
 {
 enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
+// Main config has no Guardian position: 0 Off, 1 Aggressive, 2 Hybrid.
+inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
+inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
+inline int DualLimit(float frame){return (frame>0.019f?2300:frame>0.f && frame<0.011f?2600:3400)/2;}
 inline bool AllowedName(const char *list,const char *name)
 {
 	if(!name || !*name || !list)return false;

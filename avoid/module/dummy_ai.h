@@ -1063,10 +1063,12 @@ public:
 		return best;
 	}
 	CNetObj_PlayerInput Step(CGameWorld &world,int selfId,int ownerId,int mode,
-		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr)
+		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,
+		bool followMain=false,bool reserveAvoid=true,int maxUs=0)
 	{
-		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame,g_Config.m_ClAvoid!=0);
+		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame,reserveAvoid && g_Config.m_ClAvoid!=0);
 		m_End=charge.Deadline();
+		if(maxUs>0)m_End=std::min(m_End,Clock::now()+std::chrono::microseconds(maxUs));
 		m_VerifiedBranches=0;
 		m_Owned=true;
 		CNetObj_PlayerInput neutral{};
@@ -1144,7 +1146,10 @@ public:
 		int task=mode==dummy_ai::Guardian||rescue?dummy_ai::Guardian:dummy_ai::Aggressive;
 		int targetId=rescue?rescueId:task==dummy_ai::Guardian?ownerId:
 			Select(world,selfId,ownerId,dummy_ai::Aggressive,allowed,range,m_LastMode==task?m_LastTarget:-1);
-		if(mode==dummy_ai::Hybrid && targetId<0){task=dummy_ai::Guardian;targetId=ownerId;}
+		if(!rescue && ownerId!=selfId && followMain &&
+			(targetId<0 || distance(self->GetPos(),owner->GetPos())>g_Config.m_ClAvoidDummyFollow+128.f))
+		{task=dummy_ai::Guardian;targetId=ownerId;}
+		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
 		const bool verify=rescue && m_SafeSince>=0;
 		auto out=CombatStep(world,*self,world.GetCharacterById(targetId),ownerId,previous,frame,task,rescue&&!verify,threat);
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";

@@ -21,18 +21,19 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	};
 	constexpr int N=sizeof(aSettings)/sizeof(aSettings[0]);
 	constexpr int B=sizeof(aBinds)/sizeof(aBinds[0]);
-	static const char *const aPages[]={"Overview","Actions","Defense","Precision","Hook","Combat","Dummy AI","Team","Air Hold","Guide","Binds","System"};
-	static const char *const aPagesRu[]={"Обзор","Действия","Защита","Точность","Крюк","Бой","Боты","Команда","Полёт","Справочник","Бинды","Система"};
-	static const char *const aIcons[]={FontIcon::HOUSE,FontIcon::ARROWS_LEFT_RIGHT,FontIcon::HEART,FontIcon::BORDER_ALL,FontIcon::ARROWS_ROTATE,FontIcon::CIRCLE_PLAY,FontIcon::USER,FontIcon::HEART,FontIcon::ARROWS_UP_DOWN,FontIcon::INFO,FontIcon::KEYBOARD,FontIcon::GEAR};
+	static const char *const aPages[]={"Overview","Actions","Defense","Precision","Hook","Combat","Dummy AI","Team","Air Hold","Guide","Binds","System","Squad"};
+	static const char *const aPagesRu[]={"Обзор","Действия","Защита","Точность","Крюк","Бой","Боты","Команда","Полёт","Справочник","Бинды","Система","Отряд"};
+	static const char *const aIcons[]={FontIcon::HOUSE,FontIcon::ARROWS_LEFT_RIGHT,FontIcon::HEART,FontIcon::BORDER_ALL,FontIcon::ARROWS_ROTATE,FontIcon::CIRCLE_PLAY,FontIcon::USER,FontIcon::HEART,FontIcon::ARROWS_UP_DOWN,FontIcon::INFO,FontIcon::KEYBOARD,FontIcon::GEAR,FontIcon::LAYER_GROUP};
 	static const char *const aModes[]={"Soft","Normal","Strong","Adaptive","Custom"};
 	static const char *const aDummy[]={"Off","Aggressive","Guardian","Hybrid"};
+	static const char *const aMain[]={"Off","Aggressive","Hybrid"};
 	static const char *const aPower[]={"Normal","Strong","Extreme"};
 	static const char *const aAccents[]={"Violet","Blue","Mint","Ember"};
 	static const ColorRGBA aAccent[]={ColorRGBA(0.510f,0.349f,0.863f,1),ColorRGBA(0.20f,0.55f,0.92f,1),ColorRGBA(0.08f,0.68f,0.46f,1),ColorRGBA(0.88f,0.36f,0.22f,1)};
-	static CScrollRegion s_Nav,s_aScroll[12];
+	static CScrollRegion s_Nav,s_aScroll[13];
 	struct RowState { int m_Main=0,m_Info=0,m_Reset=0,m_Star=0,m_Value=0,m_Go=0; float m_Anim=-1.f; };
 	static RowState s_aRows[N];
-	static int s_aNav[12],s_aBindSelect[B],s_aBindCopy[B];
+	static int s_aNav[13],s_aBindSelect[B],s_aBindCopy[B];
 	static int s_Guide=-1,s_Jump=-1,s_Bind=-1,s_LastPage=-1,s_ResetConfirm=0,s_ProfileConfirm=0,s_TouchRemove=0;
 	static bool s_FavoritesOnly=false;
 	static char s_aSearch[128]{},s_aNotice[256]{},s_aTouchLabel[64]{};
@@ -183,7 +184,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	Params.m_ScrollbarThickness=13.f;Params.m_ScrollbarMargin=2.f;Params.m_ScrollUnit=80.f;
 	Params.m_SliderColor=Accent;Params.m_SliderColorHover=Accent;Params.m_SliderColorGrabbed=Accent;
 	s_Nav.Begin(&Nav,&Params);
-	for(int i=0;i<12;++i)
+	for(int i=0;i<13;++i)
 	{
 		CUIRect R={Nav.x,Nav.y,Nav.w,29.f};Nav.y+=33.f;
 		if(!s_Nav.AddRect(R))continue;
@@ -199,7 +200,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	}
 	s_Nav.End();
 
-	const int Page=std::clamp(g_Config.m_ClObsidianPage,0,11);
+	const int Page=std::clamp(g_Config.m_ClObsidianPage,0,12);
 	if(s_LastPage!=Page||s_ResetScroll)
 	{
 		s_ResetScroll=false;
@@ -258,10 +259,10 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			CUIRect Knob={Control.x+3.f+(Control.w-Control.h)*T,Control.y+3.f,Control.h-6.f,Control.h-6.f};
 			Knob.Draw(White,IGraphics::CORNER_ALL,Knob.h*0.5f);
 		}
-		else if(S.m_pValue==&g_Config.m_ClAvoidMode||S.m_pValue==&g_Config.m_ClAvoidDummyMode||S.m_pValue==&g_Config.m_ClAvoidDummyPower)
+		else if(S.m_pValue==&g_Config.m_ClAvoidMode||S.m_pValue==&g_Config.m_ClAvoidDummyMode||S.m_pValue==&g_Config.m_ClAvoidDummyPower||S.m_pValue==&g_Config.m_ClAvoidMainMode)
 		{
 			const int V=std::clamp(*S.m_pValue,S.m_Min,S.m_Max);
-			const char *pMode=S.m_pValue==&g_Config.m_ClAvoidMode?aModes[V]:S.m_pValue==&g_Config.m_ClAvoidDummyMode?aDummy[V]:aPower[V];
+			const char *pMode=S.m_pValue==&g_Config.m_ClAvoidMode?aModes[V]:S.m_pValue==&g_Config.m_ClAvoidDummyMode?aDummy[V]:S.m_pValue==&g_Config.m_ClAvoidMainMode?aMain[V]:aPower[V];
 			if(Button(&State.m_Main,Control,pMode,true))*S.m_pValue=(V+1)%(S.m_Max+1);
 		}
 		else
@@ -284,7 +285,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 	if(Page==9)
 	{
 		Line(Tr("Search any function. Tap a card to expand.","Найдите функцию и откройте её карточку."));
-		for(int Group:{0,1,2,3,4,5,6,7,8,11})
+		for(int Group:{0,1,2,3,4,5,6,7,8,11,12})
 		{
 			bool GroupHeading=false;
 			for(int i=0;i<N;++i)
@@ -429,7 +430,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			Text.HSplitTop(22.f,&Top,&Bottom);
 			char aName[180],aKey[64]{};
 			Binds.GetKey(Item.m_Command,aKey,sizeof(aKey));
-			const bool On=Item.m_On<0?*Item.m_pValue!=0:*Item.m_pValue==Item.m_On;
+			const bool On=Item.m_On==-2?(g_Config.m_ClAvoidMainMode||g_Config.m_ClAvoidDummyMode):Item.m_On<0?*Item.m_pValue!=0:*Item.m_pValue==Item.m_On;
 			str_format(aName,sizeof(aName),"%s  [%s]  %s",Item.m_Title,On?"ON":"OFF",aKey[0]?aKey:"--");
 			Label(Top,aName,12.f,TEXTALIGN_ML,On?Accent:White);
 			Label(Bottom,Item.m_Command,10.f,TEXTALIGN_ML,Muted);
@@ -467,11 +468,35 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			Line(GameClient()->m_Controls.m_Avoid.Performance(),10.f);
 			Line(GameClient()->m_Controls.m_AirHold.Status(),11.f,White);
 			Line(GameClient()->m_DummyAI.Status(),11.f,White);
+			Line(GameClient()->m_MainAI.Status(),11.f,White);
+			if(SingleButton(32,Tr("DISABLE ALL AI","ОТКЛЮЧИТЬ ВСЕ ИИ")))GameClient()->LegionStop();
 			char aStatus[100];str_format(aStatus,sizeof(aStatus),"Dummy: %s   |   Hammer: %s   |   Aim: %s",aDummy[std::clamp(g_Config.m_ClAvoidDummyMode,0,3)],g_Config.m_ClAvoidAutoHammer?"ON":"OFF",g_Config.m_ClAvoidHookAim?"ON":"OFF");
 			Line(aStatus,11.f);
 			if(SingleButton(13,s_FavoritesOnly?Tr("Show all overview settings","Все настройки обзора"):Tr("Show favorites","Избранные настройки"),s_FavoritesOnly))s_FavoritesOnly=!s_FavoritesOnly;
 			SettingWarning();
 			Heading(s_FavoritesOnly?Tr("Favorites","Избранное"):Tr("Protection and quick controls","Защита и быстрые функции"));
+		}
+		if(Page==12&&!s_aSearch[0])
+		{
+			Heading("LEGION AI / Dual control");
+			Line(Tr("Two native connections only; more slots are not implemented.","Два штатных подключения; дополнительные слоты ещё не реализованы."));
+			char aMainState[128],aDummyState[128];
+			str_format(aMainState,sizeof(aMainState),"Main %s | %s | %s",g_Config.m_ClDummy==0?"SELECTED":"BACKGROUND",aMain[std::clamp(g_Config.m_ClAvoidMainMode,0,2)],GameClient()->m_MainAI.Status());
+			str_format(aDummyState,sizeof(aDummyState),"Dummy %s | %s | %s",Client()->DummyConnected()?(g_Config.m_ClDummy==1?"SELECTED":"BACKGROUND"):"OFFLINE",aDummy[std::clamp(g_Config.m_ClAvoidDummyMode,0,3)],GameClient()->m_DummyAI.Status());
+			Line(aMainState,13.f,White);Line(aDummyState,13.f,White);
+			if(Client()->State()==IClient::STATE_ONLINE && Client()->DummyConnected())
+			{
+				if(SingleButton(33,Tr("Switch character","Сменить персонажа")))g_Config.m_ClDummy^=1;
+			}
+			else if(Client()->State()==IClient::STATE_ONLINE && !Client()->DummyConnecting())
+			{
+				if(SingleButton(34,Tr("Connect dummy","Подключить dummy")))Client()->DummyConnect();
+			}
+			if(SingleButton(35,Tr("DISABLE ALL AI","ОТКЛЮЧИТЬ ВСЕ ИИ")))GameClient()->LegionStop();
+			if(SingleButton(36,Tr("Shared whitelist / rescue settings","Список союзников / спасение")))ChangePage(7);
+			const int DummyMode=FindSetting(&g_Config.m_ClAvoidDummyMode);
+			if(DummyMode>=0)RenderSetting(DummyMode);
+			Line(GameClient()->m_Controls.m_AiBudget.Line());
 		}
 		if(Page==7&&!s_aSearch[0])
 		{
@@ -487,7 +512,7 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			{
 				const auto &S=aSettings[i];
 				if(!Matches(S))continue;
-				const bool Mode=S.m_pValue==&g_Config.m_ClAvoidMode||S.m_pValue==&g_Config.m_ClAvoidDummyMode||S.m_pValue==&g_Config.m_ClAvoidDummyPower;
+				const bool Mode=S.m_pValue==&g_Config.m_ClAvoidMode||S.m_pValue==&g_Config.m_ClAvoidDummyMode||S.m_pValue==&g_Config.m_ClAvoidDummyPower||S.m_pValue==&g_Config.m_ClAvoidMainMode;
 				if((S.m_Max>1&&!Mode?1:0)!=Section)continue;
 				const bool Quick=Page==0&&(S.m_pValue==&g_Config.m_ClAvoidAutoHammer||S.m_pValue==&g_Config.m_ClAvoidHookAim||S.m_pValue==&g_Config.m_ClAvoidAirHold||S.m_pValue==&g_Config.m_ClAvoidDummyMode);
 				if(s_aSearch[0]||(Page==0&&s_FavoritesOnly?IsFavorite(i):S.m_Page==Page||Quick))

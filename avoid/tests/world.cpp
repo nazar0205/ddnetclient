@@ -341,6 +341,43 @@ static void CheckHookAim()
 	std::puts("PASS hook aim moving target, FOV and manual-only activation");
 }
 
+static void CheckLegionDual()
+{
+	Require(dummy_ai::MainMode(0)==dummy_ai::Off && dummy_ai::MainMode(1)==dummy_ai::Aggressive &&
+		dummy_ai::MainMode(2)==dummy_ai::Hybrid && dummy_ai::MainMode(3)==dummy_ai::Off,"main mode mapping");
+	for(int selected=0;selected<2;++selected)
+	{
+		Require(dummy_ai::ConnectionSlot(selected,false)==selected,"selected physical slot");
+		Require(dummy_ai::ConnectionSlot(selected,true)==1-selected,"background physical slot");
+	}
+	Require(dummy_ai::DualLimit(0.008f)==1300 && dummy_ai::DualLimit(0.016f)==1700 &&
+		dummy_ai::DualLimit(0.025f)==1150,"split nominal CPU limit");
+	AvoidFixture f(16);
+	f.Spawn(1,600,561,0,0);
+	std::array<bool,MAX_CLIENTS> allies{};
+	allies[0]=allies[1]=true;
+	Require(CDummyAI::Select(f.w,0,1,dummy_ai::Aggressive,allies,800)==-1,"main excludes dummy");
+	Require(CDummyAI::Select(f.w,1,0,dummy_ai::Aggressive,allies,800)==-1,"dummy excludes main");
+	CDummyAI mainBot,dummyBot;
+	CAiBudget shared;
+	CNetObj_PlayerInput previous{};
+	previous.m_Fire=7;
+	auto mainOut=mainBot.Step(f.w,0,1,dummy_ai::Hybrid,allies,previous,0.016f,&shared,false,false,1700);
+	previous.m_Fire=21;
+	auto dummyOut=dummyBot.Step(f.w,1,0,dummy_ai::Guardian,allies,previous,0.016f,&shared,true,false,1700);
+	Require(mainBot.Owned()&&dummyBot.Owned(),"independent planner ownership");
+	Require(mainOut.m_PlayerFlags==PLAYERFLAG_PLAYING && dummyOut.m_PlayerFlags==PLAYERFLAG_PLAYING,"dual valid inputs");
+	Require(mainOut.m_Fire==8 && dummyOut.m_Fire==22,"independent release counters");
+	mainBot.Reset();
+	Require(!mainBot.Owned()&&dummyBot.Owned(),"one reset leaves other owned");
+	// A single main character without a dummy remains a valid planner owner.
+	CAiBudget soloBudget;
+	previous.m_Fire=11;
+	auto solo=mainBot.Step(f.w,0,0,dummy_ai::Aggressive,allies,previous,0.016f,&soloBudget,false,false,1700);
+	Require(solo.m_PlayerFlags==PLAYERFLAG_PLAYING && solo.m_Fire==12,"solo main neutral input");
+	std::puts("PASS Legion slots, modes, shared budget and independent controllers");
+}
+
 static void CheckDummyAI()
 {
 	AvoidFixture f(16);
@@ -818,6 +855,7 @@ int AvoidBench()
 	CheckHammer();
 	CheckHookAim();
 	CheckDummyAI();
+	CheckLegionDual();
 	AvoidFixture(16).VerifyInput();
 	AvoidFixture(16).VerifyDefense();
 	{

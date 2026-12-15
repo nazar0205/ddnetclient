@@ -45,10 +45,11 @@ def install(replace, changes, mc):
         for name in group:
             options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1,
                             'Preserve manual hook attached to another player only' if name == 'ManualHookPriority' else label(name)))
+    options += [('MainMode', 0, 0, 2, 'Main AI Off Aggressive Hybrid'), ('FollowMain', 0, 0, 1, 'Follow main character')]
     config = []
     for name, default, low, high, desc in options:
         cmd = 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
-        flags = 'CFGFLAG_CLIENT' if name in ('DummyMode','AirHold') else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
+        flags = 'CFGFLAG_CLIENT' if name in ('DummyMode','AirHold','MainMode') else 'CFGFLAG_CLIENT | CFGFLAG_SAVE'
         config.append(f'MACRO_CONFIG_INT(ClAvoid{name}, {cmd}, {default}, {low}, {high}, {flags}, "{desc}")')
     config.append('MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Shared ally exact names separated by commas")')
     anchor = 'MACRO_CONFIG_INT(UiSettingsPage, ui_settings_page, 0, 0, 10, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Interface settings page")'

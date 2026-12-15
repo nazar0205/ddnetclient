@@ -82,7 +82,9 @@ DETAIL = {
 'HookAimFov': ('Total aim cone in degrees; only targets inside it are considered.', 'Полный угол конуса прицела; цели вне него не рассматриваются.'),
 'HookAimPredict': ('Predicts short target motion using known velocity and map collision.', 'Кратко прогнозирует движение цели по скорости и столкновениям с картой.'),
 'HookAimDraw': ('Displays the aim cone in the game.', 'Показывает конус прицеливания в игре.'),
-'DummyMode': ('Off / Aggressive / Guardian / Hybrid; requires a connected background dummy.', 'Off / Aggressive / Guardian / Hybrid; нужен подключённый фоновый dummy.'),
+'DummyMode': ('Off / Aggressive / Guardian / Hybrid; independent of camera selection. Requires a connected dummy.', 'Off / Aggressive / Guardian / Hybrid; независимо от выбора камеры. Нужен подключённый dummy.'),
+'MainMode': ('Session-only full control of the main character: 0 Off, 1 Aggressive, 2 Hybrid. Manual gameplay input does not turn it off. Stop via Legion Stop.', 'Полное управление основным персонажем на время сессии: 0 Off, 1 Aggressive, 2 Hybrid. Ручной ввод не выключает ИИ. Остановка через Legion Stop.'),
+'FollowMain': ('Optional dummy escort: return to the main character when far away or idle. Rescue takes priority.', 'Дополнительное сопровождение: dummy возвращается к основному персонажу на большой дистанции или без задачи. Спасение имеет приоритет.'),
 'DummyFollow': ('Desired Guardian distance from owner, in map units.', 'Желаемая дистанция Guardian от владельца в единицах карты.'),
 'DummyRange': ('Maximum target selection range in map units.', 'Максимальная дистанция выбора цели в единицах карты.'),
 'DummyHorizon': ('Requested Guardian prediction depth, capped by power and CPU budget.', 'Запрошенная глубина Guardian, ограниченная мощностью и бюджетом.'),
@@ -109,6 +111,7 @@ DETAIL = {
 def command(name, label):
     return 'cl_avoid' + ('_' + label(name).lower().replace(' ', '_') if name else '')
 def page(name):
+    if name in ('MainMode','FollowMain'): return 12
     if name in ('', 'Mode', 'Prediction', 'Sensitivity', 'SafetyMargin', 'ReactionThreshold', 'AutoPrediction'): return 0
     if name in ('SimulationBudget', 'BudgetUs', 'ButtonOpacity', 'DrawPrediction', 'PerformanceHud'): return 11
     if name in ('DummyAutoRescue','DummySelfDefense','DummyPredictRescue'): return 7
@@ -123,6 +126,7 @@ def q(s): return json.dumps(s, ensure_ascii=False)
 def bind_rows(options,label):
     data = {n:(lo,hi) for n,d,lo,hi,t in options}
     rows = [('Avoid','',1),('HOLD','AirHold',1),('Aggressive','DummyMode',1),('Guardian','DummyMode',2),('Hybrid','DummyMode',3)]
+    rows += [('Main Aggressive','MainMode',1),('Main Hybrid','MainMode',2)]
     rows += [(label(n),n,1) for n in ('AutoHammer','IgnoreFrozen','HookAim','ManualHookPriority','DummyAutoRescue','PerformanceHud','DrawPrediction')]
     used={n for _,n,_ in rows}
     rows += [(label(n),n,1) for n,d,lo,hi,t in options if lo==0 and hi==1 and n not in used]
@@ -133,11 +137,11 @@ def install_menu(replace,changes,mc,options,label):
     assert set(DETAIL)=={n for n,*_ in options}, (set(DETAIL)^{n for n,*_ in options})
     assert len({command(n,label) for n,*_ in options})==len(options)
     # Native config serialization uses a 2048-byte line buffer.
-    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode')) < 1950
+    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode','MainMode','FollowMain')) < 1950
     cfg='src/engine/shared/config_variables.h'
     anchor='MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Shared ally exact names separated by commas")'
     extra=[
-      'MACRO_CONFIG_INT(ClObsidianPage, cl_obsidian_page, 0, 0, 11, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian last page")',
+      'MACRO_CONFIG_INT(ClObsidianPage, cl_obsidian_page, 0, 0, 12, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian last page")',
       'MACRO_CONFIG_INT(ClObsidianAccent, cl_obsidian_accent, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian accent")',
       'MACRO_CONFIG_INT(ClObsidianOpacity, cl_obsidian_opacity, 96, 65, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian opacity")',
       'MACRO_CONFIG_INT(ClObsidianCompact, cl_obsidian_compact, 0, 0, 1, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian compact layout")',
@@ -152,12 +156,13 @@ def install_menu(replace,changes,mc,options,label):
     rows=[]
     for n,d,lo,hi,t in options:
         en,ru=DETAIL[n]
-        title='Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower')) else label(n)
-        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode') else 'true'])+'}')
+        title='Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
+        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain') else 'true'])+'}')
     binds=[]
     for title,n,value in bind_rows(options,label):
         binds.append('{'+', '.join([q(title),q('toggle '+command(n,label)+' 0 '+str(value)),'&g_Config.m_ClAvoid'+n,str(value)])+'}')
     binds.insert(5,'{"Dummy cycle", "avoid_dummy_cycle", &g_Config.m_ClAvoidDummyMode, -1}')
+    binds.insert(6,'{"Legion STOP", "legion_stop", &g_Config.m_ClAvoidMainMode, -2}')
     template=Path(__file__).with_name('obsidian_menu.inc').read_text(encoding='utf-8')
     build=os.environ.get('GITHUB_RUN_NUMBER','local')
     if not build.isdigit(): build='local'
@@ -187,12 +192,14 @@ def install_controls(replace,changes,get):
         if lo=='0' and hi=='1':
             cases.append(f'\tif(m_Command == "toggle {cmd} 0 1")return g_Config.m_ClAvoid{name};')
             exact.append('toggle '+cmd+' 0 1')
-        elif name=='DummyMode':
-            for v in range(1,4):
+        elif name in ('DummyMode','MainMode'):
+            for v in range(1,int(hi)+1):
                 cases.append(f'\tif(m_Command == "toggle {cmd} 0 {v}")return g_Config.m_ClAvoid{name}=={v};')
                 exact.append('toggle '+cmd+' 0 '+str(v))
     cases.append('\tif(m_Command == "avoid_dummy_cycle")return g_Config.m_ClAvoidDummyMode!=0;')
     exact.append('avoid_dummy_cycle')
+    exact.append('legion_stop')
+    cases.append('\tif(m_Command == "legion_stop")return g_Config.m_ClAvoidMainMode!=0 || g_Config.m_ClAvoidDummyMode!=0;')
     # Keyboard repeat is blocked only for these exact single commands; custom chains are untouched.
     bp='src/game/client/components/binds.cpp'
     anchor='\t\t\t\tconst std::string BindCopy = m_aapKeyBindings[ActiveBind->m_ModifierMask][ActiveBind->m_Key];\n\t\t\t\tConsole()->ExecuteLineStroked(true, BindCopy.c_str(), IConsole::CLIENT_ID_UNSPECIFIED);'
