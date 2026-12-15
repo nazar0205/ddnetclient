@@ -18,6 +18,7 @@ patch('src/engine/client/client.cpp', 'const int64_t MainStart = time_get();',
 # Same physics, input trace and toolchain. Namespace the previous planner, with
 # the identical integration surface (including the detached world copier).
 legacy = (previous / 'avoid_search.h').read_text() + '\n' + (previous / 'avoid.h').read_text().replace('#include "avoid_search.h"', '')
+legacy = legacy.replace('#include "ai_budget.h"', '')
 legacy = re.sub(r'\bavoid\b', 'legacy', legacy).replace('CAvoid', 'CLegacy')
 (root / 'legacy.h').write_text(legacy)
 defaults = re.findall(r'MACRO_CONFIG_INT\((ClAvoid\w*), \w+, (\d+),', (root / 'src/engine/shared/config_variables.h').read_text())
@@ -34,3 +35,5 @@ for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
     dest.write_text(source.replace('class ' + cls, 'class ' + cls + '49'))
 
 patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\n\tfriend class AvoidFixture;')
+
+patch('src/game/client/avoid/avoid.h','class CAvoid\n{','class CAvoid\n{\n\tfriend class AvoidFixture;')

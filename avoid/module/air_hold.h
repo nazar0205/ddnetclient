@@ -134,7 +134,8 @@ public:
 	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,bool eligible,int manualDir=0,CAiBudget *budget=nullptr,float frame=0.016f)
 	{
 		if(!enabled){if(m_Active)Reset();return false;}
-		CAiBudget::Scope charge(budget,CAiBudget::Hold,world.GameTick(),frame);
+		CAiBudget::Scope charge(budget,CAiBudget::Hold,world.GameTick(),frame,g_Config.m_ClAvoid!=0);
+		if(budget && budget->Urgent())eligible=false;
 		auto *p=world.GetCharacterById(id);
 		if(!p || !world.Collision() || Unsafe(*p)){Reset();return false;}
 		const auto *k=p->Core();

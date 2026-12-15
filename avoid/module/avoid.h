@@ -25,19 +25,22 @@ class CAvoid
 		Freeze = 1, Death = 2, Deep = 4, Live = 8, Pull = 16, Push = 32,
 		Hammer = 64, Speedup = 128, Fall = 256, Fly = 512, Multi = 1024
 	};
-	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach, LateRelease, FastHit, LateHit, SplitOther, DragTurn, CrossHit, RushHit, Squeeze };
+	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach, LateRelease, FastHit, LateHit, SplitOther, DragTurn, CrossHit, RushHit, Squeeze, Delayed, SplitHit };
 	struct Path
 	{
 		std::array<vec2, 51> points{};
 		std::array<bool, 51> gap{};
 		int n = 0;
-		vec2 tip{}, firstVelocity{};
+		vec2 tip{}, firstVelocity{}, nominalPosition{};
+		bool nominalValid=false;
 		bool hook = false;
 	};
 	struct Context
 	{
 		int id, nearCount = 0, pulls = 0, hammer = -1, secondHammer = -1;
-		bool impact = false;
+		bool impact=false, correction=false, recovering=false;
+		int delay=0, strongest=-1;
+		Action previous{};
 		Clock::time_point deadline{};
 		int runs = 0, limit = 0, previews = 0, tails = 0;
 	};
@@ -53,7 +56,33 @@ class CAvoid
 	Action m_Manual{};
 	Plan m_Plan{};
 	bool m_HavePlan = false;
-	vec2 m_Expected{};
+	vec2 m_Expected{},m_ExpectedPosition{};
+	bool m_PositionValid=false;
+	int m_FrozenId=-1,m_FrozenTick=-1,m_RecoveryEnd=-1;
+	Action m_Sent{};
+	struct CachedTrial
+	{
+		Scenario scenario{};
+		int horizon=0,tail=0;
+		Plan plan{};
+		Result result{};
+		Path path{};
+	};
+	// Entries live only for a single call, with the same world, tuning and wire input.
+	std::array<CachedTrial,8> m_Cache{};
+	int m_Entries=0,m_CacheHits=0;
+	std::array<int,128> m_TileKeys{};
+	std::array<unsigned,128> m_Tiles{};
+	unsigned MapHazards(CCollision &map,int index)
+	{
+		const auto slot=unsigned(index)%m_Tiles.size();
+		if(m_TileKeys[slot]!=index)
+		{
+			m_TileKeys[slot]=index;
+			m_Tiles[slot]=Tile(map.GetTileIndex(index)) | Tile(map.GetFrontTileIndex(index));
+		}
+		return m_Tiles[slot];
+	}
 	std::array<float, 128> m_Times{};
 	int m_Size = 0, m_Cursor = 0;
 	float m_Avg = 0, m_P95 = 0, m_P99 = 0;
@@ -89,28 +118,37 @@ class CAvoid
 		const vec2 pos = k->m_Pos;
 		if(c.GameLayerClipped(pos)) return Death;
 		if(k->m_Invincible || k->m_Super) return 0;
-		const float r = c.GetProximityRadius() / 3.f;
-		auto *map = c.Collision();
-		for(float x : {-r, r}) for(float y : {-r, r})
-			if(map->GetCollisionAt(pos.x+x, pos.y+y) == TILE_DEATH ||
-				map->GetFrontCollisionAt(pos.x+x, pos.y+y) == TILE_DEATH) return Death;
-		if(k->m_DeepFrozen) return Deep;
-		if(k->m_LiveFrozen) return Live;
-		if(c.m_FreezeTime > 0) return Freeze;
-		return 0;
+		unsigned hits=0;
+		const float r=c.GetProximityRadius()/3.f;
+		auto *map=c.Collision();
+		for(float x : {-r,r}) for(float y : {-r,r})
+			if(map->GetCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH ||
+				map->GetFrontCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH)hits|=Death;
+		if(k->m_DeepFrozen)hits|=Deep;
+		if(k->m_LiveFrozen)hits|=Live;
+		if(c.m_FreezeTime>0 && !k->m_DeepFrozen && !k->m_LiveFrozen)hits|=Freeze;
+		return hits;
+	}
+	static unsigned Protected(unsigned bits)
+	{
+		unsigned enabled=0;
+		if(g_Config.m_ClAvoidAntiDeath)enabled|=Death;
+		if(g_Config.m_ClAvoidAntiDeepFreeze)enabled|=Deep;
+		if(g_Config.m_ClAvoidAntiLiveFreeze)enabled|=Live;
+		if(g_Config.m_ClAvoidAntiFreeze)enabled|=Freeze;
+		return bits & enabled;
 	}
 	static bool Enabled(unsigned reason)
 	{
-		if(reason & Death) return g_Config.m_ClAvoidAntiDeath;
-		if(reason & Deep) return g_Config.m_ClAvoidAntiDeepFreeze;
-		if(reason & Live) return g_Config.m_ClAvoidAntiLiveFreeze;
-		if(!(reason & Freeze) || !g_Config.m_ClAvoidAntiFreeze) return false;
-		if(reason & Hammer) return g_Config.m_ClAvoidAntiHammer;
-		if(reason & Pull) return g_Config.m_ClAvoidAntiPull;
-		if(reason & Push) return g_Config.m_ClAvoidAntiPush;
-		if(reason & Speedup) return g_Config.m_ClAvoidAntiSpeedup;
-		if(reason & Fall) return g_Config.m_ClAvoidAntiFall;
-		return g_Config.m_ClAvoidAntiFly;
+		if(Protected(reason)&(Death|Deep|Live))return true;
+		if(!(Protected(reason)&Freeze))return false;
+		const unsigned forces=reason & (Hammer|Pull|Push|Speedup);
+		if(forces)
+			return ((forces&Hammer) && g_Config.m_ClAvoidAntiHammer) ||
+				((forces&Pull) && g_Config.m_ClAvoidAntiPull) ||
+				((forces&Push) && g_Config.m_ClAvoidAntiPush) ||
+				((forces&Speedup) && g_Config.m_ClAvoidAntiSpeedup);
+		return (reason&Fall)?g_Config.m_ClAvoidAntiFall:g_Config.m_ClAvoidAntiFly;
 	}
 	static const char *Reason(unsigned r)
 	{
@@ -127,19 +165,21 @@ class CAvoid
 		return r ? "freeze" : "-";
 	}
 	// Local clearance is only a ranking signal. Never override solely on proximity.
-	static int Risk(CCharacter &c, int margin, bool momentum)
+	int Risk(CCharacter &c, int margin, bool momentum, bool uncertain=false)
 	{
 		auto *map = c.Collision();
 		const auto *k = c.Core();
 		const vec2 p = k->m_Pos;
 		const int cx = (int)(p.x / 32), cy = (int)(p.y / 32);
-		const int radius = std::clamp(1 + margin / 32, 1, 4);
+		const float speed=length(k->m_Vel);
+		const int extra=momentum && speed>3.f?std::min(16,(int)(speed*0.65f)+(uncertain?4:0)):0;
+		const int radius=std::clamp(1+(margin+extra)/32,1,4);
 		int risk = 0;
 		for(int y = std::max(0, cy-radius); y <= std::min(map->GetHeight()-1, cy+radius); ++y)
 		for(int x = std::max(0, cx-radius); x <= std::min(map->GetWidth()-1, cx+radius); ++x)
 		{
 			const int index = y * map->GetWidth() + x;
-			if(!Tile(map->GetTileIndex(index)) && !Tile(map->GetFrontTileIndex(index))) continue;
+			if(!Protected(MapHazards(*map,index)))continue;
 			const vec2 center(x*32.f+16, y*32.f+16);
 			// Project onto the tile square. Tangential motion along an edge
 			// should not count as closing speed towards every tile center.
@@ -151,7 +191,8 @@ class CAvoid
 			const float gap = std::max(0.f, dist - 4.f);
 			const float accel = std::max(0.1f, (float)k->m_Tuning.m_AirControlAccel);
 			const float stop = momentum ? closing*closing/(2*accel) : 0;
-			risk = std::max(risk, (int)std::clamp(3*(margin-gap) + std::max(0.f, closing*3 + stop - gap), 0.f, 500.f));
+			const float buffer=closing>1.f?std::min((float)extra,closing*0.65f+stop*0.12f):0.f;
+			risk=std::max(risk,(int)std::clamp(3*(margin+buffer-gap)+std::max(0.f,closing*3+stop-gap),0.f,500.f));
 		}
 		return risk;
 	}
@@ -247,11 +288,11 @@ class CAvoid
 		for(int i = 0; i < o.count; ++i)
 			o.anchors[i] = {0, 0, 1, (int)std::lround(400*std::sin(angles[i])), (int)std::lround(-400*std::cos(angles[i]))};
 	}
-	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer, int second = -1)
+	static void PeerInputs(CGameWorld &w,CCharacter &local,Scenario scenario,int t,int hammer,int second=-1,int strongest=-1)
 	{
 		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo ||
 			scenario == Scenario::FastHit || scenario == Scenario::LateHit ||
-			scenario == Scenario::CrossHit || scenario == Scenario::RushHit;
+			scenario == Scenario::CrossHit || scenario == Scenario::RushHit || scenario == Scenario::SplitHit;
 		const bool dropping = scenario == Scenario::LateRelease && t == 4;
 		const bool turning = scenario == Scenario::DragTurn && t == 3;
 		if(t > 0 && !striking && !dropping && !turning) return;
@@ -261,7 +302,7 @@ class CAvoid
 		{
 			if(p == &local || !p->CanCollide(local.GetCid())) continue;
 			const vec2 offset = local.Core()->m_Pos - p->Core()->m_Pos;
-			const bool pair = scenario == Scenario::Combo || scenario == Scenario::CrossHit;
+			const bool pair=scenario==Scenario::Combo || scenario==Scenario::CrossHit || scenario==Scenario::SplitHit;
 			const bool delayed = pair && p->GetCid() == second;
 			const bool attacker = striking && (p->GetCid() == hammer || delayed);
 			const bool pulling = p->Core()->HookedPlayer() == local.GetCid();
@@ -269,7 +310,8 @@ class CAvoid
 			if(pulling && (t == 0 || dropping || turning))
 			{
 				const bool split = scenario == Scenario::Split || scenario == Scenario::SplitOther;
-				const bool letGo = split && (active++ % 2 == (scenario == Scenario::Split ? 0 : 1));
+				const bool letGo=(scenario==Scenario::SplitHit && p->GetCid()==strongest) ||
+					(split && (active++%2==(scenario==Scenario::Split?0:1)));
 				in.m_Hook = !dropping && scenario != Scenario::Release && !letGo;
 				if(turning) in.m_Direction = offset.x < 0 ? 1 : -1;
 				if(scenario == Scenario::Reverse || scenario == Scenario::Split)
@@ -301,11 +343,35 @@ class CAvoid
 			p->OnPredictedInput(&in);
 		}
 	}
-	Result Simulate(CGameWorld &source, const CNetObj_PlayerInput &input, const Plan &plan,
+	Result Simulate(CGameWorld &source,const CNetObj_PlayerInput &input,const Plan &plan,
+		int horizon,Scenario scenario,Context &ctx,int futureTicks=0)
+	{
+		if(Clock::now()>=ctx.deadline)return {};
+		for(int i=0;i<std::min(m_Entries,(int)m_Cache.size());++i)
+		{
+			const auto &cached=m_Cache[i];
+			if(cached.scenario!=scenario || cached.horizon!=horizon || cached.tail!=futureTicks)continue;
+			int t=0;
+			while(t<horizon && avoid::Same(avoid::At(plan,t),avoid::At(cached.plan,t)))++t;
+			if(t!=horizon)continue;
+			m_Work=cached.path;
+			++m_CacheHits;
+			return cached.result;
+		}
+		auto result=Replay(source,input,plan,horizon,scenario,ctx,futureTicks);
+		if(result.complete)
+		{
+			auto &slot=m_Cache[m_Entries++%m_Cache.size()];
+			slot={scenario,horizon,futureTicks,plan,result,m_Work};
+		}
+		return result;
+	}
+	Result Replay(CGameWorld &source, const CNetObj_PlayerInput &input, const Plan &plan,
 		int horizon, Scenario scenario, Context &ctx, int futureTicks = 0)
 	{
 		m_Work.n = 0;
-		m_Work.hook = false;
+		m_Work.hook=false;
+		m_Work.nominalValid=false;
 		if(ctx.runs >= ctx.limit || Clock::now() >= ctx.deadline) return {};
 		++ctx.runs;
 		m_Sim.CopyWorldAvoid(&source);
@@ -316,7 +382,7 @@ class CAvoid
 		cfg.m_PredictFreeze = 1;
 		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit || scenario == Scenario::Combo ||
 			scenario == Scenario::FastHit || scenario == Scenario::LateHit ||
-			scenario == Scenario::CrossHit || scenario == Scenario::RushHit) cfg.m_PredictWeapons = true;
+			scenario==Scenario::CrossHit || scenario==Scenario::RushHit || scenario==Scenario::SplitHit)cfg.m_PredictWeapons=true;
 		auto *p = m_Sim.GetCharacterById(ctx.id);
 		if(!p) return {};
 		p->m_CanMoveInFreeze = false;
@@ -328,7 +394,7 @@ class CAvoid
 		const int margin = g_Config.m_ClAvoidSafetyMargin;
 		const bool momentum = g_Config.m_ClAvoidMomentumControl;
 		bool quiet = !ctx.impact && !ctx.pulls;
-		bool uncertain = ctx.impact || ctx.nearCount || ctx.pulls || scenario != Scenario::Hold;
+		bool uncertain=ctx.impact || ctx.correction || ctx.nearCount || ctx.pulls || scenario!=Scenario::Hold;
 		Result terminal{};
 		int end = horizon;
 		for(int t = 0; t < end; ++t)
@@ -339,14 +405,15 @@ class CAvoid
 			auto in = input;
 			// Continue the last input. Never consume events outside the plan
 			// or let a 51-tick sentinel become a real hook or turn.
-			Write(in, avoid::At(plan, std::min(t, horizon-1)));
+			const int step=scenario==Scenario::Delayed?t-ctx.delay:t;
+			Write(in,step<0?ctx.previous:avoid::At(plan,std::min(step,horizon-1)));
 			m_Sim.m_AvoidTeleport = false;
 			m_Sim.m_AvoidHammerHit = false;
 			p->OnDirectInput(&in);
 			if(scenario == Scenario::SecondHit)
 				PeerInputs(m_Sim, *p, Scenario::Hit, t, ctx.secondHammer);
 			else
-				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer, ctx.secondHammer);
+				PeerInputs(m_Sim,*p,scenario,t,ctx.hammer,ctx.secondHammer,ctx.strongest);
 			++m_Sim.m_GameTick;
 			p->OnPredictedInput(&in);
 			m_Sim.Tick(); // TickDeferred performs Move and Quantize in upstream order.
@@ -377,16 +444,16 @@ class CAvoid
 			if(m_Sim.m_AvoidHammerHit) { causes |= Hammer; ++contacts; }
 			if(!k->m_AttachedPlayers.empty()) causes |= Pull;
 			if(k->m_AttachedPlayers.size() > 1) causes |= Multi;
-			auto hazard = Hazard(*p);
+			unsigned hazard=Protected(Hazard(*p));
 			// DDNet handles tiles before deferred movement. At the final position,
 			// check the next tile contact even when no further physics tick fits.
-			if(!hazard && t+1 == end && !k->m_Invincible && !k->m_Super)
+			if(t+1==end && !k->m_Invincible && !k->m_Super)
 			{
 				auto *map = m_Sim.Collision();
 				const int at = map->GetPureMapIndex(k->m_Pos);
-				unsigned contact = Tile(map->GetTileIndex(at)) | Tile(map->GetFrontTileIndex(at));
+				unsigned contact=Protected(MapHazards(*map,at));
 				if(k->m_FreezeStart >= m_Sim.GameTick()+1-m_Sim.GameTickSpeed()) contact &= ~Freeze;
-				if(contact) { hazard = contact; uncertain = true; }
+				if(contact){hazard|=contact;uncertain=true;}
 			}
 			const bool unknown = uncertain || m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport;
 			if(t >= horizon)
@@ -401,18 +468,18 @@ class CAvoid
 				}
 				if(t+1 == end)
 				{
-					const int risk = Risk(*p, margin, momentum);
+					const int risk=Risk(*p,margin,momentum,unknown);
 					terminal.future = risk/2 + (!p->IsGrounded() ? 6 : 0);
 					terminal.uncertain |= risk > 40;
 					return terminal;
 				}
 				continue;
 			}
-			if(hazard)
-				return {t, true, hazard | causes | (k->m_Vel.y > 0.5f ? Fall : Fly), peak, unknown};
+			const unsigned reason=hazard | causes | (k->m_Vel.y>0.5f?Fall:Fly);
+			if(hazard && Enabled(reason))return {t,true,reason,peak,unknown};
 			if((t & 3) == 3 || t == horizon-1)
 			{
-				const int risk = Risk(*p, margin, momentum);
+				const int risk=Risk(*p,margin,momentum,unknown);
 				peak = std::max(peak, risk);
 				if(swingGuard && in.m_Hook && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0)
 				{
@@ -461,8 +528,8 @@ class CAvoid
 			if(getrusage(RUSAGE_SELF, &usage) == 0) m_Peak = usage.ru_maxrss / 1024;
 #endif
 		}
-		std::snprintf(m_Perf, sizeof(m_Perf), "%d runs (%d short, %d tail) | %.2f ms | avg %.2f p95 %.2f p99 %.2f | %.0f FPS | peak %ld MiB",
-			runs, previews, tails, us/1000, m_Avg/1000, m_P95/1000, m_P99/1000, 1.f/std::max(frame, 0.0001f), m_Peak);
+		std::snprintf(m_Perf, sizeof(m_Perf), "%d runs (%d short, %d tail, %d cached) | %.2f ms | avg %.2f p95 %.2f p99 %.2f | %.0f FPS | peak %ld MiB",
+			runs, previews, tails, m_CacheHits, us/1000, m_Avg/1000, m_P95/1000, m_P99/1000, 1.f/std::max(frame, 0.0001f), m_Peak);
 	}
 
 public:
@@ -470,6 +537,8 @@ public:
 	const char *Performance() const { return m_Perf; }
 	void Reset()
 	{
+		m_FrozenId=m_FrozenTick=m_RecoveryEnd=-1;
+		m_PositionValid=false;
 		if(m_LastId < 0 && !m_Drawing) return;
 		m_Holding = m_HavePlan = m_Drawing = false;
 		m_ReturnUntil = -1;
@@ -486,11 +555,24 @@ public:
 		CAiBudget::Scope charge(budget, CAiBudget::Avoid, source.GameTick(), frame);
 		const auto start = Clock::now();
 		auto *local = source.GetCharacterById(id);
-		if(!g_Config.m_ClAvoid || !local || !source.Collision() || Hazard(*local))
+		if(!g_Config.m_ClAvoid || !local || !source.Collision())
 		{
 			Reset();
 			return false;
 		}
+		const int tick=source.GameTick();
+		const unsigned current=Hazard(*local);
+		if(current)
+		{
+			Reset();
+			if(!(current&Death)){m_FrozenId=id;m_FrozenTick=tick;}
+			return false;
+		}
+		if(m_FrozenId==id && tick>=m_FrozenTick && tick-m_FrozenTick<=2)
+			m_RecoveryEnd=tick+5;
+		m_FrozenId=-1;
+		m_Entries=m_CacheHits=0;
+		m_TileKeys.fill(-1);
 		const auto *k = local->Core();
 		const Action manual = Read(input);
 		m_Base.hook = m_Selected.hook = false;
@@ -498,7 +580,11 @@ public:
 		Context ctx{id};
 		ctx.impact = next && distance(m_Expected, k->m_Vel) >
 			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
-		float pullX = 0;
+		ctx.recovering=tick<=m_RecoveryEnd && (m_LastId<0 || id==m_LastId);
+		if(!ctx.recovering || (m_LastId>=0 && tick<m_LastTick))m_RecoveryEnd=-1;
+		ctx.correction=next && m_PositionValid && distance(m_ExpectedPosition,k->m_Pos)>3.f;
+		ctx.previous=next?m_Sent:manual;
+		float pullX=0,strongest=-1.f;
 		bool leftPull = false, rightPull = false;
 		float nearest = 112.f, second = 112.f;
 		for(int j = 0; j < MAX_CLIENTS; ++j)
@@ -511,7 +597,11 @@ public:
 				const vec2 delta = p->Core()->m_Pos - k->m_Pos;
 				leftPull |= delta.x < -1.f;
 				rightPull |= delta.x > 1.f;
-				pullX += delta.x / std::max(1.f, length(delta));
+				const float d=std::max(1.f,length(delta));
+				pullX+=delta.x/d;
+				const float separation=dot(delta/d,p->Core()->m_Vel-k->m_Vel);
+				const float tension=d+std::clamp(separation*4.f,-80.f,80.f);
+				if(tension>strongest){strongest=tension;ctx.strongest=j;}
 			}
 			const float dist = distance(p->Core()->m_Pos, k->m_Pos);
 			if(dist < 112.f) ++ctx.nearCount;
@@ -576,7 +666,9 @@ public:
 		const bool busy = frame > 0.023f || m_P95 > 3800;
 		const int leadTicks = g_Config.m_ClAvoidPingCompensation ? std::clamp(lead, 0, 10) : 0;
 		const bool close = Risk(*local, g_Config.m_ClAvoidSafetyMargin, o.momentum) > 0;
-		const bool pressure = ctx.pulls || ctx.impact || close || ctx.nearCount;
+		const bool pressure=ctx.pulls || ctx.impact || close || ctx.nearCount || ctx.recovering || ctx.correction;
+		if(g_Config.m_ClAvoidPingCompensation && (leadTicks>=6 || (next && (ctx.correction || (leadTicks>=3 && ctx.impact)))))
+			ctx.delay=leadTicks>=9?2:1;
 		const int budgets[] = {12, 28, 64, busy ? 14 : (pressure ? 52 : 24), 96};
 		const int times[] = {1400, 3200, 6800, busy ? 1600 : (pressure ? 5200 : 2400), 10000};
 		const int maxRuns = g_Config.m_ClAvoidSimulationBudget;
@@ -602,10 +694,11 @@ public:
 			g_Config.m_ClAvoidSmartHookRelease && g_Config.m_ClAvoidAutoHook &&
 			k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
 		const int releaseGuard = releasing && g_Config.m_ClAvoidAutoPrediction ? 8 : 0;
-		o.horizon = std::min(50, o.horizon + releaseGuard + (o.dragging && g_Config.m_ClAvoidAutoPrediction ? 4 : 0));
+		o.horizon=std::min(50,o.horizon+releaseGuard+(o.dragging && g_Config.m_ClAvoidAutoPrediction?4:0));
+		if(ctx.recovering && g_Config.m_ClAvoidAutoPrediction)o.horizon=std::max(16,o.horizon);
 		const int react = std::clamp(releaseGuard + g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
 			leadTicks + (o.mode == 2 ? 6 : o.mode == 0 ? -4 : 0) + (pressure ? 2 : 0), 1, 50);
-		o.reuse = m_HavePlan && next && !ctx.impact && avoid::Compatible(manual, m_Manual);
+		o.reuse=m_HavePlan && next && !ctx.impact && !ctx.correction && !ctx.recovering && avoid::Compatible(manual,m_Manual);
 		if(o.reuse)
 		{
 			o.prior = avoid::Shift(m_Plan);
@@ -627,11 +720,15 @@ public:
 		const bool bounce = g_Config.m_ClAvoidAntiBounce && g_Config.m_ClAvoidAntiPush &&
 			source.GameTick() <= m_ImpactUntil;
 		const bool combo = g_Config.m_ClAvoidAntiCombo && g_Config.m_ClAvoidAntiHammer && ctx.hammer >= 0;
-		std::array<Scenario, 16> scenarios{Scenario::Hold};
+		std::array<Scenario,18> scenarios{Scenario::Hold};
 		int count = 1;
 		// Reserve room for baseline and at least three responses when possible.
 		const int scenarioLimit = std::clamp(ctx.limit / 4, 1, (int)scenarios.size());
 		auto include = [&](Scenario s) { if(count < scenarioLimit) scenarios[count++] = s; };
+		if(ctx.delay && !fireChanged && !(input.m_Fire&1))include(Scenario::Delayed);
+		if(ctx.pulls>1 && ctx.hammer>=0 && g_Config.m_ClAvoidAntiPull &&
+			g_Config.m_ClAvoidMultiPullDefense && g_Config.m_ClAvoidAntiHammer)
+			include(Scenario::SplitHit);
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
 		{
 			include(Scenario::Release);
@@ -667,6 +764,8 @@ public:
 			include(Scenario::FastHit);
 			if(o.horizon >= 6) include(Scenario::LateHit);
 		}
+		if(ctx.pulls==1 && ctx.hammer>=0 && g_Config.m_ClAvoidAntiPull && g_Config.m_ClAvoidAntiHammer)
+			include(Scenario::SplitHit);
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
 		int tth = -1;
@@ -703,10 +802,12 @@ public:
 			int deviation = 0;
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
-			vec2 expected = k->m_Vel;
+			vec2 expected=k->m_Vel,expectedPos=k->m_Pos;
+			bool validPosition=false;
 			for(int i = 0; i < count; ++i)
 			{
-				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx, index && !i ? futureTicks : 0);
+				const bool extend=index && (i==0 || scenarios[i]==critical || scenarios[i]==Scenario::Delayed);
+				auto v=Simulate(source,input,plan,horizon,scenarios[i],ctx,extend?futureTicks:0);
 				if(!v.complete || Clock::now() >= ctx.deadline) return {};
 				// The minimum can never increase after a losing scenario.
 				// Return a dominated score, never store a partial path.
@@ -743,12 +844,18 @@ public:
 				}
 				allSettled &= v.settled;
 				uncertain |= v.uncertain;
-				if(!i) { nominal = v.safe; future = v.future; }
+				if(!i)nominal=v.safe;
+				future=std::max(future,v.future);
 				combinedRisk += v.risk;
 				passed += v.safe == horizon && !v.reasons;
 				total += v.safe;
 				if(!index && !i) m_Base = m_Work;
-				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
+				if(!i && m_Work.n>1)
+				{
+					expected=m_Work.firstVelocity;
+					expectedPos=m_Work.points[1];
+					validPosition=!m_Work.gap[1];
+				}
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
 					worst = v;
@@ -765,7 +872,9 @@ public:
 			worst.nominal = nominal;
 			worst.passed = passed;
 			worst.totalTicks = total;
-			m_Worst.firstVelocity = expected;
+			m_Worst.firstVelocity=expected;
+			m_Worst.nominalPosition=expectedPos;
+			m_Worst.nominalValid=validPosition;
 			if(!index)
 			{
 				m_Base = m_Worst;
@@ -773,11 +882,13 @@ public:
 				cause = worst.reasons;
 				if(m_Danger) tth = worst.safe+1;
 				const int window = (ctx.pulls && g_Config.m_ClAvoidAntiPull) ||
-					(ctx.impact && g_Config.m_ClAvoidAntiHammer) ? std::max(react, 9) : react;
+					(ctx.impact && g_Config.m_ClAvoidAntiHammer) || ctx.recovering || ctx.correction?std::max(react,9):react;
 				const bool overhead = g_Config.m_ClAvoidAntiCeiling && (cause & Fly) && k->m_Vel.y < -0.5f;
 				const bool risingHook = g_Config.m_ClAvoidAntiCeilingHook && manual.hook && o.lifting;
 				const int bonus = (overhead ? 3 : 0) + (risingHook || o.swing ? 1 + o.releaseBias/15 : 0);
-				if(!Enabled(cause) || tth > window + bonus) worst.reasons = 0;
+				if(!Enabled(cause) || tth>window+bonus)worst.reasons=0;
+				if(budget && worst.reasons && (tth<=5 || ctx.impact || ctx.recovering || ctx.pulls>1))
+					budget->PrioritizeAvoid();
 			}
 			return worst;
 		};
@@ -860,7 +971,7 @@ public:
 			fullOnly = ctx.hammer >= 0 && g_Config.m_ClAvoidAntiHammer && full < 8;
 			options.constrained = fullOnly;
 			options.pilots = count > 1 && !fullOnly ? std::clamp(free - 4*count, 0, std::min(16, ctx.limit/4)) : 0;
-			futureTicks = fullOnly ? 0 : busy ? 5 : emergency ? 10 : o.mode == 2 || o.mode == 4 ? 15 : 6;
+			futureTicks=fullOnly?5:busy?5:emergency || ctx.recovering?10:o.mode==2 || o.mode==4?15:6;
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
@@ -944,14 +1055,17 @@ public:
 		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
 		if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		m_Expected = path.n > 1 && !path.gap[1] ? path.firstVelocity : k->m_Vel;
+		m_Sent=applied?chosen:manual;
+		m_Expected=path.n>1?path.firstVelocity:k->m_Vel;
+		m_PositionValid=path.nominalValid || (returning && path.n>1 && !path.gap[1]);
+		m_ExpectedPosition=returning && path.n>1?path.points[1]:path.nominalPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
-		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
+		const char *state=emergency?"Emergency":ctx.recovering?"Recovery":applied?"Avoiding":m_Danger || d.aborted?"Predicting":"Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
 		const char *level = !d.baseline.complete ? "unknown" : tth < 0 ? (m_Verified ? "low" : "uncertain") : tth < 6 ? "high" : "medium";
 		std::snprintf(m_Status, sizeof(m_Status), "%s | %s | %s | hit %s / %d ticks%s%s", state, level,
-			returning ? "return" : Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
+			returning?"return":Reason(cause),ticks,o.horizon,ctx.correction?" | correction":ctx.impact?" | delta-v":ctx.delay?" | delay":o.dragging?" | drag":"",d.aborted?" | budget":"");
 		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs, ctx.previews, ctx.tails);
 		return applied;
 	}

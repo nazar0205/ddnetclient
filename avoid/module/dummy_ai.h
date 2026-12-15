@@ -1065,7 +1065,7 @@ public:
 	CNetObj_PlayerInput Step(CGameWorld &world,int selfId,int ownerId,int mode,
 		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr)
 	{
-		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame);
+		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame,g_Config.m_ClAvoid!=0);
 		m_End=charge.Deadline();
 		m_VerifiedBranches=0;
 		m_Owned=true;

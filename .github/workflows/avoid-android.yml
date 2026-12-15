@@ -142,7 +142,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || '3370c120c84349f5563d18f2294bc925aedcb928' }}
+        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || '2c216932d49882262175305c468aea09449f308e' }}
         path: previous
         persist-credentials: false
     - uses: actions/checkout@v5

@@ -536,6 +536,19 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 			if(p.refire < 3) flicker += o.stability;
 			if(p.drop < 2) flicker += o.stability;
 		}
+		// Favor a continuous line over an equivalent release/recast. Never delay escape.
+		if(o.lock && o.stability && survives && !o.emergency && !o.combo && !o.swing && !o.lifting)
+		{
+			bool held=o.attached;
+			int transitions=0;
+			for(int t=0;t<std::min(10,o.horizon);++t)
+			{
+				const bool next=At(p,t).hook!=0;
+				transitions+=held!=next;
+				held=next;
+			}
+			flicker+=std::max(0,transitions-1)*o.stability/2;
+		}
 		const int score = brace - flicker + preference - displacement - futurePenalty + (survives ? 100000 : v.safe * 160 + v.passed * 120 + v.nominal * 4 + v.totalTicks) -
 			std::clamp(v.risk, 0, 2000) - cost * (o.emergency ? 1 : 3 + (100 - o.sensitivity) / 10) -
 			(v.uncertain ? 75 : 0);

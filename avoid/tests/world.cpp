@@ -19,6 +19,54 @@ static void Require(bool ok, const char *what)
 class AvoidFixture
 {
 public:
+	void VerifyDefense()
+	{
+#include "defaults.h"
+		g_Config.m_ClAvoid=1;
+		g_Config.m_ClAvoidAntiDeath=0;
+		g_Config.m_ClAvoidAntiLiveFreeze=1;
+		Require(CAvoid::Protected(CAvoid::Death|CAvoid::Live)==CAvoid::Live,"mixed hazard filtering");
+		g_Config.m_ClAvoidAntiHammer=0;
+		g_Config.m_ClAvoidAntiPull=1;
+		Require(CAvoid::Enabled(CAvoid::Freeze|CAvoid::Hammer|CAvoid::Pull),"independent pull and hammer");
+		CAvoid bot;
+		CAiBudget shared;
+		shared.Begin(w.GameTick(),0.016f,true);
+		Require(shared.Available(CAiBudget::Dummy)<shared.Remaining()/2,"reserve before Avoid");
+		shared.PrioritizeAvoid();
+		Require(!shared.Available(CAiBudget::Hold) && shared.Available(CAiBudget::Dummy)<=400,"immediate priority");
+		auto *p=w.GetCharacterById(0);
+		p->m_FreezeTime=2;
+		auto input=manual;
+		Require(!bot.Override(w,0,input),"no control while frozen");
+		p->m_FreezeTime=0;
+		++w.m_GameTick;
+		Require(!bot.Override(w,0,input) && bot.m_RecoveryEnd>w.GameTick(),"safe recovery preserves input");
+		Require(shared.Available(CAiBudget::Avoid)>0,"avoid available");
+		++w.m_GameTick;
+		auto core=p->GetCore();
+		core.m_Pos.x+=8.f;
+		p->SetCore(core);
+		g_Config.m_ClAvoidPingCompensation=1;
+		bot.Override(w,0,input,8);
+		Require(std::strstr(bot.Status(),"correction")!=nullptr,"position correction");
+		CAvoid::Context ctx{0};
+		ctx.limit=8;
+		ctx.deadline=CAvoid::Clock::now()+std::chrono::seconds(1);
+		ctx.delay=1;
+		ctx.previous={-1,0,0,10,0};
+		CAvoid::Plan plan{{1,0,0,10,0}};
+		bot.m_Entries=bot.m_CacheHits=0;
+		auto first=bot.Simulate(w,input,plan,8,CAvoid::Scenario::Hold,ctx,5);
+		const auto position=bot.m_Work.points[1];
+		auto cached=bot.Simulate(w,input,plan,8,CAvoid::Scenario::Hold,ctx,5);
+		Require(first.complete && cached.complete && first.safe==cached.safe && bot.m_CacheHits==1 && ctx.runs==1,"cache hit");
+		auto delayed=bot.Simulate(w,input,plan,8,CAvoid::Scenario::Delayed,ctx,5);
+		Require(delayed.complete && ctx.runs==2 && position!=bot.m_Work.points[1],"independent delayed branch");
+		Require(ctx.tails>0,"extended safety check");
+		std::puts("PASS mixed hazards, CPU priority, thaw, corrections, delayed input, tail and cache");
+#include "defaults.h"
+	}
 	void VerifyInput()
 	{
 		CDummyAI bot;
@@ -771,6 +819,7 @@ int AvoidBench()
 	CheckHookAim();
 	CheckDummyAI();
 	AvoidFixture(16).VerifyInput();
+	AvoidFixture(16).VerifyDefense();
 	{
 		AvoidFixture f(16);
 		CAirHold hold;
