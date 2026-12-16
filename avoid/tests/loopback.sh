@@ -13,11 +13,20 @@ cleanup() {
 }
 trap cleanup EXIT
 sleep 2
-if ! kill -0 "$server" 2>/dev/null; then tail -30 server.log; exit 1; fi
+if ! kill -0 "$server" 2>/dev/null; then grep -Ei 'error|failed|map|joining|connected|slot|warning|loopback|timeout|network' server.log | grep -Eiv 'key|rcon|password|token' | tail -30; exit 1; fi
 if ! AVOID_LOCAL_TEST=1 timeout 75 ./DDNet "cl_show_welcome 0" "cl_skip_start_menu 1" "cl_download_skins 0" "cl_refresh_rate 100" "snd_enable 0" "player_name tester" "dummy_name partner" "connect 127.0.0.1:8314" >client.log 2>&1 ||
    ! grep -q 'LOOPBACK PASS' client.log; then
-  tail -40 server.log
-  tail -60 client.log
+  grep -Ei 'error|failed|map|entered|joined|connect|slot|warning|loopback|timeout|network' server.log client.log | grep -Eiv 'key|rcon|password|token' | tail -55 || true
   exit 1
 fi
 grep 'LOOPBACK ' client.log
+
+settings="$(find "$HOME" -name settings_ddnet.cfg -print -quit)"
+test -n "$settings"
+grep -Eq '^cl_legion_distance_2 321' "$settings"
+grep -Eq '^cl_avoid_hook_aim_fov 71' "$settings"
+if grep -Eq '^cl_(avoid_(dummy_mode|main_mode|dummy_whitelist)|legion_mode_[23]) ' "$settings"; then
+  echo 'LOOPBACK FAIL session-only state saved'
+  exit 1
+fi
+echo 'LOOPBACK PASS preferences saved, no session-only modes or whitelist'

@@ -178,6 +178,23 @@ int *CClient::LegionInput(int Tick,int d) const
 		if(i>=2 && (!m_aPeers[i].m_Sent || m_aReceivedSnapshots[i]<1))continue;
 		auto *pOut=m_aInputs[i][m_aCurrentInput[i]].m_aData;
 		int Size=i<2?GameClient()->OnSnapInput(pOut,Dummy!=0,Force):GameClient()->LegionSnap(i,pOut);''')
+    # DDNet uses IsOtherTeam for both different teams and solo tees. Keep
+    # visible local solo characters in the prediction world so every slot can
+    # simulate its own movement. TeamsCore still decides all interactions.
+    replace(gc, '''if((!m_Snap.m_aCharacters[i].m_Active && pChar->m_SnapTicks > 10) || IsOtherTeam(i))
+				pChar->Destroy();''','''{
+				const bool Visible=m_Snap.m_aCharacters[i].m_Active;
+				bool LocalPeer=i==m_aLocalIds[0] || (Client()->DummyConnected() && i==m_aLocalIds[1]);
+				for(int s=2; s<IClient::LEGION_SLOTS; ++s)LocalPeer|=i==Client()->LegionId(s);
+				const bool PredictSolo=Visible && LocalPeer && m_Snap.m_LocalClientId>=0 &&
+					m_Teams.Team(i)==m_Teams.Team(m_Snap.m_LocalClientId) &&
+					(m_aClients[i].m_Solo || m_aClients[m_Snap.m_LocalClientId].m_Solo);
+				if((!Visible && pChar->m_SnapTicks>10) || (IsOtherTeam(i) && !PredictSolo))
+					pChar->Destroy();
+			}''')
+    after(gc, 'bool IsLocal = (i == m_Snap.m_LocalClientId || (PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy]));',
+          '''
+			for(int s=2;s<IClient::LEGION_SLOTS;++s)IsLocal|=i==Client()->LegionId(s);''')
     before(gc,'if(!g_Config.m_ClAntiPingPreInput)\n\t\treturn;', '''for(int s=2;s<IClient::LEGION_SLOTS;++s)
 	{
 		const int Id=Client()->LegionId(s);

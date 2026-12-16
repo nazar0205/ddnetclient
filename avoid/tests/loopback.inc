@@ -44,9 +44,14 @@ if(std::getenv("AVOID_LOCAL_TEST") && Client()->State()==IClient::STATE_ONLINE)
 			const int aIds[]={m_aLocalIds[0],m_aLocalIds[1],Client()->LegionId(2),Client()->LegionId(3)};
 			for(int Id:aIds)
 			{
+				if(Id>=0 && Id<MAX_CLIENTS)
+					log_info("test","LOOPBACK id=%d active=%d solo=%d predicted=%d",Id,(int)m_Snap.m_aCharacters[Id].m_Active,
+						(int)m_aClients[Id].m_Solo,m_PredictedWorld.GetCharacterById(Id)?1:0);
 				if(!Check(Id>=0 && Id<MAX_CLIENTS && !Seen[Id] && m_PredictedWorld.GetCharacterById(Id),"distinct predicted IDs"))return;
 				Seen[Id]=true;
 			}
+			g_Config.m_ClLegionDistance2=321;
+			g_Config.m_ClAvoidHookAimFov=71;
 			g_Config.m_ClAvoidMainMode=2;
 			g_Config.m_ClAvoidDummyMode=2;
 			g_Config.m_ClLegionMode2=1;
@@ -57,7 +62,8 @@ if(std::getenv("AVOID_LOCAL_TEST") && Client()->State()==IClient::STATE_ONLINE)
 		{
 			for(int s=0;s<4;++s)
 			{
-				if(!Check(m_aLegionOwned[s] && LegionMode(s) && Client()->LegionInput(Client()->PredGameTick(g_Config.m_ClDummy),s),"AI/wire ownership"))return;
+				const auto &Bot=s==0?m_MainAI:s==1?m_DummyAI:m_aExtraAI[s-2];
+				if(!Check(Bot.Owned() && m_aLegionOwned[s] && LegionMode(s) && Client()->LegionInput(Client()->PredGameTick(g_Config.m_ClDummy),s),"AI/wire ownership"))return;
 			}
 			if(Phase>4 && !Check((m_LegionView>=2?m_LegionView:g_Config.m_ClDummy)==Phase-5,"view"))return;
 			if(Phase==8)Console()->ExecuteLine("legion_stop",IConsole::CLIENT_ID_UNSPECIFIED);
