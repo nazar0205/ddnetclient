@@ -334,7 +334,9 @@ class CDummyAI
 	CNetObj_PlayerInput Input(CGameWorld &world,CCharacter &self,CCharacter *target,
 		Action a,int fire,bool guardian,int ownerId,bool rescue=false)
 	{
-		if(!target){a.swing=false;a.hook=0;}
+		// A terrain hook may be the only escape even with no enemy in range.
+		if(!target)a.swing=false;
+		if(!guardian && target && Allied(target->GetCid())){a.swing=false;a.hook=0;}
 		if(target && !guardian && a.hook && self.Core()->HookedPlayer()==target->GetCid())
 		{
 			const auto pos=target->GetPos();
@@ -639,6 +641,15 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int advance=edge?brake:desired;
 			const bool contact=attack && CanSwing(world,self,*target,delta,false,ownerId);
 			if(attack && falling)add({brake,1,0,false,delta},0);
+			if(guardian && target && !danger)
+			{
+				if(rescue)
+				{
+					if(CanSwing(world,self,*target,delta,true,ownerId))add({brake,0,0,true,delta},2);
+					add({-toward,0,1,true,lead},1);
+				}
+				else add({desired,0,0,false,route},3);
+			}
 			if(contact)add({advance,0,0,true,delta},2);
 			// Give airborne interceptions a slot before any fixed-duration pull.
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
@@ -944,6 +955,58 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		return in;
 	}
 public:
+	struct Squad
+	{
+		dummy_ai::Roster ids=dummy_ai::EmptyRoster, jobs=dummy_ai::EmptyRoster;
+		int tick=-1,mask=0;
+		std::array<bool,MAX_CLIENTS> allies{};
+	};
+	// Build once for the predicted tick, independent of camera or callback order.
+	static const dummy_ai::Roster &AssignRescue(CGameWorld &world,Squad &team,const dummy_ai::Roster &ids,
+		int mask,const std::array<bool,MAX_CLIENTS> &allowed)
+	{
+		const int tick=world.GameTick();
+		if(team.tick==tick && team.ids==ids && team.mask==mask && team.allies==allowed)return team.jobs;
+		const bool continuous=team.tick>=0 && team.tick<=tick && tick-team.tick<=2 && team.ids==ids;
+		dummy_ai::RescueMatcher match;
+		auto *map=world.Collision();
+		if(map && mask)
+		{
+			std::array<CCharacter *,dummy_ai::Slots> rescuers{};
+			for(int s=0;s<dummy_ai::Slots;++s)
+			{
+				auto *p=world.GetCharacterById(ids[s]);
+				if((mask&(1<<s)) && p && !Frozen(*p))rescuers[s]=p;
+			}
+			for(int i=0;i<MAX_CLIENTS;++i)
+			{
+				if(!allowed[i])continue;
+				auto *p=world.GetCharacterById(i);
+				if(!p)continue;
+				const bool frozen=Frozen(*p);
+				if(!frozen && !(g_Config.m_ClAvoidDummyPredictRescue && (TileRisk(*map,p->GetPos()) || RiskSoon(world,*p,8))))continue;
+				std::array<float,dummy_ai::Slots> cost;
+				cost.fill(-1.f);
+				for(int s=0;s<dummy_ai::Slots;++s)
+				{
+					auto *r=rescuers[s];
+					if(!r || r==p || !r->CanCollide(i))continue;
+					const float gap=distance(r->GetPos(),p->GetPos());
+					if(gap>g_Config.m_ClAvoidDummyRange)continue;
+					const bool blocked=map->IntersectLine(r->GetPos(),p->GetPos(),nullptr,nullptr)!=0;
+					if(blocked && !g_Config.m_ClAvoidDummyNavigation)continue;
+					// Prefer a clear route or an existing safe attachment. A small
+					// handoff cost keeps near-equal rescuer distances from churning.
+					cost[s]=gap+(blocked?2048.f:0.f)+(continuous && team.jobs[s]==i?0.f:32.f)+
+						(r->Core()->HookedPlayer()==i?0.f:80.f);
+				}
+				match.Add(i,frozen,i==ids[0],cost);
+			}
+		}
+		team.jobs=match.Result();
+		team.tick=tick;team.mask=mask;team.ids=ids;team.allies=allowed;
+		return team.jobs;
+	}
 	const char *Status()const{return m_Status;}
 	void Identity(int id,const char *name)
 	{
@@ -955,6 +1018,7 @@ public:
 		if(m_ObserveId==id)m_ObserveId=m_ObserveTick=-1;
 		if(m_RescueId==id)m_RescueId=m_SafeSince=-1;
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
+		if(m_LastTarget==id)m_LastTarget=-1;
 		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
@@ -992,7 +1056,8 @@ public:
 		return best;
 	}
 	CNetObj_PlayerInput Step(CGameWorld &world,int selfId,int ownerId,int mode,
-		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,bool followMain=false,int maxUs=0,bool rescueEnabled=true,int follow=0)
+		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,bool followMain=false,int maxUs=0,bool rescueEnabled=true,int follow=0,
+		Squad *team=nullptr,const dummy_ai::Roster &ids=dummy_ai::EmptyRoster,int mask=0,int slot=-1)
 	{
 		m_Follow=follow>0?follow:g_Config.m_ClAvoidDummyFollow;
 		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame);
@@ -1006,6 +1071,7 @@ public:
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
+			m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}
@@ -1013,6 +1079,7 @@ public:
 		{
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
+			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
 			m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
@@ -1043,6 +1110,9 @@ public:
 			m_Watch={};
 			m_Learned={};
 		}
+		int assigned=-2;
+		if(team && slot>=0 && slot<dummy_ai::Slots && ids[slot]==selfId)
+			assigned=AssignRescue(world,*team,ids,mask,m_Allies)[slot];
 		int rescueId=-1;
 		float rescueRank=1e30f;
 		if(rescueEnabled && dummy_ai::RescueEnabled(mode,g_Config.m_ClAvoidDummyAutoRescue))
@@ -1050,11 +1120,13 @@ public:
 			for(int i=0;i<MAX_CLIENTS;++i)
 			{
 				auto *p=world.GetCharacterById(i);
+				if(assigned!=-2 && i!=assigned && (assigned>=0 || i!=m_RescueId))continue;
 				if(!p || i==selfId || !Allied(i) || !self->CanCollide(i))continue;
 				const float d=distance(self->GetPos(),p->GetPos());
 				if(d>range)continue;
 				const bool frozen=Frozen(*p);
 				const bool risk=g_Config.m_ClAvoidDummyPredictRescue && (TileRisk(*world.Collision(),p->GetPos()) || RiskSoon(world,*p,8));
+				if(assigned==-1 && (frozen || risk))continue;
 				bool pending=i==m_RescueId;
 				if(pending && !frozen && !risk)
 				{

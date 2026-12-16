@@ -5,6 +5,14 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	RescueMatcher match;
+	match.Add(7,true,true,{1.f,2.f,-1.f,-1.f});
+	match.Add(8,true,false,{3.f,-1.f,-1.f,-1.f});
+	assert((match.Result()==Roster{8,7,-1,-1}));
+	match.Add(9,false,false,{0.f,0.f,100.f,50.f});
+	assert((match.Result()==Roster{8,7,-1,9}));
+	match.Add(10,true,false,{0.f,-1.f,-1.f,1000.f});
+	assert((match.Result()==Roster{8,7,9,10}));
 	FreezeWatch watch;
 	for(int tick=0;tick<179;++tick)
 	{

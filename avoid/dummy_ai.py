@@ -3,6 +3,7 @@ def install(replace):
     h = 'src/game/client/gameclient.h'
     replace(h, 'CNetObj_PlayerInput m_DummyInput;', '''CNetObj_PlayerInput m_DummyInput;
 	CDummyAI m_DummyAI, m_MainAI;
+	CDummyAI::Squad m_LegionSquad{};
 	bool m_aLegionOwned[dummy_ai::Slots]{};
 	bool m_aLegionRelease[dummy_ai::Slots]{};
 	CDummyAI m_aExtraAI[dummy_ai::Slots-2];
@@ -103,6 +104,7 @@ bool CGameClient::LegionSelect(int Slot)
 
 void CGameClient::LegionStop()
 {
+	m_LegionSquad={};
 	// Ownership remains until the next wire callback sends a neutral release.
 	for(int i=0;i<dummy_ai::Slots;++i)
 		m_aLegionRelease[i]=m_aLegionRelease[i] || m_aLegionOwned[i] || (i>=2 && m_Controls.m_LegionManualSlot==i);
@@ -115,6 +117,7 @@ void CGameClient::LegionStop()
 void CGameClient::LegionDrop(int Slot)
 {
 	if(Slot<2 || Slot>=dummy_ai::Slots)return;
+	m_LegionSquad={};
 	m_aExtraAI[Slot-2].Reset();
 	m_aLegionOwned[Slot]=m_aLegionRelease[Slot]=false;
 	m_aLegionCpuUs[Slot]=0;
@@ -177,13 +180,18 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 			for(int Id:m_aLocalIds)if(Id>=0&&Id<MAX_CLIENTS)Allowed[Id]=true;
 			std::array<int,dummy_ai::Slots> Ids;
 			Ids.fill(-1);
-			int Active=0;
+			int Active=0,Rescuers=0;
 			for(int s=0;s<dummy_ai::Slots;++s)
 			{
 				if(s==1 && !Client()->DummyConnected())continue;
 				Ids[s]=s<2?m_aLocalIds[s]:Client()->LegionId(s);
 				if(Ids[s]>=0 && Ids[s]<MAX_CLIENTS)Allowed[Ids[s]]=true;
-				if(Ids[s]>=0 && LegionMode(s))++Active;
+				if(Ids[s]>=0 && Ids[s]<MAX_CLIENTS && LegionMode(s) && !m_aLegionRelease[s] && m_PredictedWorld.GetCharacterById(Ids[s]))
+				{
+					++Active;
+					if(Rescue[s] && dummy_ai::RescueEnabled(LegionMode(s),g_Config.m_ClAvoidDummyAutoRescue))
+						Rescuers|=1<<s;
+				}
 			}
 			const int Other=Ids[0];
 			const int Owner=Other>=0 && m_PredictedWorld.GetCharacterById(Other)?Other:Self;
@@ -193,7 +201,8 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 				const int64_t CpuStart=time_get();
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
 					&m_Controls.m_AiBudget,Follow[Slot]!=0,
-					Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Rescue[Slot]!=0,Dist[Slot]);
+					Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Rescue[Slot]!=0,Dist[Slot],
+					Active>1?&m_LegionSquad:nullptr,Ids,Rescuers,Slot);
 				m_aLegionCpuUs[Slot]=(int)((time_get()-CpuStart)*1000000/time_freq());
 				Out.m_NextWeapon=Previous.m_NextWeapon;
 				Out.m_PrevWeapon=Previous.m_PrevWeapon;
@@ -274,7 +283,7 @@ int CGameClient::LegionSnap(int Slot,int *pData)
     for fn in ('OnConnected','OnReset'):
         anchor=f'void CGameClient::{fn}()\n{{'
         replace(gc,anchor,anchor+'\n\tLegionStop();for(int s=2;s<dummy_ai::Slots;++s)LegionDrop(s);m_MainAI.Reset();m_DummyAI.Reset();\n\tm_aLegionOwned[0]=m_aLegionOwned[1]=false;m_aLegionRelease[0]=m_aLegionRelease[1]=false;\n\tm_LegionView=0;m_Controls.ClearLegionManual();')
-    replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_DummyAI.Reset();m_aLegionOwned[1]=m_aLegionRelease[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
+    replace(gc,'void CGameClient::OnDummyDisconnect()\n{','void CGameClient::OnDummyDisconnect()\n{\n\tm_LegionSquad={};m_DummyAI.Reset();m_aLegionOwned[1]=m_aLegionRelease[1]=false;\n\tg_Config.m_ClAvoidDummyMode=0;')
     replace(cc,'void CControls::OnConsoleInit()\n{','void CControls::OnConsoleInit()\n{\n\tConsole()->Register("legion_stop", "", CFGFLAG_CLIENT, [](IConsole::IResult *, void *pUser) { static_cast<CControls *>(pUser)->GameClient()->LegionStop(); }, this, "Stop all Legion AI controllers");')
     replace(cc,'void CControls::OnConsoleInit()\n{','''void CControls::OnConsoleInit()
 {

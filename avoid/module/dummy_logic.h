@@ -22,6 +22,54 @@ struct FreezeWatch
 	}
 };
 constexpr int Slots=4;
+using Roster=std::array<int,Slots>;
+constexpr Roster EmptyRoster{-1,-1,-1,-1};
+
+// A mask represents up to four occupied rescuers. Iterate in descending
+// order so an ally can't be allocated twice in a single pass.
+class RescueMatcher
+{
+	struct Choice
+	{
+		int frozen=0,owner=0,count=0;
+		float cost=0;
+		Roster jobs=EmptyRoster;
+		bool Better(const Choice &other)const
+		{
+			if(frozen!=other.frozen)return frozen>other.frozen;
+			if(owner!=other.owner)return owner>other.owner;
+			if(count!=other.count)return count>other.count;
+			return cost<other.cost;
+		}
+	};
+	std::array<Choice,1<<Slots> m_Best{};
+public:
+	void Add(int id,bool frozen,bool owner,const std::array<float,Slots> &cost)
+	{
+		for(int mask=(1<<Slots)-2;mask>=0;--mask)
+		{
+			if(mask && !m_Best[mask].count)continue;
+			for(int s=0;s<Slots;++s)
+			{
+				if((mask&(1<<s)) || cost[s]<0.f)continue;
+				auto next=m_Best[mask];
+				next.jobs[s]=id;
+				next.cost+=cost[s];
+				next.frozen+=frozen;
+				next.owner+=owner;
+				++next.count;
+				auto &best=m_Best[mask|(1<<s)];
+				if(next.Better(best))best=next;
+			}
+		}
+	}
+	Roster Result()const
+	{
+		Choice best;
+		for(const auto &candidate:m_Best)if(candidate.Better(best))best=candidate;
+		return best.jobs;
+	}
+};
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
 inline bool ManualSelected(int view,int initialized,int mode,bool owned,bool release)

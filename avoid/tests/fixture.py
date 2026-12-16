@@ -40,3 +40,10 @@ patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\
 loopback = (Path(__file__).parent / 'loopback.inc').read_text()
 patch('src/game/client/gameclient.cpp', '#include "gameclient.h"', '#include "gameclient.h"\n#include <cstdlib>')
 patch('src/game/client/gameclient.cpp', 'void CGameClient::OnUpdate()\n{', 'void CGameClient::OnUpdate()\n{\n' + loopback)
+
+# Compare against the exact pre-audit bot and its own selection/scoring helpers.
+base = Path('baseline75/avoid/module')
+logic = (base / 'dummy_logic.h').read_text().replace('namespace dummy_ai', 'namespace dummy75')
+bot = (base / 'dummy_ai.h').read_text().replace('#include "dummy_logic.h"', '')
+bot = bot.replace('dummy_ai::', 'dummy75::').replace('class CDummyAI', 'class CDummyAI75')
+(root / 'src/game/client/avoid/baseline75.h').write_text(logic + '\n' + bot)

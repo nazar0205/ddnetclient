@@ -26,17 +26,17 @@ if(std::getenv("AVOID_LOCAL_TEST") && Client()->State()==IClient::STATE_ONLINE)
 		if(Phase==0 && Seconds>0.8 && m_aLocalIds[0]>=0)
 		{
 			Advance();
-			Console()->ExecuteLine("dummy_connect");
+			Console()->ExecuteLine("dummy_connect",IConsole::CLIENT_ID_UNSPECIFIED);
 		}
 		else if(Phase==1 && Seconds>5.5 && Client()->DummyConnected() && m_aLocalIds[1]>=0)
 		{
 			Advance();
-			Console()->ExecuteLine("legion_connect 2");
+			Console()->ExecuteLine("legion_connect 2",IConsole::CLIENT_ID_UNSPECIFIED);
 		}
 		else if(Phase==2 && Seconds>5.5 && Client()->LegionId(2)>=0)
 		{
 			Advance();
-			Console()->ExecuteLine("legion_connect 3");
+			Console()->ExecuteLine("legion_connect 3",IConsole::CLIENT_ID_UNSPECIFIED);
 		}
 		else if(Phase==3 && Seconds>1.0 && Client()->LegionId(3)>=0)
 		{
@@ -60,7 +60,7 @@ if(std::getenv("AVOID_LOCAL_TEST") && Client()->State()==IClient::STATE_ONLINE)
 				if(!Check(m_aLegionOwned[s] && LegionMode(s) && Client()->LegionInput(Client()->PredGameTick(g_Config.m_ClDummy),s),"AI/wire ownership"))return;
 			}
 			if(Phase>4 && !Check((m_LegionView>=2?m_LegionView:g_Config.m_ClDummy)==Phase-5,"view"))return;
-			if(Phase==8)Console()->ExecuteLine("legion_stop");
+			if(Phase==8)Console()->ExecuteLine("legion_stop",IConsole::CLIENT_ID_UNSPECIFIED);
 			else if(!Check(LegionSelect(Phase-4),"switch"))return;
 			Advance();
 		}
@@ -73,13 +73,13 @@ if(std::getenv("AVOID_LOCAL_TEST") && Client()->State()==IClient::STATE_ONLINE)
 					!pLast->m_Hook && !pLast->m_Direction && !pLast->m_Jump && !(pLast->m_Fire&1),"neutral stop"))return;
 			}
 			Advance();
-			Console()->ExecuteLine("legion_disconnect 3");
+			Console()->ExecuteLine("legion_disconnect 3",IConsole::CLIENT_ID_UNSPECIFIED);
 		}
 		else if(Phase==10 && Seconds>0.5)
 		{
 			if(!Check(m_LegionView==0 && Client()->LegionId(3)<0 && Client()->LegionId(2)>=0 && Client()->DummyConnected(),"isolated disconnect"))return;
 			Advance();
-			Console()->ExecuteLine("legion_disconnect 2");
+			Console()->ExecuteLine("legion_disconnect 2",IConsole::CLIENT_ID_UNSPECIFIED);
 			Client()->DummyDisconnect(nullptr);
 		}
 		else if(Phase==11 && Seconds>0.6)

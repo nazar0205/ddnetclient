@@ -4,6 +4,7 @@
 #include <game/client/avoid/dummy_ai.h>
 #include <game/client/avoid/air_hold.h>
 #include <game/client/avoid/dummy_ai_47.h>
+#include <game/client/avoid/baseline75.h>
 #include <game/client/avoid/air_hold_47.h>
 #include <game/mapbugs.h>
 #include "legacy.h"
@@ -695,6 +696,107 @@ static void BotBench(const char *version)
 	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
 }
 
+static void CheckSquad()
+{
+	using namespace dummy_ai;
+	using Clock=std::chrono::steady_clock;
+	const Roster ids{0,1,2,3};
+	std::array<bool,MAX_CLIENTS> allies{};
+	for(int id:ids)allies[id]=true;
+	const auto init=[](CCharacter &p){
+		p.m_IsLocal=true;
+		p.SetActiveWeapon(WEAPON_HAMMER);
+		p.SetWeaponGot(WEAPON_HAMMER,true);
+		p.SetWeaponAmmo(WEAPON_HAMMER,10);
+	};
+	int rescues=0;
+	for(int cycle=0;cycle<16;++cycle)
+	{
+		AvoidFixture f(16);
+		f.hammer=true;
+		f.Spawn(1,378+cycle,561,0,0);
+		f.Spawn(2,764,561,0,0);
+		f.Spawn(3,722-cycle,561,0,0);
+		for(int id:ids)init(*f.w.GetCharacterById(id));
+		f.w.GetCharacterById(0)->m_FreezeTime=120;
+		f.w.GetCharacterById(2)->m_FreezeTime=120;
+		CDummyAI::Squad team;
+		auto jobs=CDummyAI::AssignRescue(f.w,team,ids,15,allies);
+		Require(jobs==Roster{-1,0,-1,2},"two separate rescue lanes");
+		jobs=CDummyAI::AssignRescue(f.w,team,ids,2,allies);
+		Require(jobs==Roster{-1,0,-1,-1},"disabled rescuer");
+		CAiBudget budget;
+		std::array<CDummyAI,4> bots;
+		std::array<CNetObj_PlayerInput,4> inputs{};
+		for(int tick=0;tick<18;++tick)
+		{
+			for(int k=0;k<4;++k)
+			{
+				const int s=(k+cycle)%4;
+				inputs[s]=bots[s].Step(f.w,s,0,Hybrid,allies,inputs[s],0.016f,&budget,false,Share(0.016f,4),true,0,&team,ids,15,s);
+			}
+			for(int s:ids)f.w.GetCharacterById(s)->OnDirectInput(&inputs[s]);
+			++f.w.m_GameTick;
+			for(int s:ids)f.w.GetCharacterById(s)->OnPredictedInput(&inputs[s]);
+			f.w.Tick();
+			if(!f.w.GetCharacterById(0)->m_FreezeTime && !f.w.GetCharacterById(2)->m_FreezeTime)
+			{
+				++rescues;
+				break;
+			}
+		}
+	}
+	std::printf("SQUAD simultaneous rescues=%d/16\n",rescues);
+	Require(rescues==16,"free both before timers expire");
+	for(float frame:{0.008f,0.016f,0.025f})
+	{
+		AvoidFixture f(16);
+		f.hammer=true;
+		for(int s=1;s<4;++s)f.Spawn(s,336+s*152,561,0,0);
+		for(int s:ids)
+		{
+			init(*f.w.GetCharacterById(s));
+			f.Spawn(4+s,392+s*152,561,0,0);
+		}
+		CDummyAI::Squad team;
+		CAiBudget budget;
+		std::array<CDummyAI,4> bots;
+		std::array<CNetObj_PlayerInput,4> inputs{};
+		int acted[4]{},bad=0,over=0;
+		std::vector<int> times;
+		for(int tick=0;tick<100;++tick)
+		{
+			const auto start=Clock::now();
+			for(int k=0;k<4;++k)
+			{
+				const int s=(k+tick)%4;
+				const auto before=inputs[s];
+				auto out=bots[s].Step(f.w,s,0,Aggressive,allies,before,frame,&budget,false,Share(frame,4),true,0,&team,ids,15,s);
+				acted[s]+=out.m_Direction || out.m_Hook || out.m_Jump || out.m_Fire!=before.m_Fire;
+				Require(!(out.m_Fire&1) && (out.m_PlayerFlags&PLAYERFLAG_PLAYING),"per-slot counters");
+				inputs[s]=out;
+			}
+			const int elapsed=(int)std::chrono::duration_cast<std::chrono::microseconds>(Clock::now()-start).count();
+			times.push_back(elapsed);
+			over+=elapsed>Share(frame,1)+100;
+			for(int s:ids)f.w.GetCharacterById(s)->OnDirectInput(&inputs[s]);
+			++f.w.m_GameTick;
+			for(int s:ids)f.w.GetCharacterById(s)->OnPredictedInput(&inputs[s]);
+			f.w.Tick();
+			for(int s:ids)
+			{
+				const int held=f.w.GetCharacterById(s)->Core()->HookedPlayer();
+				bad+=held>=0 && held<4;
+			}
+		}
+		std::sort(times.begin(),times.end());
+		std::printf("SQUAD frame_ms=%.0f active=%d,%d,%d,%d allyHooks=%d p95_us=%d over100us=%d/100\n",
+			frame*1000,acted[0],acted[1],acted[2],acted[3],bad,times[94],over);
+		for(int n:acted)Require(n>0,"no starved slot");
+		Require(!bad,"four-AI friendly hook");
+	}
+}
+
 static void CheckSharedBudget()
 {
 	AvoidFixture f(16);
@@ -995,11 +1097,14 @@ int AvoidBench()
 	}
 	g_Config.m_ClAvoidDummyAdaptive=1;
 	BotBench<CDummyAI47,CAirHold47>("47");
+	BotBench<CDummyAI75,CAirHold>("75");
 	BotBench<CDummyAI,CAirHold>("current");
 	TimerBench();
 	PullBench();
 	MovingBench<CDummyAI47>("47");
+	MovingBench<CDummyAI75>("75");
 	MovingBench<CDummyAI>("current");
+	CheckSquad();
 	CheckSharedBudget();
 	return 0;
 }
