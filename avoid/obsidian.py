@@ -83,7 +83,6 @@ DETAIL = {
 'HookAimPredict': ('Predicts short target motion using known velocity and map collision.', 'Кратко прогнозирует движение цели по скорости и столкновениям с картой.'),
 'HookAimDraw': ('Displays the aim cone in the game.', 'Показывает конус прицеливания в игре.'),
 'DummyMode': ('Off / Aggressive / Guardian / Hybrid; independent of camera selection. Requires a connected dummy.', 'Off / Aggressive / Guardian / Hybrid; независимо от выбора камеры. Нужен подключённый dummy.'),
-'FormationSpacing': ('Preferred minimum spacing between escorting allies; zero disables spacing correction.', 'Желаемая минимальная дистанция между сопровождающими; ноль отключает коррекцию.'),
 'MainMode': ('Session-only full control of the main character: 0 Off, 1 Aggressive, 2 Hybrid. Manual gameplay input does not turn it off. Stop via Legion Stop.', 'Полное управление основным персонажем на время сессии: 0 Off, 1 Aggressive, 2 Hybrid. Ручной ввод не выключает ИИ. Остановка через Legion Stop.'),
 'FollowMain': ('Optional dummy escort: return to the main character when far away or idle. Rescue takes priority.', 'Дополнительное сопровождение: dummy возвращается к основному персонажу на большой дистанции или без задачи. Спасение имеет приоритет.'),
 'DummyFollow': ('Desired Guardian distance from owner, in map units.', 'Желаемая дистанция Guardian от владельца в единицах карты.'),
