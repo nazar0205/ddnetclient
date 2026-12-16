@@ -168,7 +168,8 @@ inline CandidateList Generate(Action a, const Options &o)
 		add(brace);
 		if(o.move)
 		{
-			for(int d : {-1, 1})
+			const int first=o.exitDir>0?1:-1;
+			for(int d : {first,-first})
 			{
 				brace.action.dir = d;
 				add(brace);

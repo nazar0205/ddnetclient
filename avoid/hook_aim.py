@@ -4,13 +4,15 @@ def install(replace):
     replace(ch, '#include <game/client/avoid/hammer.h>', '#include <game/client/avoid/hammer.h>\n#include <game/client/avoid/hook_aim.h>')
     replace(ch, '\tCAutoHammer m_aAutoHammer[NUM_DUMMIES]{};', '\tCAutoHammer m_aAutoHammer[NUM_DUMMIES]{};\n\tCHookAim m_aHookAim[NUM_DUMMIES]{};')
     cc = 'src/game/client/components/controls.cpp'
-    anchor = '\tconst bool Hammer = m_aAutoHammer[Dummy].Apply'
-    replace(cc, anchor, '''	const bool Aim = m_aHookAim[Dummy].Apply(GameClient()->m_PredictedWorld,
+    anchor = '\tif(g_Config.m_ClAvoid && Playing)'
+    replace(cc, anchor, '''	// Simulate the assisted launch, never redirect an Avoid correction afterwards.
+	const bool Aim = m_aHookAim[Dummy].Apply(GameClient()->m_PredictedWorld,
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
-		Playing && g_Config.m_ClAvoidHookAim && !Applied && !ManualWeapon &&
+		Playing && g_Config.m_ClAvoidHookAim && !ManualWeapon &&
 		!(EffectiveInput.m_Fire & 1), m_aInputData[Dummy].m_Hook != 0);
-	Applied = Applied || Aim;
 ''' + anchor)
+    anchor = '\tconst bool Hammer = m_aAutoHammer[Dummy].Apply'
+    replace(cc, anchor, '\tApplied = Applied || Aim;\n'+anchor)
     replace(cc, 'for(auto &Hammer : m_aAutoHammer) Hammer.Reset();', 'for(auto &Hammer : m_aAutoHammer) Hammer.Reset();\n\tfor(auto &Aim : m_aHookAim) Aim.Reset();')
     replace(cc, 'm_aAutoHammer[g_Config.m_ClDummy].Reset();', 'm_aAutoHammer[g_Config.m_ClDummy].Reset();\n\tm_aHookAim[g_Config.m_ClDummy].Reset();')
     gc = 'src/game/client/gameclient.cpp'

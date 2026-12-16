@@ -15,14 +15,16 @@ def install(replace):
     cc = 'src/game/client/components/controls.cpp'
     replace(cc, 'if(g_Config.m_ClAvoid && !g_Config.m_DbgStress &&', 'const bool Playing = !g_Config.m_DbgStress &&')
     replace(cc, 'Client()->State() == IClient::STATE_ONLINE)\n\t{\n\t\tconst int Lead', 'Client()->State() == IClient::STATE_ONLINE;\n\tif(g_Config.m_ClAvoid && Playing)\n\t{\n\t\tconst int Lead')
-    anchor = '\tSend = Send || Applied || m_aAvoidApplied[g_Config.m_ClDummy];'
-    replace(cc, anchor, '''
-	const int Dummy = g_Config.m_ClDummy;
+    anchor = '\tif(g_Config.m_ClAvoid && Playing)'
+    replace(cc, anchor, """	const int Dummy = g_Config.m_ClDummy;
 	const auto &Last = m_aLastData[Dummy];
 	const bool ManualWeapon = EffectiveInput.m_Fire != Last.m_Fire ||
 		EffectiveInput.m_NextWeapon != Last.m_NextWeapon ||
 		EffectiveInput.m_PrevWeapon != Last.m_PrevWeapon ||
 		EffectiveInput.m_WantedWeapon != Last.m_WantedWeapon;
+""" + anchor)
+    anchor = '\tSend = Send || Applied || m_aAvoidApplied[g_Config.m_ClDummy];'
+    replace(cc, anchor, '''
 	const bool Hammer = m_aAutoHammer[Dummy].Apply(GameClient()->m_PredictedWorld,
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
 		Playing && g_Config.m_ClAvoidAutoHammer && !Applied && !ManualWeapon &&

@@ -696,6 +696,40 @@ static void BotBench(const char *version)
 	std::printf("BOT hold within16=%d/200 mean_final_y_error=%.2f\n",near,error/200);
 }
 
+static void CheckReplayIsolation()
+{
+	AvoidFixture f(16);
+	f.hammer=true;
+	f.Spawn(1,580,561,0,0);
+	f.Spawn(2,630,561,0,0);
+	CGameWorld sim;
+	for(int pass=0;pass<8;++pass)
+	{
+		if(pass==3)f.Spawn(9,744,561,0,0);
+		sim.CopyWorldAvoid(&f.w);
+		auto *a=sim.GetCharacterById(1);
+		auto *b=sim.GetCharacterById(2);
+		Require(a && b && a!=f.w.GetCharacterById(1) && b!=f.w.GetCharacterById(2),"independent trial");
+		Require(!sim.m_AvoidStrikeConnected && sim.m_AvoidStrikeTarget==-1,"clear last trial contact");
+		sim.m_AvoidTargetId=1;
+		sim.m_AvoidStrikeTarget=2;
+		auto in=f.manual;
+		a->OnDirectInput(&in);
+		in.m_Fire=2;
+		in.m_TargetX=pass%2?-200:200;
+		a->OnDirectInput(&in);
+		Require(sim.m_AvoidStrikeConnected==(pass%2==0),"a pulse alone is not contact");
+		Require(f.w.GetCharacterById(2)->Core()->m_Vel==vec2(0,0) && !f.w.m_pChild,"isolated force");
+	}
+	std::array<bool,MAX_CLIENTS> allies{};
+	CDummyAI bot;
+	auto in=f.manual;
+	in.m_NextWeapon=62;in.m_PrevWeapon=4;
+	auto out=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,in,0.016f);
+	Require(out.m_NextWeapon==62 && out.m_PrevWeapon==4,"preserve weapon counters");
+	std::puts("PASS detached world reuse, roster change, real hammer contacts, weapon counters");
+}
+
 static void CheckSquad()
 {
 	using namespace dummy_ai;
@@ -1104,6 +1138,7 @@ int AvoidBench()
 	MovingBench<CDummyAI47>("47");
 	MovingBench<CDummyAI75>("75");
 	MovingBench<CDummyAI>("current");
+	CheckReplayIsolation();
 	CheckSquad();
 	CheckSharedBudget();
 	return 0;

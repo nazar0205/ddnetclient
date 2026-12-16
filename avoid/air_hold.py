@@ -4,7 +4,7 @@ def install(replace):
     replace(ch,'#include <game/client/avoid/dummy_ai.h>','#include <game/client/avoid/dummy_ai.h>\n#include <game/client/avoid/air_hold.h>')
     replace(ch,'\tCAvoid m_Avoid;','\tCAvoid m_Avoid;\n\tCAirHold m_AirHold;')
     cc='src/game/client/components/controls.cpp'
-    anchor='\tconst bool Aim = m_aHookAim[Dummy].Apply'
+    anchor='\tApplied = Applied || Aim;'
     replace(cc,anchor,'''	// Horizontal movement guides HOLD; manual jump/hook/fire cancels it.
 	// Avoid safety corrections take precedence without changing the saved goal.
 	const auto &Manual = m_aInputData[Dummy];

@@ -41,6 +41,7 @@ class CDummyAI
 	float m_BestGap=0.f;
 	int m_CombatTick=-1,m_ObserveTick=-1,m_LastFireTick=-1,m_ObserveId=-1;
 	int m_ObservedKind=0,m_CombatPower=-1;
+	int m_NextWeapon=0,m_PrevWeapon=0;
 	float m_ObserveDistance=0.f;
 	std::array<dummy_ai::FreezeWatch,MAX_CLIENTS> m_Watch{};
 	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist };
@@ -284,7 +285,7 @@ class CDummyAI
 		for(int i=0;i<MAX_CLIENTS;++i)
 		{
 			auto *p=world.GetCharacterById(i);
-			if(!p || p==&self || p==&target || !self.CanCollide(i) || (!guardian && i!=ownerId && !Allied(i)))continue;
+			if(!p || p==&self || p==&target || (!guardian && i!=ownerId && !Allied(i)) || !self.CanCollide(i))continue;
 			const auto d=p->GetPos()-origin;
 			if(avoid_hammer::Hits(wire,d.x,d.y,radius,p->GetProximityRadius()))return false;
 		}
@@ -315,19 +316,27 @@ class CDummyAI
 			if(along>0.f && length(offset-dir*along)<26.f)
 				scan=std::min(reach,std::max(step+16.f,along+36.f));
 		}
-		vec2 end=origin+dir*scan;
-		world.Collision()->IntersectLineTeleHook(origin,end,&end,nullptr);
-		const float limit=distance(origin,end);
+		float limit=scan;
+		bool clipped=false;
 		for(int i=0;i<MAX_CLIENTS;++i)
 		{
 			auto *p=world.GetCharacterById(i);
-			if(!p || p==&self || !self.CanCollide(i) || !forbidden(i))continue;
+			if(!p || p==&self || !forbidden(i) || !self.CanCollide(i))continue;
 			const auto d=p->GetPos()-origin;
-			const float along=dot(d,dir);
-			if(along>=(flying?-32.f:0.f) && along<=limit+32.f && length(d-dir*along)<36.f)return false;
 			const auto next=d+p->Core()->m_Vel;
-			const float projected=dot(next,dir);
-			if(projected>=0.f && projected<=limit+32.f && length(next-dir*projected)<36.f)return false;
+			const float along=dot(d,dir),projected=dot(next,dir);
+			const bool current=along>=(flying?-32.f:0.f) && along<=limit+32.f && length(d-dir*along)<36.f;
+			const bool future=projected>=0.f && projected<=limit+32.f && length(next-dir*projected)<36.f;
+			if(!current && !future)continue;
+			// The map trace is needed only if a protected tee intersects the ray.
+			if(!clipped)
+			{
+				vec2 end=origin+dir*scan;
+				world.Collision()->IntersectLineTeleHook(origin,end,&end,nullptr);
+				limit=distance(origin,end);
+				clipped=true;
+			}
+			if((current && along<=limit+32.f) || (future && projected<=limit+32.f))return false;
 		}
 		return true;
 	}
@@ -358,6 +367,8 @@ class CDummyAI
 		in.m_PlayerFlags=PLAYERFLAG_PLAYING;
 		in.m_Direction=a.dir;in.m_Jump=a.jump;in.m_Hook=a.hook;
 		in.m_WantedWeapon=WEAPON_HAMMER+1;
+		in.m_NextWeapon=m_NextWeapon;
+		in.m_PrevWeapon=m_PrevWeapon;
 		const auto aim=avoid_hammer::Toward(a.aim.x,a.aim.y);
 		in.m_TargetX=aim.x;in.m_TargetY=aim.y;
 		const bool swing=a.swing && target && !Frozen(self) &&
@@ -372,6 +383,7 @@ class CDummyAI
 		if(Clock::now()>=deadline)return {};
 		m_Sim.CopyWorldAvoid(&source);
 		m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=selfId;
+		m_Sim.m_AvoidStrikeTarget=targetId;
 		auto &cfg=m_Sim.m_WorldConfig;
 		cfg.m_PredictEvents=false;
 		cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
@@ -390,7 +402,7 @@ class CDummyAI
 		float reward=0.f,safetyCost=0.f;
 		float closestHazard=initialHazard;
 		int safeRescueTicks=0,insideTicks=0;
-		bool hooked=false,struck=false;
+		bool hooked=false;
 		float pushProgress=0.f;
 		for(int tick=0;tick<horizon;++tick)
 		{
@@ -407,7 +419,6 @@ class CDummyAI
 			}
 			const int currentFire=tick==0?fire:self->AvoidFire();
 			auto in=Input(m_Sim,*self,target,a,currentFire,guardian,ownerId,rescue);
-			struck|=in.m_Fire!=currentFire && !(currentFire&1);
 			self->OnDirectInput(&in);
 			++m_Sim.m_GameTick;
 			self->OnPredictedInput(&in);
@@ -488,6 +499,7 @@ class CDummyAI
 					score+=(initialHazard-finalHazard)*(3.f+3.f*aggression)-finalHazard;
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
+				const bool struck=m_Sim.m_AvoidStrikeConnected;
 				if(struck)score+=35.f*aggression;
 				if(hooked && (!freezeIntel || initialHazard>closestHazard))score+=30.f;
 				if(!hooked && !struck && !insideTicks && !navigation && dist>60.f &&
@@ -943,7 +955,6 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			// Only use a contact swing on a timeout. Never send an untested pull or chase.
 			if(!completed && target && !guardian && !falling && CanSwing(world,self,*target,delta,false,ownerId))
 				chosen={{brake,0,0,true,delta},{},101,2};
-			m_Sim.Clear();
 			m_Combat=chosen;m_CombatTick=tick;m_CombatPower=power;
 			m_LastTarget=targetId;m_LastMode=task;m_LastRescue=rescue;m_LastThreat=threatId;m_LastDanger=danger;
 			m_ObservedKind=chosen.kind;
@@ -1023,7 +1034,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_ObservedKind=0;m_ObserveDistance=0.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -1059,6 +1070,9 @@ public:
 		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,bool followMain=false,int maxUs=0,bool rescueEnabled=true,int follow=0,
 		Squad *team=nullptr,const dummy_ai::Roster &ids=dummy_ai::EmptyRoster,int mask=0,int slot=-1)
 	{
+		// Preserve packet counters in the trial, including wraparound after a camera switch.
+		m_NextWeapon=previous.m_NextWeapon;
+		m_PrevWeapon=previous.m_PrevWeapon;
 		m_Follow=follow>0?follow:g_Config.m_ClAvoidDummyFollow;
 		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame);
 		m_End=charge.Deadline();
@@ -1066,12 +1080,13 @@ public:
 		m_Owned=true;
 		CNetObj_PlayerInput neutral{};
 		neutral.m_PlayerFlags=PLAYERFLAG_PLAYING;neutral.m_TargetY=-1;
+		neutral.m_NextWeapon=m_NextWeapon;neutral.m_PrevWeapon=m_PrevWeapon;
 		neutral.m_Fire=dummy_ai::Fire(previous.m_Fire,false,INPUT_STATE_MASK);
 		auto *self=world.GetCharacterById(selfId);
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_Watch={};m_LastTarget=-1;
+			m_Sim.Clear();m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}

@@ -7,6 +7,8 @@ def install(get, replace, changes):
 	void CopyWorldAvoid(CGameWorld *pFrom);
 	int m_AvoidTargetId = -1;
 	bool m_AvoidHammerHit = false;
+	int m_AvoidStrikeTarget = -1;
+	bool m_AvoidStrikeConnected = false;
 	bool m_AvoidTeleport = false;
 	bool m_AvoidAmbiguous = false;
 	bool m_AvoidPush = false;''')
@@ -23,6 +25,8 @@ def install(get, replace, changes):
     clone = clone.replace(old, '''	m_pParent = nullptr;
 	m_pChild = nullptr;
 	m_LocalClientId = -1;
+	m_AvoidStrikeTarget = -1;
+	m_AvoidStrikeConnected = false;
 	m_AvoidTeleport = m_AvoidAmbiguous = m_AvoidPush = m_AvoidHammerHit = false;''')
     old = '''				pCopy->m_pParent = pEnt;
 				pEnt->m_pChild = pCopy;'''
@@ -46,10 +50,9 @@ def install(get, replace, changes):
 	}
 	if(Reuse && !pSrc && !pDst)
 	{
-		for(CCharacter *pChar : m_apCharacters)
+		for(auto *pEntity=m_apFirstEntityTypes[ENTTYPE_CHARACTER]; pEntity; pEntity=pEntity->m_pNextTypeEntity)
 		{
-			if(!pChar)
-				continue;
+			auto *pChar=static_cast<CCharacter *>(pEntity);
 			auto *pNext = pChar->m_pNextTypeEntity;
 			auto *pPrev = pChar->m_pPrevTypeEntity;
 			*pChar = *pFrom->GetCharacterById(pChar->GetCid());
@@ -66,6 +69,9 @@ def install(get, replace, changes):
     char = 'src/game/client/prediction/entities/character.cpp'
     anchor = 'bool CCharacter::TakeDamage(vec2 Force, int Dmg, int From, int Weapon)\n{'
     replace(char, anchor, anchor + '''
+	if(Weapon == WEAPON_HAMMER && From == GameWorld()->m_AvoidTargetId &&
+		GameWorld()->m_AvoidStrikeTarget == GetCid())
+		GameWorld()->m_AvoidStrikeConnected = true;
 	if(Weapon == WEAPON_HAMMER && From != GetCid() && GameWorld()->m_AvoidTargetId == GetCid())
 		GameWorld()->m_AvoidHammerHit = true;''')
     anchor = 'm_Core.SetAntiPingInterfereCallback([this](int ClientId, bool DisallowReset) {'

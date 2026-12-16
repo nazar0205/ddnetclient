@@ -582,7 +582,8 @@ public:
 		const int maxRuns = g_Config.m_ClAvoidSimulationBudget;
 		ctx.limit = std::min(maxRuns, budgets[o.mode]);
 		int us = std::min(g_Config.m_ClAvoidBudgetUs, times[o.mode]);
-		if(o.mode==3 && (g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidAirHold))
+		if(o.mode==3 && (g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidMainMode ||
+			g_Config.m_ClLegionMode2 || g_Config.m_ClLegionMode3 || g_Config.m_ClAvoidAirHold))
 			us=std::min(us,frame>0.0185f?1400:pressure?2600:1800);
 		ctx.deadline = std::min(charge.Deadline(), start + std::chrono::microseconds(us));
 		const int depth[] = {8, 14, 22, busy ? 10 : 16, g_Config.m_ClAvoidPrediction};
@@ -747,7 +748,7 @@ public:
 				combinedRisk += v.risk;
 				passed += v.safe == horizon && !v.reasons;
 				total += v.safe;
-				if(!index && !i) m_Base = m_Work;
+				// m_Base is committed only after all scenarios complete.
 				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
@@ -834,7 +835,17 @@ public:
 				options.exitDir = local->IsGrounded() && !ctx.impact ? incoming :
 					std::abs(k->m_Vel.x) > 2.f ? (k->m_Vel.x > 0 ? -1 : 1) : incoming;
 				// On descent, avoid landing inside the next contact radius.
-				if(k->m_Vel.y > 0.5f) options.exitDir = -incoming;
+				if(k->m_Vel.y > 0.5f)
+				{
+					options.exitDir = -incoming;
+					// When bracketed during landing, retain a viable escape lane
+					// instead of steering back into the second hammer.
+					if(ctx.secondHammer>=0 && std::abs(k->m_Vel.x)>1.f)
+					{
+						const float other=k->m_Pos.x-source.GetCharacterById(ctx.secondHammer)->Core()->m_Pos.x;
+						if(other*delta.x<0.f)options.exitDir=k->m_Vel.x>0.f?1:-1;
+					}
+				}
 				options.anchorWeight = 1000;
 				options.directionWeight = 250;
 			}
@@ -864,7 +875,16 @@ public:
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
-			if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(std::min(us/3, g_Config.m_ClAvoidHookBudget))), cause);
+			// A grabbed ground anchor stays fixed regardless of aim changes.
+			// A constrained combo only has room for steering while holding it.
+			if(options.combo && options.constrained && options.attached && options.hook && options.aim &&
+				k->m_HookPos.y>k->m_Pos.y && !manual.hook && options.cap>1)
+			{
+				const vec2 dir=normalize(k->m_HookPos-k->m_Pos);
+				options.count=1;
+				options.anchors[0]={0,0,1,(int)std::lround(400*dir.x),(int)std::lround(400*dir.y)};
+			}
+			else if(options.cap > 1) Anchors(*local, options, std::min(ctx.deadline, Clock::now() + std::chrono::microseconds(std::min(us/3, g_Config.m_ClAvoidHookBudget))), cause);
 			if(options.combo && options.smart && options.count && k->m_HookState == HOOK_IDLE &&
 				Clock::now() < ctx.deadline)
 			{
@@ -933,7 +953,8 @@ public:
 			d.index = 0;
 			d.best = d.baseline;
 		}
-		m_Sim.Clear();
+		// Keep detached characters for the next exact-order copy. Clear()
+		// on reset still releases the cache on map changes and disconnect.
 		m_Drawing = true;
 		m_HavePlan = d.index != 0;
 		m_LastId = id;
