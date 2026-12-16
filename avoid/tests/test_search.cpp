@@ -215,6 +215,18 @@ int main(){
  assert(!ReadyToStrike(5,4,0,true,60.f,63.f));
  assert(!ReadyToStrike(5,4,0,false,64.f,63.f));
  std::cout<<"PASS replay respects contact range, fire edges and reload\n";
+ for(int gap=2;gap<=5;++gap){
+  assert(PairStrikeDelay(true,false,false,gap)==0);
+  assert(PairStrikeDelay(true,false,true,gap)==gap);
+  assert(PairStrikeDelay(false,false,false,gap)==1);
+  assert(PairStrikeDelay(false,false,true,gap)==gap+1);
+  assert(PairStrikeDelay(false,true,false,gap)==gap);
+  assert(PairStrikeDelay(false,true,true,gap)==0);
+  assert(ReadyToStrike(0,PairStrikeDelay(true,false,false,gap),0,false,40.f,63.f));
+  assert(!ReadyToStrike(gap-1,PairStrikeDelay(true,false,true,gap),0,false,40.f,63.f));
+  assert(ReadyToStrike(gap,PairStrikeDelay(true,false,true,gap),0,false,40.f,63.f));
+ }
+ std::cout<<"PASS early, staggered and crossed pair timing\n";
  Options bounce{};
  bounce.bounce=true; bounce.brakeDir=-1; bounce.cap=2;
  d=Search(manual,bounce,[](Candidate p,int,int h){

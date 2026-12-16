@@ -473,6 +473,12 @@ inline CandidateList Generate(Action a, const Options &o)
 }
 
 // Evaluate the actual simulated stop rather than extrapolating friction.
+// Paired strikes bracket both orderings and immediate or delayed initiation.
+inline int PairStrikeDelay(bool early, bool crossed, bool secondary, int gap)
+{
+	if(crossed) return secondary ? 0 : gap;
+	return (early ? 0 : 1) + (secondary ? gap : 0);
+}
 inline bool ReadyToStrike(int tick, int delay, int reload, bool pressed, float distance, float reach)
 {
 	return !pressed && reload <= 0 && tick >= delay && distance <= reach;

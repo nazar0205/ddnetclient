@@ -25,7 +25,7 @@ class CAvoid
 		Freeze = 1, Death = 2, Deep = 4, Live = 8, Pull = 16, Push = 32,
 		Hammer = 64, Speedup = 128, Fall = 256, Fly = 512, Multi = 1024
 	};
-	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach, LateRelease, FastHit, LateHit, SplitOther, DragTurn, CrossHit, RushHit, Squeeze };
+	enum class Scenario { Hold, Release, Reverse, Split, Hit, SecondHit, Combo, Approach, LateRelease, FastHit, LateHit, SplitOther, DragTurn, CrossHit, RushHit, Squeeze, EarlyPair };
 	struct Path
 	{
 		std::array<vec2, 51> points{};
@@ -251,7 +251,7 @@ class CAvoid
 	{
 		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo ||
 			scenario == Scenario::FastHit || scenario == Scenario::LateHit ||
-			scenario == Scenario::CrossHit || scenario == Scenario::RushHit;
+			scenario == Scenario::CrossHit || scenario == Scenario::RushHit || scenario == Scenario::EarlyPair;
 		const bool dropping = scenario == Scenario::LateRelease && t == 4;
 		const bool turning = scenario == Scenario::DragTurn && t == 3;
 		if(t > 0 && !striking && !dropping && !turning) return;
@@ -261,7 +261,7 @@ class CAvoid
 		{
 			if(p == &local || !p->CanCollide(local.GetCid())) continue;
 			const vec2 offset = local.Core()->m_Pos - p->Core()->m_Pos;
-			const bool pair = scenario == Scenario::Combo || scenario == Scenario::CrossHit;
+			const bool pair = scenario == Scenario::Combo || scenario == Scenario::CrossHit || scenario == Scenario::EarlyPair;
 			const bool delayed = pair && p->GetCid() == second;
 			const bool attacker = striking && (p->GetCid() == hammer || delayed);
 			const bool pulling = p->Core()->HookedPlayer() == local.GetCid();
@@ -290,8 +290,8 @@ class CAvoid
 				const float radius = p->GetProximityRadius();
 				const float reach = radius*0.75f + radius*0.5f + local.GetProximityRadius();
 				const int gap = std::clamp((int)(length(offset)/14.f), 2, 5);
-				const int delay = scenario == Scenario::CrossHit ? (delayed ? 0 : gap) :
-					delayed ? 1+gap : scenario == Scenario::FastHit ? 0 : scenario == Scenario::LateHit ? 4 : 1;
+				const int delay = pair ? avoid::PairStrikeDelay(scenario == Scenario::EarlyPair, scenario == Scenario::CrossHit, delayed, gap) :
+					scenario == Scenario::FastHit ? 0 : scenario == Scenario::LateHit ? 4 : 1;
 				if(scenario == Scenario::RushHit && length(offset) > radius*1.5f)
 					in.m_Direction = offset.x > 0 ? 1 : -1;
 				const bool press = avoid::ReadyToStrike(t, delay, p->AvoidReload(), fire & 1, length(offset), reach);
@@ -316,7 +316,7 @@ class CAvoid
 		cfg.m_PredictFreeze = 1;
 		if(scenario == Scenario::Hit || scenario == Scenario::SecondHit || scenario == Scenario::Combo ||
 			scenario == Scenario::FastHit || scenario == Scenario::LateHit ||
-			scenario == Scenario::CrossHit || scenario == Scenario::RushHit) cfg.m_PredictWeapons = true;
+			scenario == Scenario::CrossHit || scenario == Scenario::RushHit || scenario == Scenario::EarlyPair) cfg.m_PredictWeapons = true;
 		auto *p = m_Sim.GetCharacterById(ctx.id);
 		if(!p) return {};
 		p->m_CanMoveInFreeze = false;
@@ -655,6 +655,9 @@ public:
 		if(ctx.secondHammer >= 0 && g_Config.m_ClAvoidAntiHammer && o.mode != 0) {
 			if(combo) { include(Scenario::Combo); include(Scenario::CrossHit); }
 			include(Scenario::SecondHit);
+			// Cover the missing immediate primary swing followed by its partner.
+			// Preserve the existing scenarios and reserve a slot for contact pressure.
+			if(combo && ctx.limit >= 24 && count+1 < scenarioLimit) include(Scenario::EarlyPair);
 		}
 		if(ctx.nearCount && g_Config.m_ClAvoidAntiPush && o.mode != 0)
 		{
