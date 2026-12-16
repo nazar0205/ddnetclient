@@ -125,18 +125,35 @@ inline int Cost(Action a, Action b)
 	return 3 * std::abs(a.dir - b.dir) + 4 * (a.jump != b.jump) +
 		5 * (a.hook != b.hook) + 2 * (a.x != b.x || a.y != b.y);
 }
+// Between input transition ticks, At() is constant. Compare the union of
+// both plans' edges instead of replaying identical input at every tick.
+// The caller already checked tick zero. Keep exact aim comparisons even
+// when the hook is idle, because other input consumers may use the aim.
+inline bool SameTimelineAfterFirst(const Candidate &a, const Candidate &b, int horizon)
+{
+	if(horizon <= 0) return false;
+	auto sameAt = [&](int tick) { return tick <= 0 || tick >= horizon || Same(At(a, tick), At(b, tick)); };
+	auto events = [&](const Candidate &p) {
+		auto edge = [&](int tick) { return tick >= 51 || sameAt(tick); };
+		if(!edge(p.turn) || !edge(p.settle) || !edge(p.drop) || !edge(p.refire) || !edge(p.detach) || !edge(p.third)) return false;
+		if(p.release != 0 && !sameAt(1)) return false;
+		if(p.release == 2 && !sameAt(2)) return false;
+		if(p.release == 3 && (!sameAt(p.second) || (p.second >= 0 && p.second < horizon-1 && !sameAt(p.second+1)))) return false;
+		return true;
+	};
+	return events(a) && events(b);
+}
 struct CandidateList
 {
 	std::array<Candidate, 192> data{};
 	int size = 0;
 	bool add(Candidate p, int horizon)
 	{
+		const Action first = At(p, 0);
 		for(int i = 0; i < size; i++)
 		{
-			if(!Same(At(data[i], 0), At(p, 0))) continue;
-			int t = 1;
-			while(t < horizon && Same(At(data[i], t), At(p, t))) ++t;
-			if(t == horizon) return false;
+			if(!Same(At(data[i], 0), first)) continue;
+			if(SameTimelineAfterFirst(data[i], p, horizon)) return false;
 		}
 		if(size == (int)data.size()) return false;
 		data[size++] = p;

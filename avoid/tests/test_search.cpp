@@ -1,8 +1,38 @@
 #include "avoid_search.h"
 #include <cassert>
 #include <iostream>
+#include <random>
 using namespace avoid;
 int main(){
+ // Compare event-based deduplication with the original per-tick reference.
+ // Include coincident/out-of-range transitions, changed aim, and identical plans.
+ std::mt19937 rng(12345);
+ auto makePlan=[&]{
+  Candidate p;
+  p.action={int(rng()%3)-1,int(rng()%2),int(rng()%2),int(rng()%4),int(rng()%4)};
+  p.release=rng()%4;
+  auto time=[&]{return rng()%2?51:int(rng()%60)-3;};
+  p.turn=time();p.settle=time();p.drop=time();p.refire=time();p.detach=time();p.third=time();p.second=time();
+  p.direction=int(rng()%3)-1;p.finalDir=int(rng()%3)-1;
+  p.aimX=rng()%4;p.aimY=rng()%4;p.thirdX=rng()%4;p.thirdY=rng()%4;
+  return p;
+ };
+ std::array<Candidate,1000> pool;
+ for(auto &p:pool)p=makePlan();
+ for(int i=0;i<100000;++i){
+  Candidate a=pool[rng()%pool.size()],b=i%3==0?a:pool[rng()%pool.size()];
+  if(i%3==1){b=a;b.turn=int(rng()%60)-3;b.release=rng()%4;}
+  const int h=rng()%70;
+  bool reference=Same(At(a,0),At(b,0));
+  int t=1;
+  while(reference && t<h && Same(At(a,t),At(b,t)))++t;
+  reference=reference && t==h;
+  assert(reference==(Same(At(a,0),At(b,0)) && SameTimelineAfterFirst(a,b,h)));
+  CandidateList list;
+  assert(list.add(a,h));
+  assert(list.add(b,h)==!reference);
+ }
+ std::cout<<"PASS 100000 candidate deduplication equivalence checks\n";
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
  o.anchors[0]={0,0,1,0,-200};o.count=1;
  auto d=Search(manual,o,[](Candidate,int,int h){return Outcome{h,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS safe manual input is untouched\n";
