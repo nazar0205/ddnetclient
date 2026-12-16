@@ -1,0 +1,116 @@
+// Extra deterministic layouts for the headless DDNet client. No synthetic
+// outcome flags: count actual collision, hammer contact and sustained freeze.
+static void LegionLab()
+{
+#include "defaults.h"
+	g_Config.m_ClAvoid=1;
+	g_Config.m_ClAvoidAntiPush=1;
+	for(int mode=0;mode<6;++mode)
+	{
+		int lost=0,reverse=0,oscillation=0,changed=0,restored=0;
+		float retreat=0.f;
+		for(int j=0;j<16;++j)
+		{
+			AvoidFixture f(16);
+			const int side=j%2?1:-1;
+			const float edge=side>0?352.f:320.f;
+			f.Column(side>0?11:9,TILE_FREEZE);
+			auto *p=f.w.GetCharacterById(0);
+			auto core=p->GetCore();
+			core.m_Pos.x=edge-side*(mode>=4?1:3+j/2);
+			p->SetCore(core);
+			const float start=core.m_Pos.x;
+			CAvoid planner;
+			int prior=0;
+			bool counter=false;
+			for(int t=0;t<42;++t)
+			{
+				auto in=f.manual;
+				in.m_Direction=mode==1 || mode>=4?side:0;
+				if(mode==4)
+				{
+					in.m_TargetX=-side*127;in.m_TargetY=-377;
+					in.m_Hook=t%15<5;in.m_Jump=t==0 || t==9;in.m_Fire=(t/6*2)&INPUT_STATE_MASK;
+				}
+				if(mode==5 && t==10)
+				{
+					auto corrected=p->GetCore();corrected.m_Pos.x-=side*64.f;
+					p->SetCore(corrected);
+				}
+				if(mode<4 && (t==2 || (mode==2 && t%5==2) || (mode==3 && t>=2 && t<30)))
+					p->AddVelocity(vec2(side*(mode==0?4.f:mode==1?7.f:mode==2?3.f:1.f),0));
+				auto before=in;
+				planner.Override(f.w,0,in,0,0.016f,in.m_Fire!=p->AvoidFire());
+				if(mode==5 && t==10)restored+=in.m_Direction==side;
+				before.m_Direction=in.m_Direction;
+				if(std::memcmp(&before,&in,sizeof(in)))++changed;
+				if(in.m_Direction==-side)counter=true;
+				if(prior*in.m_Direction<0)++oscillation;
+				prior=in.m_Direction;
+				p->OnDirectInput(&in);++f.w.m_GameTick;p->OnPredictedInput(&in);f.w.Tick();
+				if(f.Lost()){++lost;break;}
+			}
+			reverse+=counter;
+			if(mode!=5)retreat+=std::max(0.f,(start-p->GetPos().x)*side);
+		}
+		std::printf("EDGE-LAB mode=%d n=16 lost=%d counter=%d switched=%d otherFields=%d meanBack=%.2f restored=%d\n",
+			mode,lost,reverse,oscillation,changed,retreat/16.f,restored);
+	}
+	for(int layout=0;layout<7;++layout)
+	{
+		int saves=0,delay=0,lost=0,collateral=0,idle=0,hits=0,grabs=0;
+		const bool rescue=layout<4;
+		for(int j=0;j<16;++j)
+		{
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *self=f.Spawn(1,rescue?441+j*6:layout==4?544+j*2:480,561,0,0);
+			f.w.m_LocalClientId=1;
+			self->m_IsLocal=true;
+			auto *target=rescue?f.w.GetCharacterById(0):f.Spawn(2,layout==4?500:538+j*5,561,0,0);
+			CCharacter *block=nullptr;
+			std::array<bool,MAX_CLIENTS> allies{};
+			allies[0]=true;
+			if(rescue)
+			{
+				target->m_FreezeTime=145;
+				block=f.Spawn(2,layout==1?398:368+j%4,561,0,0);
+				block->m_FreezeTime=145;
+				if(layout==2){f.Spawn(3,404+j%4,561,0,0)->m_FreezeTime=145;allies[2]=allies[3]=true;}
+				if(layout==3)f.Row(15,TILE_SOLID);
+			}
+			else f.Column(layout==4?20:22,TILE_FREEZE);
+			f.w.m_AvoidTargetId=1;f.w.m_AvoidStrikeTarget=target->GetCid();
+			CDummyAI ai;
+			CNetObj_PlayerInput input{};
+			int quiet=0;
+			bool jam=false,bad=false,hook=false;
+			vec2 pos=self->GetPos();
+			for(int t=1;t<=120;++t)
+			{
+				input=ai.Step(f.w,1,0,rescue?dummy_ai::Guardian:dummy_ai::Aggressive,allies,input,0.016f,nullptr,false,1200);
+				auto peer=f.manual;
+				if(layout==6){peer.m_Direction=-1;peer.m_Jump=t%18==4;peer.m_Hook=t%21<12;peer.m_TargetX=-200;peer.m_TargetY=-330;}
+				f.w.m_AvoidStrikeConnected=false;
+				self->OnDirectInput(&input);
+				if(!rescue)target->OnDirectInput(&peer);
+				++f.w.m_GameTick;self->OnPredictedInput(&input);
+				if(!rescue)target->OnPredictedInput(&peer);
+				f.w.Tick();
+				hits+=f.w.m_AvoidStrikeConnected;
+				hook|=self->Core()->HookedPlayer()==target->GetCid();
+				bad|=block && (!block->m_FreezeTime || self->Core()->HookedPlayer()==2 ||
+					(layout==2 && (!f.w.GetCharacterById(3)->m_FreezeTime || self->Core()->HookedPlayer()==3)));
+				if(self->m_FreezeTime){++lost;break;}
+				if(rescue && !target->m_FreezeTime){++saves;delay+=t;break;}
+				if(distance(pos,self->GetPos())>10.f || f.w.m_AvoidStrikeConnected || (target->m_FreezeTime && !rescue))
+				{quiet=0;pos=self->GetPos();}
+				else if(++quiet==20)jam=true;
+			}
+			if(!rescue && RemainsFrozen(f,*self,*target,input))++saves;
+			idle+=jam;collateral+=bad;grabs+=hook;
+		}
+		std::printf("TEAM-LAB layout=%d n=16 success=%d ticks=%d unsafe=%d collateral=%d stuck=%d hits=%d grabbed=%d\n",
+			layout,saves,delay,lost,collateral,idle,hits,grabs);
+	}
+}

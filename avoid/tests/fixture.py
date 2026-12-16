@@ -24,6 +24,7 @@ defaults = re.findall(r'MACRO_CONFIG_INT\((ClAvoid\w*), \w+, (\d+),', (root / 's
 assert len(defaults) >= 30
 (root / 'defaults.h').write_text(''.join(f'g_Config.m_{name} = {value};\n' for name, value in defaults))
 (root / 'bench.cpp').write_text((Path(__file__).parent / 'world.cpp').read_text())
+(root / 'legion.inc').write_text((Path(__file__).parent / 'legion.inc').read_text())
 with (root / 'CMakeLists.txt').open('a') as out:
     out.write('\ntarget_sources(game-client PRIVATE bench.cpp)\n')
 
