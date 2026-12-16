@@ -109,6 +109,8 @@ struct Options
 	bool lifting = false, strike = false, edge = false;
 	int anchorWeight = 0, directionWeight = 0, exitDir = 0;
 	bool combo = false, bounce = false;
+	int pushDir = 0;
+	bool pushEdge = false, pushLatched = false, pushStop = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
@@ -492,6 +494,7 @@ struct Decision
 	Outcome baseline{}, best{};
 	int index = 0, simulations = 0;
 	bool aborted = false;
+	bool pushCounter = false, pushEdge = false;
 };
 
 // Refine a small beam of complete rollouts. The caller retains the path only
@@ -505,8 +508,44 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	r.baseline = r.best = eval(r.choice, 0, o.horizon);
 	r.simulations = 1;
 	r.aborted = !r.baseline.complete;
-	if(r.aborted || r.baseline.safe >= o.horizon || !r.baseline.reasons) return r;
-	prepare(o, r.baseline);
+	if(r.aborted) return r;
+	const bool danger = r.baseline.safe < o.horizon && r.baseline.reasons;
+	if(!danger && !o.pushLatched) return r;
+	if(danger) prepare(o, r.baseline);
+	// An observed shove or held edge input first gets a short steering-only
+	// response. Every accepted pulse must survive the existing full replay.
+	if(o.pushDir && o.move && o.brake && available())
+	{
+		const int attempts = o.pushStop ? 1 : 2;
+		for(int i = 0; i < attempts && available(); ++i)
+		{
+			Candidate pulse{manual};
+			pulse.action.dir = o.pushStop ? 0 : o.pushDir;
+			if(!o.pushStop)
+			{
+				pulse.turn = i ? 3 : 1;
+				pulse.direction = o.pushEdge ? 0 : manual.dir;
+			}
+			if(Same(At(pulse, 0), manual)) continue;
+			const Outcome v = eval(pulse, 1, o.horizon);
+			++r.simulations;
+			if(!v.complete)
+			{
+				if(!v.discarded) r.aborted = true;
+				break;
+			}
+			if(v.discarded || v.reasons || v.safe < o.horizon || v.nominal < r.baseline.nominal ||
+				v.future >= 6000) continue;
+			r.choice = pulse;
+			r.best = v;
+			r.index = 1;
+			r.pushCounter = true;
+			r.pushEdge = o.pushEdge;
+			save();
+			return r;
+		}
+	}
+	if(!danger || r.aborted) return r;
 	const int caps[] = {12, 28, 64, 36, 48};
 	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 192);
 	if(cap == 1 || !available()) return r;

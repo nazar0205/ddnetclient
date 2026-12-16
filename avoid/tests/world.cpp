@@ -278,6 +278,53 @@ static void CheckSwitchFreezeHorizon()
 	std::printf("PASS terminal switch freeze parity (%d cases)\n", checked);
 #include "defaults.h"
 }
+static void CheckAntiPush()
+{
+	// Mirror the literal-edge retreat; release or disable the same switch to
+	// restore normal control. The older exact edge-stop test remains below.
+	for(int sign : {-1,1})
+	{
+#include "defaults.h"
+		g_Config.m_ClAvoid=1;
+		g_Config.m_ClAvoidAntiPush=1;
+		g_Config.m_ClAvoidMode=4;
+		g_Config.m_ClAvoidSimulationBudget=96;
+		g_Config.m_ClAvoidBudgetUs=10000;
+		AvoidFixture f(16);
+		f.Column(sign>0?11:9,TILE_FREEZE);
+		auto *p=f.w.GetCharacterById(0);
+		auto core=p->GetCore();
+		core.m_Pos.x=sign>0?351.f:321.f;
+		p->SetCore(core);
+		const float start=core.m_Pos.x;
+		CAvoid planner;
+		auto manual=f.manual;
+		manual.m_Direction=sign;
+		int opposite=0, towardAfter=0;
+		for(int tick=0;tick<16;++tick)
+		{
+			auto input=manual;
+			planner.Override(f.w,0,input);
+			if(input.m_Direction==-sign) ++opposite;
+			else if(opposite && input.m_Direction==sign) ++towardAfter;
+			p->OnDirectInput(&input);
+			++f.w.m_GameTick;
+			p->OnPredictedInput(&input);
+			f.w.Tick();
+			Require(!f.Lost(),"anti-push edge survival");
+		}
+		const float retreat=(start-p->Core()->m_Pos.x)*sign;
+		Require(opposite>0 && !towardAfter && retreat>=3.f && retreat<=16.f,
+			"anti-push bounded mirrored retreat without oscillation");
+		manual.m_Direction=-sign;
+		Require(!planner.Override(f.w,0,manual),"anti-push manual direction restored");
+		g_Config.m_ClAvoidAntiPush=0;
+		manual.m_Direction=0;
+		Require(!planner.Override(f.w,0,manual),"anti-push disabled");
+		std::printf("PASS anti-push edge sign=%d retreat=%.1f reverse=%d\\n",sign,retreat,opposite);
+	}
+#include "defaults.h"
+}
 static void CheckControls()
 {
 #include "defaults.h"
@@ -1119,6 +1166,7 @@ int AvoidBench()
 		return 0;
 	}
 	CheckSwitchFreezeHorizon();
+	CheckAntiPush();
 	CheckControls();
 	CheckHammer();
 	CheckHookAim();
@@ -1200,6 +1248,7 @@ int AvoidBench()
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
 			AvoidFixture f(s);
+			if(s == 30) g_Config.m_ClAvoidAntiPush=0; // legacy one-unit stop, mirrored ON behavior tested above
 			CAvoid advanced;
 			CLegacy previous;
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
@@ -1367,7 +1416,7 @@ int AvoidBench()
 			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
 				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
 		}
-		if(variant == 2) Require(saves >= 51 && !lostWins && !regressions && !falseActions, "rescue and safe manual regression");
+		if(variant == 2) Require(saves == 54 && threats == 54 && !lostWins && !regressions && !falseActions, "54/54 safety and zero regression gate");
 	}
 	g_Config.m_ClAvoidDummyAdaptive=1;
 	BotBench<CDummyAI47,CAirHold47>("47");

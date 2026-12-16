@@ -36,7 +36,7 @@ DETAIL = {
 'AntiPull': ('Models incoming hook pull and release alternatives.', 'Учитывает затягивание чужим крюком и варианты отпускания.'),
 'MultiPullDefense': ('Adds alternatives for multiple incoming hooks; requires Anti Pull.', 'Добавляет варианты нескольких чужих крюков; требует Anti Pull.'),
 'AntiHammer': ('Models nearby hammer impacts and associated protective actions.', 'Учитывает удары ближайших игроков молотом и защитные действия.'),
-'AntiPush': ('Models contact and approach risks from other collidable players.', 'Учитывает опасность контакта и сближения с другими игроками.'),
+'AntiPush': ('Counters external horizontal shoves and held input at a literal freeze edge; replays safe short steering, then settles until release.', 'Компенсирует внешний толчок и удержание движения вплотную к фризу; проверяет короткое обратное движение, затем останавливается до отпускания.'),
 'AntiFall': ('Enables fall-related protection in the hazard filter.', 'Включает защиту при падении в фильтре опасностей.'),
 'AntiFly': ('Enables flight-related protection in the hazard filter.', 'Включает защиту при полёте в фильтре опасностей.'),
 'AntiFreeze': ('Enables protection from normal freeze tiles.', 'Включает защиту от обычного фриза.'),
@@ -114,7 +114,7 @@ def command(name, label):
 # Internal algorithm switches are still accessible in Expert and via console.
 def page(name):
     if name in ('', 'Mode', 'Prediction', 'Sensitivity', 'SafetyMargin', 'ReactionThreshold',
-                'ManualHookPriority', 'EdgeDistance', 'HoldStrength', 'MaxRetreat',
+                'ManualHookPriority', 'AntiPush', 'EdgeDistance', 'HoldStrength', 'MaxRetreat',
                 'HookAccuracy', 'HookStability', 'ReleaseSensitivity', 'RehookSensitivity', 'HookSafetyMargin'):
         return 0
     if name in ('SimulationBudget', 'BudgetUs', 'HookBudget', 'HookCandidates',

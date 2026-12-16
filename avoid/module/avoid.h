@@ -47,6 +47,9 @@ class CAvoid
 	float m_HoldX = 0;
 	bool m_Holding = false;
 	int m_ImpactUntil = -1;
+	int m_EdgePushDir = 0;
+	float m_EdgePushStart = 0.f;
+	bool m_ExpectedValid = false, m_LastPeerNear = false;
 	int m_PullTicks = 0, m_ReturnUntil = -1;
 	float m_HomeY = 0;
 	int m_LastId = -1, m_LastTick = -1;
@@ -486,6 +489,8 @@ public:
 		m_ReturnUntil = -1;
 		m_PullTicks = 0;
 		m_ImpactUntil = -1;
+		m_EdgePushDir = 0;
+		m_ExpectedValid = m_LastPeerNear = false;
 		m_LastId = -1;
 		m_Sim.Clear();
 		std::snprintf(m_Status, sizeof(m_Status), "Avoid | Idle");
@@ -506,6 +511,9 @@ public:
 		const Action manual = Read(input);
 		m_Base.hook = m_Selected.hook = false;
 		const bool next = id == m_LastId && source.GameTick() == m_LastTick+1;
+		if(!g_Config.m_ClAvoidAntiPush || manual.dir != m_EdgePushDir || manual.jump || manual.hook ||
+			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !local->IsGrounded())
+			m_EdgePushDir = 0;
 		Context ctx{id};
 		ctx.impact = next && distance(m_Expected, k->m_Vel) >
 			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
@@ -544,6 +552,12 @@ public:
 				}
 			}
 		}
+		// Only use a measured horizontal discrepancy with a recent collidable
+		// peer. The normal replay still decides whether it threatens freeze.
+		const float externalX = k->m_Vel.x - m_Expected.x;
+		const bool observedPush = g_Config.m_ClAvoidAntiPush && next && m_ExpectedValid &&
+			(ctx.nearCount || m_LastPeerNear) && !ctx.pulls && ctx.hammer < 0 &&
+			std::abs(externalX) >= 2.5f;
 		if(!ctx.pulls) m_PullTicks = 0;
 		else if(next) m_PullTicks = std::min(100, m_PullTicks + 1);
 		else if(id != m_LastId || source.GameTick() != m_LastTick) m_PullTicks = 1;
@@ -555,6 +569,14 @@ public:
 		o.move = g_Config.m_ClAvoidAutoMove;
 		o.jump = g_Config.m_ClAvoidAutoJump;
 		o.brake = g_Config.m_ClAvoidAutoBrake;
+		if(!o.move || !o.brake || ctx.pulls || ctx.impact)
+			m_EdgePushDir = 0;
+		if(m_EdgePushDir)
+		{
+			o.pushDir = -m_EdgePushDir;
+			o.pushEdge = o.pushLatched = true;
+			o.pushStop = (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 4.f;
+		}
 		o.hook = g_Config.m_ClAvoidAutoHook;
 		o.aim = g_Config.m_ClAvoidAutoAim && !(input.m_Fire & 1) && !fireChanged;
 		o.release = g_Config.m_ClAvoidSmartHookRelease;
@@ -802,6 +824,40 @@ public:
 			options.edge = g_Config.m_ClAvoidPrecisionEdge && !ctx.impact && !ctx.pulls &&
 				manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
 				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
+			// Both uses share the AntiPush switch. A safe manual replay is never
+			// overridden except to finish a previously verified held-edge retreat.
+			if(g_Config.m_ClAvoidAntiPush && options.move && options.brake &&
+				(cause & (Freeze | Deep | Live)) && !(cause & (Pull | Hammer | Speedup | Death)) &&
+				!ctx.pulls && !options.pushLatched)
+			{
+				const float travelX = m_Base.n > 1 ? m_Base.points[m_Base.n-1].x-k->m_Pos.x : 0.f;
+				if(observedPush && externalX*travelX > 0.f && externalX*k->m_Vel.x > 0.f)
+					options.pushDir = externalX > 0.f ? -1 : 1;
+				else if((cause & Push) && ctx.nearCount && std::abs(k->m_Vel.x)>0.6f &&
+					k->m_Vel.x*travelX > 0.f)
+					options.pushDir = k->m_Vel.x > 0.f ? -1 : 1;
+				// Use the literal adjacent edge rather than a proximity alarm.
+				// Wider precision-gap profiles retain their existing behavior.
+				if(!options.pushDir && !(cause & Push) && !ctx.impact &&
+					manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
+					g_Config.m_ClAvoidEdgeDistance <= 1)
+				{
+					auto *map = source.Collision();
+					const int at = map->GetPureMapIndex(k->m_Pos);
+					const int col = at % map->GetWidth(), x = col+manual.dir;
+					const float edge = (col+(manual.dir>0?1:0))*32.f;
+					if(x >= 0 && x < map->GetWidth() && std::abs(edge-k->m_Pos.x) <= 2.f)
+					{
+						const unsigned tile = Tile(map->GetTileIndex(at+manual.dir)) |
+							Tile(map->GetFrontTileIndex(at+manual.dir));
+						if(tile & (Freeze | Deep | Live))
+						{
+							options.pushDir = -manual.dir;
+							options.pushEdge = true;
+						}
+					}
+				}
+			}
 			const bool precision = g_Config.m_ClAvoidPrecisionEdge && options.horizon >= 6 &&
 				!(cause & (Hammer | Speedup)) && ctx.hammer < 0;
 			holding = precision && m_Holding && (ctx.pulls || ctx.impact || (cause & Push)) &&
@@ -981,17 +1037,25 @@ public:
 		m_Manual = manual;
 		m_Plan = d.choice;
 		const auto chosen = avoid::At(m_Plan, 0);
+		if(d.pushCounter && d.pushEdge)
+		{
+			if(!m_EdgePushDir) m_EdgePushStart = k->m_Pos.x;
+			m_EdgePushDir = manual.dir;
+		}
+		else m_EdgePushDir = 0;
 		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
 		if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		m_Expected = path.n > 1 && !path.gap[1] ? path.firstVelocity : k->m_Vel;
+		m_ExpectedValid = path.n > 1 && !path.gap[1];
+		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
+		m_LastPeerNear = ctx.nearCount != 0;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
 		const char *level = !d.baseline.complete ? "unknown" : tth < 0 ? (m_Verified ? "low" : "uncertain") : tth < 6 ? "high" : "medium";
 		std::snprintf(m_Status, sizeof(m_Status), "%s | %s | %s | hit %s / %d ticks%s%s", state, level,
-			returning ? "return" : Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
+			returning ? "return" : d.pushCounter ? "anti-push" : Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
 		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs, ctx.previews, ctx.tails);
 		return applied;
 	}

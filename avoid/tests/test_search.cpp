@@ -55,6 +55,29 @@ static void CheckTimelineDedup()
 
 int main(){
  CheckTimelineDedup();
+ {
+  const Action a{1,0,0,100,0};
+  Options push; push.horizon=16; push.pushDir=-1;
+  auto evaluate=[](Candidate p,int index,int horizon){
+   return index && p.action.dir==-1 ? Outcome{horizon,true,0} : Outcome{2,true,1};
+  };
+  auto decision=Search(a,push,evaluate);
+  assert(decision.pushCounter && At(decision.choice,0).dir==-1 &&
+    At(decision.choice,1).dir==a.dir && At(decision.choice,0).hook==a.hook);
+  push.pushEdge=true;
+  decision=Search(a,push,evaluate);
+  assert(decision.pushCounter && decision.pushEdge && At(decision.choice,1).dir==0);
+  push.pushLatched=true; push.pushStop=true;
+  decision=Search(a,push,[](Candidate,int,int horizon){return Outcome{horizon,true,0};});
+  assert(decision.pushCounter && At(decision.choice,0).dir==0);
+  push.pushLatched=false; push.pushStop=false;
+  decision=Search(a,push,[](Candidate,int,int horizon){return Outcome{horizon,true,0};});
+  assert(!decision.index && !decision.pushCounter);
+  push.move=false; push.brake=false;
+  decision=Search(a,push,evaluate);
+  assert(!decision.pushCounter);
+  std::cout<<"PASS unified Anti-Push pulse, return, latch, safe input and disabled steering\\n";
+ }
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
  o.anchors[0]={0,0,1,0,-200};o.count=1;
  auto d=Search(manual,o,[](Candidate,int,int h){return Outcome{h,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS safe manual input is untouched\n";
