@@ -69,6 +69,10 @@ int main()
 	}
 	assert(RobustScore(100.f,100.f,100.f)>99.f);
 	assert(RobustScore(1000.f,-10000.f,1000.f)<-5000.f);
+	assert(Progress(80,100,100,90)>0);
+	assert(Progress(80,60,90,100)<0);
+	assert(Progress(90,80,192,192)>0);
+	assert(Progress(90,80,191,192)==20);
 	assert(Learn(0.f,100.f)>0.f && Learn(0.f,-100.f)<0.f);
 	assert(TargetRank(200,150,30,false,true)<TargetRank(200,150,30,false,false));
 	assert(TargetRank(200,150,30,true,false)>TargetRank(200,150,30,false,false));

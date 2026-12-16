@@ -131,6 +131,15 @@ inline float TargetRank(float distance,float closing,float freezeDistance,bool b
 	return 0.65f*distance+0.35f*closing+0.45f*freezeDistance+
 		(blocked?220.f:0.f)-(locked && !blocked?135.f:0.f);
 }
+inline float Progress(float oldGap,float gap,float oldHazard,float hazard)
+{
+	const float approach=2.f*(oldGap-gap);
+	// A capped distance means the local tile scan lost the strip. Don't
+	// attribute the scan boundary to an action or infer a new direction.
+	if(oldHazard>=192.f || hazard>=192.f)return approach;
+	const float push=oldHazard-hazard;
+	return std::abs(push)<0.5f ? approach : 3.f*push+std::clamp(approach,-std::abs(push),std::abs(push));
+}
 inline float Learn(float previous,float observed)
 {
 	return std::clamp(previous*0.9f+std::clamp(observed,-120.f,120.f)*0.1f,-60.f,60.f);

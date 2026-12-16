@@ -554,11 +554,31 @@ static void TimerBench()
 	Require(active>=70 && returned>=60 && persistent>=50 && !unsafe,"timer return regression");
 }
 
+// Keep simulating after control stops. A countdown outside the layer,
+// including a high-speed crossing, is not a lasting freeze.
+static bool RemainsFrozen(AvoidFixture &f,CCharacter &self,CCharacter &target,CNetObj_PlayerInput input)
+{
+	input.m_Direction=input.m_Hook=input.m_Jump=0;
+	input.m_Fire=dummy_ai::Fire(input.m_Fire,false,INPUT_STATE_MASK);
+	for(int tick=0;tick<=180;++tick)
+	{
+		const int i=f.map.GetPureMapIndex(target.GetPos());
+		if(self.m_FreezeTime || target.m_FreezeTime<=0 ||
+			(f.map.GetTileIndex(i)!=TILE_FREEZE && f.map.GetFrontTileIndex(i)!=TILE_FREEZE))return false;
+		if(tick==180)break;
+		self.OnDirectInput(&input);
+		++f.w.m_GameTick;
+		self.OnPredictedInput(&input);
+		f.w.Tick();
+	}
+	return true;
+}
+
 template<class Bot> static void MovingBench(const char *version)
 {
 	for(int style=0;style<6;++style)
 	{
-		int frozen=0,inside=0,unsafe=0;
+		int frozen=0,inside=0,unsafe=0,stable=0,touched=0,latency=0,stalls=0;
 		for(int trial=0;trial<40;++trial)
 		{
 			AvoidFixture f(16);
@@ -572,8 +592,10 @@ template<class Bot> static void MovingBench(const char *version)
 			Bot bot;
 			std::array<bool,MAX_CLIENTS> allies{};
 			CNetObj_PlayerInput input{};
+			int first=-1,idle=0,longest=0;
 			for(int tick=0;tick<60;++tick)
 			{
+				const auto before=input;
 				input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
 				auto opponent=f.manual;
 				opponent.m_Direction=style>=4?0:(style==0 && (tick/10)%2?1:-1);
@@ -587,16 +609,24 @@ template<class Bot> static void MovingBench(const char *version)
 				self->OnPredictedInput(&input);
 				target->OnPredictedInput(&opponent);
 				f.w.Tick();
+				if(first<0 && (self->Core()->HookedPlayer()==2 || f.w.m_AvoidHammerHit))first=tick+1;
+				if(!target->m_FreezeTime && !self->m_FreezeTime && !input.m_Direction && !input.m_Hook &&
+					!input.m_Jump && input.m_Fire==before.m_Fire && length(self->Core()->m_Vel)<0.25f)++idle;
+				else idle=0;
+				longest=std::max(longest,idle);
 				if(self->m_FreezeTime)break;
 			}
 			unsafe+=self->m_FreezeTime!=0;
+			if(first>=0){++touched;latency+=first;}
+			stalls+=longest>=15;
 			if(!self->m_FreezeTime && target->m_FreezeTime>0)
 			{
 				++frozen;
+				stable+=RemainsFrozen(f,*self,*target,input);
 				inside+=f.map.GetTileIndex(f.map.GetPureMapIndex(target->GetPos()))==TILE_FREEZE;
 			}
 		}
-		std::printf("BOT moving %s style=%d frozen=%d/40 inside=%d unsafe=%d\n",version,style,frozen,inside,unsafe);
+		std::printf("BOT moving %s style=%d frozen=%d/40 inside=%d unsafe=%d stable180=%d contact=%d first=%.2f idle15=%d\n",version,style,frozen,inside,unsafe,stable,touched,touched?float(latency)/touched:0.f,stalls);
 	}
 }
 
@@ -620,7 +650,7 @@ static void BotBench(const char *version)
 	};
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
 	{
-		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0;
+		int early=0,wins=0,unsafe=0,contacts=0,hits=0,crossed=0,stable=0;
 		for(int trial=0;trial<400;++trial)
 		{
 			AvoidFixture f(16);
@@ -658,9 +688,10 @@ static void BotBench(const char *version)
 			contacts+=touched;
 			unsafe+=self->m_FreezeTime!=0;
 			wins+=!self->m_FreezeTime && (rescue?target->m_FreezeTime==0:target->m_FreezeTime>0);
+			if(!rescue)stable+=RemainsFrozen(f,*self,*target,input);
 		}
 		report(mode==dummy_ai::Aggressive?"attack":"rescue");
-		if(mode==dummy_ai::Aggressive)std::printf("BOT aggressive24=%d/400\n",early);
+		if(mode==dummy_ai::Aggressive)std::printf("BOT aggressive24=%d/400 stable180=%d/400\n",early,stable);
 		std::printf("BOT hammer=%d reached_strip=%d\n",hits,crossed);
 		std::printf("BOT %s wins=%d/400 contacts=%d unsafe=%d\n",mode==dummy_ai::Guardian?"guardian":"aggressive",wins,contacts,unsafe);
 	}

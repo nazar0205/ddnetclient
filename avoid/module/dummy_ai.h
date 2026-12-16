@@ -38,11 +38,11 @@ class CDummyAI
 	CombatPlan m_Combat{};
 	std::array<std::array<float,5>,MAX_CLIENTS> m_Learned{};
 	int m_ProgressTick=-1,m_ProgressTarget=-1;
-	float m_BestGap=0.f;
+	float m_BestGap=0.f,m_BestHazard=192.f;
 	int m_CombatTick=-1,m_ObserveTick=-1,m_LastFireTick=-1,m_ObserveId=-1;
 	int m_ObservedKind=0,m_CombatPower=-1;
 	int m_NextWeapon=0,m_PrevWeapon=0;
-	float m_ObserveDistance=0.f;
+	float m_ObserveDistance=0.f,m_ObserveHazard=192.f;
 	std::array<dummy_ai::FreezeWatch,MAX_CLIENTS> m_Watch{};
 	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist };
 	struct Profile
@@ -73,8 +73,8 @@ class CDummyAI
 			if(hook>0.4f)return Anchor;
 			if((lastJump>=0 && now-lastJump<8) || jump>0.2f)return DoubleJump;
 			if(std::abs(direction)>0.45f)return direction>0?RunRight:RunLeft;
-			constexpr Reaction probes[]={Evade,RunLeft,RunRight,DoubleJump,Anchor,Resist};
-			return probes[(unsigned(now)/3)%6];
+			// No observation supports changing a stationary player's intent every three ticks.
+			return Evade;
 		}
 	};
 	std::array<Profile,MAX_CLIENTS> m_Profiles{};
@@ -146,8 +146,11 @@ class CDummyAI
 		const int lookAhead=std::clamp(p.m_FreezeTime,8,18);
 		for(int i=0;i<lookAhead;++i)
 		{
-			vel.y+=k->m_Tuning.m_Gravity;
-			map.MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),vec2(0,0));
+			// Passive coast is only a risk hint. The 180-tick watch uses actual positions.
+			const auto &t=k->m_Tuning;
+			vel.y+=t.m_Gravity;
+			vel.x*=map.IsOnGround(pos,CCharacterCore::PhysicalSize())?t.m_GroundFriction:t.m_AirFriction;
+			map.MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),vec2(t.m_GroundElasticityX,t.m_GroundElasticityY));
 			if(!OnFreeze(map,pos))return true;
 			if(length(vel)<0.01f)break;
 		}
@@ -549,17 +552,20 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			if(tick<profile.tick || tick-profile.tick>150)m_Learned[targetId]={};
 			profile.Update(*target,tick);
 		}
+		const float hazard=!guardian && target && g_Config.m_ClAvoidDummyFreezeIntel?
+			FreezeDistance(*world.Collision(),target->GetPos()):192.f;
 		if(combatLearning && m_LastMode==task && tick!=m_ObserveTick && target && targetId==m_ObserveId &&
 			tick>=m_ObserveTick && tick-m_ObserveTick<=4)
 		{
 			const float dist=length(delta);
-			const float gain=(m_ObserveDistance-dist)*2.f;
+			// Don't reward dragging a tee out of a strip just because it comes closer.
+			const float gain=dummy_ai::Progress(m_ObserveDistance,dist,m_ObserveHazard,hazard);
 			m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],gain);
 		}
 		if(tick!=m_ObserveTick || targetId!=m_ObserveId)
 		{
 			m_ObserveTick=tick;m_ObserveId=targetId;
-			m_ObserveDistance=length(delta);
+			m_ObserveDistance=length(delta);m_ObserveHazard=hazard;
 		}
 		if(m_CombatTick<0 || tick<m_CombatTick || tick-m_CombatTick>=interval ||
 			(combatLearning && m_Profiles[targetId].lastJump==tick && m_CombatTick!=tick) ||
@@ -580,15 +586,16 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
-				gap<m_BestGap-12.f || gap<96.f || task!=m_LastMode || rescue!=m_LastRescue)
+				gap<m_BestGap-12.f || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue ||
+				(self.Core()->HookedPlayer()==targetId && targetId>=0 && self.Core()->m_HookTick<=1))
 			{
 				m_ProgressTick=tick;
 				m_ProgressTarget=targetId;
-				m_BestGap=gap;
+				m_BestGap=gap;m_BestHazard=hazard;
 			}
 			const bool stalled=target && (rescue || !guardian) && tick-m_ProgressTick>=20 && g_Config.m_ClAvoidDummyNavigation;
 			const bool nav=target&&g_Config.m_ClAvoidDummyNavigation &&
-				(stalled || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
+				((stalled && gap>96.f) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
 			if(nav && Clock::now()<deadline)
@@ -663,6 +670,12 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				else add({desired,0,0,false,route},3);
 			}
 			if(contact)add({advance,0,0,true,delta},2);
+			if(stalled)
+			{
+				const int side=toward?toward:(delta.x<0?-1:1);
+				add({side,1,1,false,vec2(side*0.55f,-1.f)},3);
+				add({-side,1,0,false,route},3,{side,0,1,false,lead},3);
+			}
 			// Give airborne interceptions a slot before any fixed-duration pull.
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
 				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED ||
@@ -779,12 +792,6 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					if(g_Config.m_ClAvoidDummyCombo)
 						add({toward,0,0,true,delta},4,{0,0,0,false,delta},2);
 				}
-			}
-			if(stalled)
-			{
-				const int side=toward?toward:(delta.x<0?-1:1);
-				add({side,1,1,false,vec2(side*0.55f,-1.f)},3);
-				add({-side,1,0,false,route},3,{side,0,1,false,lead},3);
 			}
 			if(nav && route.y<-15.f)
 			{
@@ -1034,7 +1041,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
