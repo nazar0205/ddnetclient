@@ -226,6 +226,42 @@ public:
 		// in trials. The stock predictor lacks player teleports.
 		if(which == 12 || hammer) w.m_AvoidTargetId = 0;
 	}
+	// Run both worlds even for a proven duplicate in this test only.
+	int VerifyEquivalentHits()
+	{
+		using S=CAvoid::Scenario;
+		int checked=0;
+		CAvoid planner;
+		for(int dir:{-1,0,1})
+		for(int jump:{0,1})
+		for(int hook:{0,1})
+		for(int delay:{0,1,4,8})
+		{
+			CAvoid::Context ctx{0};
+			ctx.hammer=1;
+			ctx.limit=8;
+			ctx.deadline=CAvoid::Clock::time_point::max();
+			const CAvoid::Plan plan{{dir,jump,hook,169,363}};
+			const int horizon=10+delay;
+			CAvoid::Equivalent same;
+			const auto ref=planner.Simulate(w,manual,plan,horizon,S::Hit,ctx,0,&same);
+			const auto path=planner.m_Work;
+			for(auto other:{S::FastHit,S::LateHit,S::RushHit})
+			{
+				if(!(other==S::FastHit?same.fast:other==S::LateHit?same.late:same.rush))continue;
+				const auto v=planner.Simulate(w,manual,plan,horizon,other,ctx);
+				Require(v.complete && ref.complete && v.reasons==ref.reasons && v.safe==ref.safe &&
+					v.risk==ref.risk && v.uncertain==ref.uncertain && v.settled==ref.settled &&
+					path.n==planner.m_Work.n && path.firstVelocity==planner.m_Work.firstVelocity,
+					"equivalent hammer outcome");
+				for(int j=0;j<path.n;++j)
+					Require(path.points[j]==planner.m_Work.points[j] && path.gap[j]==planner.m_Work.gap[j],
+						"equivalent hammer trajectory");
+				++checked;
+			}
+		}
+		return checked;
+	}
 	bool Lost()
 	{
 		auto *p = w.GetCharacterById(0);

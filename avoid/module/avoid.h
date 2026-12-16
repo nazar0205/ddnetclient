@@ -47,7 +47,7 @@ class CAvoid
 	float m_HoldX = 0;
 	bool m_Holding = false;
 	int m_ImpactUntil = -1;
-	int m_EdgePushDir = 0;
+	int m_EdgePushDir = 0, m_ImpulseDir = 0;
 	float m_EdgePushStart = 0.f;
 	bool m_ExpectedValid = false, m_SteeringOnly = false;
 	vec2 m_ExpectedPos{};
@@ -251,7 +251,13 @@ class CAvoid
 		for(int i = 0; i < o.count; ++i)
 			o.anchors[i] = {0, 0, 1, (int)std::lround(400*std::sin(angles[i])), (int)std::lround(-400*std::cos(angles[i]))};
 	}
-	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer, int second = -1)
+	// Record whether changing a requested hammer delay or rush would
+	// change any actual peer input during this particular replay.
+	struct Equivalent
+	{
+		bool fast=true,late=true,rush=true;
+	};
+	static void PeerInputs(CGameWorld &w, CCharacter &local, Scenario scenario, int t, int hammer, int second = -1, Equivalent *same = nullptr)
 	{
 		const bool striking = scenario == Scenario::Hit || scenario == Scenario::Combo ||
 			scenario == Scenario::FastHit || scenario == Scenario::LateHit ||
@@ -299,6 +305,14 @@ class CAvoid
 				if(scenario == Scenario::RushHit && length(offset) > radius*1.5f)
 					in.m_Direction = offset.x > 0 ? 1 : -1;
 				const bool press = avoid::ReadyToStrike(t, delay, p->AvoidReload(), fire & 1, length(offset), reach);
+				if(same)
+				{
+					if(t==0 && avoid::ReadyToStrike(0,0,p->AvoidReload(),fire & 1,length(offset),reach))
+						same->fast=false;
+					if(t<4 && press)same->late=false;
+					if(length(offset)>radius*1.5f && in.m_Direction!=(offset.x>0?1:-1))
+						same->rush=false;
+				}
 				in.m_Fire = (fire + ((fire & 1) != (int)press)) & INPUT_STATE_MASK;
 				p->OnDirectInput(&in);
 			}
@@ -306,7 +320,7 @@ class CAvoid
 		}
 	}
 	Result Simulate(CGameWorld &source, const CNetObj_PlayerInput &input, const Plan &plan,
-		int horizon, Scenario scenario, Context &ctx, int futureTicks = 0)
+		int horizon, Scenario scenario, Context &ctx, int futureTicks = 0, Equivalent *same = nullptr)
 	{
 		m_Work.n = 0;
 		m_Work.hook = false;
@@ -350,7 +364,7 @@ class CAvoid
 			if(scenario == Scenario::SecondHit)
 				PeerInputs(m_Sim, *p, Scenario::Hit, t, ctx.secondHammer);
 			else
-				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer, ctx.secondHammer);
+				PeerInputs(m_Sim, *p, scenario, t, ctx.hammer, ctx.secondHammer, same);
 			++m_Sim.m_GameTick;
 			p->OnPredictedInput(&in);
 			m_Sim.Tick(); // TickDeferred performs Move and Quantize in upstream order.
@@ -490,7 +504,7 @@ public:
 		m_ReturnUntil = -1;
 		m_PullTicks = 0;
 		m_ImpactUntil = -1;
-		m_EdgePushDir = 0;
+		m_EdgePushDir = m_ImpulseDir = 0;
 		m_ExpectedValid = m_SteeringOnly = false;
 		m_LastId = -1;
 		m_Sim.Clear();
@@ -526,8 +540,10 @@ public:
 			const float edge = (col+(dir>0?1:0))*32.f;
 			if(!dir || col+dir<0 || col+dir>=map->GetWidth() || std::abs(edge-k->m_Pos.x)>range)
 				return false;
-			return ((Tile(map->GetTileIndex(at+dir)) | Tile(map->GetFrontTileIndex(at+dir))) &
-				(Freeze | Deep | Live))!=0;
+			const unsigned tile = Tile(map->GetTileIndex(at+dir)) | Tile(map->GetFrontTileIndex(at+dir));
+			return ((tile & Freeze) && g_Config.m_ClAvoidAntiFreeze) ||
+				((tile & Deep) && g_Config.m_ClAvoidAntiDeepFreeze) ||
+				((tile & Live) && g_Config.m_ClAvoidAntiLiveFreeze);
 		};
 		if(corrected) m_HavePlan = false;
 		if(!g_Config.m_ClAvoidAntiPush || manual.dir != m_EdgePushDir || corrected ||
@@ -600,6 +616,16 @@ public:
 		// A repeated impulse may arrive before the next snapshot. At the
 		// last few pixels require the observed velocity to point into
 		// the strip; still verify the complete counter-pulse in Simulate.
+		// Finish at most one more verified tick of a two-tick pulse.
+		// If velocity reversed, or the player steers, relinquish it now.
+		if(m_ImpulseDir && next && !corrected && !manual.dir && !ctx.pulls && ctx.hammer<0 &&
+			o.move && o.brake && g_Config.m_ClAvoidAntiPush && local->IsGrounded() &&
+			k->m_Vel.x*m_ImpulseDir<-.6f && lateral(-m_ImpulseDir,4.f))
+		{
+			o.pushDir = m_ImpulseDir;
+			o.pushLatched = true;
+		}
+		m_ImpulseDir = 0;
 		if(observedPush && !manual.dir && o.move && o.brake && local->IsGrounded() &&
 			std::abs(externalX)>=1.f && externalX*k->m_Vel.x>0.f &&
 			lateral(externalX>0.f?1:-1,std::min(6.f,std::abs(externalX)+2.f)))
@@ -775,9 +801,30 @@ public:
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
 			vec2 expected = k->m_Vel;
+			Equivalent same;
+			Result hit{};
+			Path hitPath;
 			for(int i = 0; i < count; ++i)
 			{
-				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx, index && !i ? futureTicks : 0);
+				const auto scenario = scenarios[i];
+				Result v;
+				// This cache lives for ONE candidate. Hit runs first. Until a
+				// differing input exists the DDNet state is identical by induction.
+				// Preserve the original scenario weight and search width.
+				if(hit.complete && ((same.fast && scenario==Scenario::FastHit) ||
+					(same.late && scenario==Scenario::LateHit) || (same.rush && scenario==Scenario::RushHit)))
+				{
+					if(ctx.runs>=ctx.limit || Clock::now()>=ctx.deadline)return {};
+					++ctx.runs;
+					v=hit;
+					m_Work=hitPath;
+				}
+				else
+				{
+					v=Simulate(source,input,plan,horizon,scenario,ctx,index && !i ? futureTicks : 0,
+						scenario==Scenario::Hit?&same:nullptr);
+					if(scenario==Scenario::Hit && v.complete){hit=v;hitPath=m_Work;}
+				}
 				// Simulate checks the deadline before each tick. A complete final
 				// rollout is still valid if its last tick used the rest of the budget.
 				if(!v.complete) return {};
@@ -1097,6 +1144,8 @@ public:
 		}
 		else m_EdgePushDir = 0;
 		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
+		if(d.pushCounter && !manual.dir && observedPush && d.choice.turn>=2)
+			m_ImpulseDir = chosen.dir;
 		m_SteeringOnly = applied && d.pushCounter;
 		if(m_SteeringOnly) input.m_Direction = chosen.dir;
 		else if(applied) Write(input, chosen);

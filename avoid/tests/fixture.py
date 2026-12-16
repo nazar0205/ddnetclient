@@ -34,6 +34,7 @@ for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
     dest = root / 'src/game/client/avoid' / (header + '_47.h')
     dest.write_text(source.replace('class ' + cls, 'class ' + cls + '47'))
 
+patch('src/game/client/avoid/avoid.h','class CAvoid\n{','class CAvoid\n{\n\tfriend class AvoidFixture;')
 patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\n\tfriend class AvoidFixture;')
 
 # The integration driver is absent from the Android build. Only run it

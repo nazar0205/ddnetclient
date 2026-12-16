@@ -5,6 +5,17 @@ static void LegionLab()
 #include "defaults.h"
 	g_Config.m_ClAvoid=1;
 	g_Config.m_ClAvoidAntiPush=1;
+	int checked=0;
+	for(int x:{230,278,300,378,412,470})
+	{
+		AvoidFixture f(16);
+		f.hammer=true;
+		f.Row(15,TILE_FREEZE);
+		f.Spawn(1,x,561,x<336?3:-3,0);
+		checked+=f.VerifyEquivalentHits();
+	}
+	Require(checked>0,"equivalent replay coverage");
+	std::printf("PASS duplicate hammer replay parity n=%d\n",checked);
 	for(int mode=0;mode<6;++mode)
 	{
 		int lost=0,reverse=0,oscillation=0,changed=0,restored=0;
@@ -56,10 +67,14 @@ static void LegionLab()
 		std::printf("EDGE-LAB mode=%d n=16 lost=%d counter=%d switched=%d otherFields=%d meanBack=%.2f restored=%d\n",
 			mode,lost,reverse,oscillation,changed,retreat/16.f,restored);
 	}
-	for(int layout=0;layout<7;++layout)
+	// Layouts 7 and 8 use a moving whitelisted blocker in open and low
+	// passages. "back" counts hits with no first-tick advance toward the
+	// right-hand strip, not a judgment about a later defensive benefit.
+	for(int layout=0;layout<9;++layout)
 	{
+		int shots=0,misses=0,fruitless=0;
 		int saves=0,delay=0,lost=0,collateral=0,idle=0,hits=0,grabs=0;
-		const bool rescue=layout<4;
+		const bool rescue=layout<4 || layout>=7;
 		for(int j=0;j<16;++j)
 		{
 			AvoidFixture f(16);
@@ -76,6 +91,12 @@ static void LegionLab()
 				target->m_FreezeTime=145;
 				block=f.Spawn(2,layout==1?398:368+j%4,561,0,0);
 				block->m_FreezeTime=145;
+				if(layout>=7)
+				{
+					block->m_FreezeTime=0;
+					allies[2]=true;
+					if(layout==8)f.Row(15,TILE_SOLID);
+				}
 				if(layout==2){f.Spawn(3,404+j%4,561,0,0)->m_FreezeTime=145;allies[2]=allies[3]=true;}
 				if(layout==3)f.Row(15,TILE_SOLID);
 			}
@@ -88,18 +109,33 @@ static void LegionLab()
 			vec2 pos=self->GetPos();
 			for(int t=1;t<=120;++t)
 			{
+				const int oldFire=input.m_Fire;
+				const float oldX=target->GetPos().x;
 				input=ai.Step(f.w,1,0,rescue?dummy_ai::Guardian:dummy_ai::Aggressive,allies,input,0.016f,nullptr,false,1200);
 				auto peer=f.manual;
 				if(layout==6){peer.m_Direction=-1;peer.m_Jump=t%18==4;peer.m_Hook=t%21<12;peer.m_TargetX=-200;peer.m_TargetY=-330;}
 				f.w.m_AvoidStrikeConnected=false;
 				self->OnDirectInput(&input);
 				if(!rescue)target->OnDirectInput(&peer);
+				if(layout>=7)
+				{
+					peer.m_Direction=(t/12)%2?-1:1;
+					peer.m_Jump=t%30==5;
+					block->OnDirectInput(&peer);
+				}
 				++f.w.m_GameTick;self->OnPredictedInput(&input);
 				if(!rescue)target->OnPredictedInput(&peer);
+				if(layout>=7)block->OnPredictedInput(&peer);
 				f.w.Tick();
 				hits+=f.w.m_AvoidStrikeConnected;
+				if(input.m_Fire!=oldFire)
+				{
+					++shots;
+					misses+=!f.w.m_AvoidStrikeConnected;
+					fruitless+=!rescue && f.w.m_AvoidStrikeConnected && target->GetPos().x<=oldX;
+				}
 				hook|=self->Core()->HookedPlayer()==target->GetCid();
-				bad|=block && (!block->m_FreezeTime || self->Core()->HookedPlayer()==2 ||
+				bad|=block && ((layout<7 && !block->m_FreezeTime) || self->Core()->HookedPlayer()==2 ||
 					(layout==2 && (!f.w.GetCharacterById(3)->m_FreezeTime || self->Core()->HookedPlayer()==3)));
 				if(self->m_FreezeTime){++lost;break;}
 				if(rescue && !target->m_FreezeTime){++saves;delay+=t;break;}
@@ -110,7 +146,7 @@ static void LegionLab()
 			if(!rescue && RemainsFrozen(f,*self,*target,input))++saves;
 			idle+=jam;collateral+=bad;grabs+=hook;
 		}
-		std::printf("TEAM-LAB layout=%d n=16 success=%d ticks=%d unsafe=%d collateral=%d stuck=%d hits=%d grabbed=%d\n",
-			layout,saves,delay,lost,collateral,idle,hits,grabs);
+		std::printf("TEAM-LAB layout=%d n=16 success=%d ticks=%d unsafe=%d collateral=%d stuck=%d hits=%d grabbed=%d shots=%d misses=%d back=%d\n",
+			layout,saves,delay,lost,collateral,idle,hits,grabs,shots,misses,fruitless);
 	}
 }
