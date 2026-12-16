@@ -13,6 +13,8 @@ def install(replace):
 	int LegionMode(int Slot) const;''')
     ch = 'src/game/client/components/controls.h'
     replace(ch, '#include <game/client/avoid/hook_aim.h>', '#include <game/client/avoid/hook_aim.h>\n#include <game/client/avoid/dummy_ai.h>')
+    for field in ('m_aHookAim','m_aAutoHammer'):
+        replace(ch,field+'[NUM_DUMMIES]',field+'[dummy_ai::Slots]')
     cc = 'src/game/client/components/controls.cpp'
     replace(ch, 'int SnapInput(int *pData);', '''int SnapInput(int *pData);
 	CNetObj_PlayerInput m_LegionManual{};
@@ -31,6 +33,11 @@ def install(replace):
 		*pWeapon=0;''')
     replace(cc,'int CControls::SnapInput(int *pData)\n{','''void CControls::ClearLegionManual()
 {
+	if(m_LegionManualSlot>=2 && m_LegionManualSlot<dummy_ai::Slots)
+	{
+		m_aHookAim[m_LegionManualSlot].Reset();
+		m_aAutoHammer[m_LegionManualSlot].Reset();
+	}
 	m_LegionManual={};m_LegionManualSlot=-1;
 	m_LegionLeft=m_LegionRight=0;
 }
@@ -85,6 +92,7 @@ bool CGameClient::LegionSelect(int Slot)
 		m_Controls.m_aInputData[s].m_Hook=0;
 		m_Controls.m_aLastData[s].m_Hook=0;
 	}
+	for(auto &Aim:m_Controls.m_aHookAim)Aim.Reset();
 	m_Controls.m_Avoid.Reset();
 	m_Controls.m_AirHold.Reset();
 	g_Config.m_ClAvoidAirHold=0;
@@ -221,6 +229,15 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 					Out.m_TargetX=(int)Aim.x;Out.m_TargetY=(int)Aim.y;
 					if(!Out.m_TargetX && !Out.m_TargetY)Out.m_TargetX=1;
 					Out.m_PlayerFlags=PLAYERFLAG_PLAYING;
+					// Manual assistance is independent of Legion targeting and rescue.
+					const bool Free=Out.m_Fire==Previous.m_Fire && !(Out.m_Fire&1) &&
+						Out.m_NextWeapon==Previous.m_NextWeapon && Out.m_PrevWeapon==Previous.m_PrevWeapon &&
+						Out.m_WantedWeapon==Previous.m_WantedWeapon;
+					const bool AimApplied=m_Controls.m_aHookAim[Slot].Apply(m_PredictedWorld,Self,Out,
+						Free && g_Config.m_ClAvoidHookAim,Out.m_Hook!=0);
+					if(m_Controls.m_aAutoHammer[Slot].Apply(m_PredictedWorld,Self,Out,
+						Free && !AimApplied && g_Config.m_ClAvoidAutoHammer))
+						m_Controls.m_LegionManual.m_Fire=Out.m_Fire;
 				}
 				else if(m_Controls.m_LegionManualSlot==Slot)m_Controls.ClearLegionManual();
 				mem_copy(pData,&Out,sizeof(Out));return sizeof(Out);
@@ -266,25 +283,6 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 		if(!pControls->GameClient()->LegionSelect(p->GetInteger(0)))
 			pControls->Console()->Print(IConsole::OUTPUT_LEVEL_STANDARD,"legion","Slot not connected or unavailable");
 	},this,"Select a connected Legion character (0-3); Off uses manual controls");''')
-    anchor='const bool Aim = m_aHookAim[Dummy].Apply'
-    replace(cc,anchor,'''bool aLegionAllies[MAX_CLIENTS]{};
-	if(Playing && (g_Config.m_ClAvoidAutoHammer || g_Config.m_ClAvoidHookAim))
-	{
-		for(int s=0;s<dummy_ai::Slots;++s)
-		{
-			const int Id=s<2?GameClient()->m_aLocalIds[s]:Client()->LegionId(s);
-			if(Id>=0 && Id<MAX_CLIENTS)aLegionAllies[Id]=true;
-		}
-		if(g_Config.m_ClAvoidDummyWhitelist[0])
-			for(int i=0;i<MAX_CLIENTS;++i)
-			{
-				const auto &Tee=GameClient()->m_aClients[i];
-				if(Tee.m_Active && dummy_ai::AllowedName(g_Config.m_ClAvoidDummyWhitelist,Tee.m_aName))aLegionAllies[i]=true;
-			}
-	}
-	'''+anchor)
-    replace(cc,'m_aInputData[Dummy].m_Hook != 0);','m_aInputData[Dummy].m_Hook != 0,aLegionAllies);')
-    replace(cc,'GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER);','GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER,aLegionAllies);')
     hud='src/game/client/components/hud.cpp'
     anchor='\t\t\tif(g_Config.m_ClShowhudHealthAmmo)'
     replace(hud,anchor,'''\t\t\tif((g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidMainMode) && Client()->State()==IClient::STATE_ONLINE)

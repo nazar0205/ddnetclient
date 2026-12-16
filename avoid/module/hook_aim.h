@@ -43,6 +43,9 @@ class CHookAim
 			world.Collision()->MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),
 				vec2(t.m_GroundElasticityX,t.m_GroundElasticityY));
 			if(ramp>0.00001f) vel.x/=ramp;
+			// DDNet quantizes each deferred movement before the next flight segment.
+			pos=vec2(std::round(pos.x),std::round(pos.y));
+			vel=vec2(std::round(vel.x*256.f),std::round(vel.y*256.f))/256.f;
 		}
 	}
 	static int Trace(CGameWorld &world,const std::array<Track,MAX_CLIENTS> &tracks,int count,
@@ -69,13 +72,14 @@ class CHookAim
 			}
 			if(best>=0) return best;
 			if(tile || limit) return -1; // no speculative teleport routes
-			start=end;
+			start=vec2(std::round(end.x),std::round(end.y));
+			if(!tick)dir=vec2(std::round(dir.x*256.f),std::round(dir.y*256.f))/256.f;
 		}
 		return -1;
 	}
 public:
 	void Reset(){m_Held=m_Latched=false;}
-	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool eligible,bool manualHook,const bool *allies=nullptr)
+	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool eligible,bool manualHook)
 	{
 		const bool pressed=manualHook&&!m_Held;
 		m_Held=manualHook;
@@ -113,20 +117,23 @@ public:
 			if(Len2(P(p->GetPos()-local->GetPos()))>maxReach*maxReach)continue;
 			Predict(world,*p,tracks[count++],ticks,predict);
 		}
+		// Only build and sort alternate rays if the original shot would miss.
+		if(!count || Trace(world,tracks,count,self,V(manual),reach,speed,ticks)>=0)return false;
 		struct Candidate { Point aim{}; float score=-2.f; float dist=0; int id=-1; };
 		std::array<Candidate,MaxRays> candidates{};
 		int n=0;
 		for(int i=0;i<count;++i)
 		{
 			const auto &tr=tracks[i];
-			if(allies && allies[tr.id])continue;
 			for(int tick=0;tick<ticks;++tick)
 			{
 				const Point delta=P(tr.pos[tick]-self.pos[0]);
 				const float d2=Len2(delta);
 				const float near=std::max(0.f,CCharacterCore::PhysicalSize()*1.5f+tick*speed-radius);
 				const float far=std::min(reach,CCharacterCore::PhysicalSize()*1.5f+(tick+1)*speed)+radius;
-				if(d2<near*near || d2>far*far || d2<0.0001f) continue;
+				// On the last segment the reach is clipped from the moving hook base.
+				const float drift=distance(self.pos[tick],self.pos[0]);
+				if(d2<near*near || d2>(far+drift)*(far+drift) || d2<0.0001f) continue;
 				const Point dir=Unit(delta);
 				const Point wire=Wire(dir);
 				const float score=Dot(manual,Unit(wire));
@@ -143,13 +150,11 @@ public:
 				candidates[at]={wire,score,d2,tr.id};
 			}
 		}
-		// If the original ray already hits a player, preserve the manual aim.
-		if(count && Trace(world,tracks,count,self,V(manual),reach,speed,ticks)>=0)return false;
 		for(int i=0;i<n;++i)
 		{
 			const auto &c=candidates[i];
 			const int hit=Trace(world,tracks,count,self,V(Unit(c.aim)),reach,speed,ticks);
-			if(hit<0 || (allies && allies[hit]))continue;
+			if(hit!=c.id)continue;
 			m_Aim=V(c.aim);m_Latched=true;
 			in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
 			return true;

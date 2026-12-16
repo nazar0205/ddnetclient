@@ -10,7 +10,7 @@ class CAutoHammer
 public:
 	void Reset() { m_Counter.Reset(); }
 	// Practice aid for servers where automation is permitted.
-	bool Apply(CGameWorld &world, int id, CNetObj_PlayerInput &input, bool eligible,const bool *allies=nullptr)
+	bool Apply(CGameWorld &world, int id, CNetObj_PlayerInput &input, bool eligible)
 	{
 		using namespace avoid_hammer;
 		if(!eligible || !m_Counter.Ready(world.GameTick(),input.m_Fire)) return false;
@@ -35,7 +35,7 @@ public:
 			const float dist2 = Squared(d.x,d.y);
 			const float hitRadius = radius*0.5f+p->GetProximityRadius();
 			const float reach = radius*0.75f+hitRadius;
-			if((allies && allies[i]) || (strict && Frozen(p->m_FreezeTime,p->Core()->m_DeepFrozen,p->Core()->m_LiveFrozen)))
+			if(strict && Frozen(p->m_FreezeTime,p->Core()->m_DeepFrozen,p->Core()->m_LiveFrozen))
 			{
 				if(dist2 < (reach+0.25f)*(reach+0.25f))
 					protectedPlayers[protectedCount++]={d.x,d.y,dist2,hitRadius};
@@ -51,6 +51,8 @@ public:
 		{
 			const auto &t=targets[i];
 			if(t.dist2 >= best) continue;
+			// Keep a correct manual angle when it also clears the protected circle.
+			const Aim manual{input.m_TargetX,input.m_TargetY};
 			const auto aim=Toward(t.x,t.y);
 			const auto center=Center(aim,radius);
 			if(!InCircle(center,t.x,t.y,t.hitRadius)) continue;
@@ -62,6 +64,17 @@ public:
 			}
 			if(blocked) continue;
 			chosen=aim;
+			if((manual.x || manual.y) && InCircle(Center(manual,radius),t.x,t.y,t.hitRadius))
+			{
+				const auto direct=Center(manual,radius);
+				bool safe=true;
+				for(int j=0;j<protectedCount;++j)
+				{
+					const auto &p=protectedPlayers[j];
+					if(Protected(direct,p.x,p.y,p.hitRadius)){safe=false;break;}
+				}
+				if(safe)chosen=manual;
+			}
 			best=t.dist2;
 			found=true;
 		}

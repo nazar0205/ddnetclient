@@ -19,5 +19,5 @@ def install(replace):
     anchor = '\t\tGameClient()->m_Controls.m_Avoid.Render(Graphics());'
     replace(players, anchor, anchor + '''
 	if(Client()->State() == IClient::STATE_ONLINE && !GameClient()->m_Snap.m_SpecInfo.m_Active)
-		CHookAim::Render(Graphics(), GameClient()->m_PredictedWorld, GameClient()->m_Snap.m_LocalClientId,
+		CHookAim::Render(Graphics(), GameClient()->m_PredictedWorld, GameClient()->m_LegionView>=2 ? Client()->LegionId(GameClient()->m_LegionView) : GameClient()->m_Snap.m_LocalClientId,
 			GameClient()->m_Controls.m_aMousePos[g_Config.m_ClDummy]);''')

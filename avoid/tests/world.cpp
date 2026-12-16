@@ -296,6 +296,71 @@ static void CheckHookAim()
 	std::puts("PASS hook aim moving target, FOV and manual-only activation");
 }
 
+// These are real input replays. A corrected angle or a fire pulse alone isn't a hit.
+static void CheckManualAllies()
+{
+	const int oldFov=g_Config.m_ClAvoidHookAimFov;
+	g_Config.m_ClAvoidHookAimFov=100;
+	int hooked=0,hammered=0;
+	for(int i=0;i<48;++i)
+	{
+		const int id=i%4==3?15:1+i%4;
+		std::array<bool,MAX_CLIENTS> allies{};
+		allies[id]=id<4 || dummy_ai::AllowedName("friend, helper","helper");
+		{
+			AvoidFixture f(16);
+			auto *p=f.w.GetCharacterById(0);
+			f.Spawn(id,480+4*i,497-(i%3)*10,(i%7)-3,-i%6);
+			auto in=f.manual;
+			in.m_Hook=1;
+			CHookAim aim;
+			Require(CDummyAI::Select(f.w,0,0,dummy_ai::Aggressive,allies,800)==-1,"ally as Legion enemy");
+			Require(aim.Apply(f.w,0,in,true,true),"manual ally correction");
+			for(int t=0;t<7;++t)
+			{
+				p->OnDirectInput(&in);
+				++f.w.m_GameTick;
+				p->OnPredictedInput(&in);
+				f.w.Tick();
+				if(p->Core()->HookedPlayer()==id){++hooked;break;}
+			}
+		}
+		{
+			AvoidFixture f(16);
+			auto *p=f.w.GetCharacterById(0);
+			p->SetActiveWeapon(WEAPON_HAMMER);
+			p->SetWeaponGot(WEAPON_HAMMER,true);
+			p->SetWeaponAmmo(WEAPON_HAMMER,10);
+			f.w.m_AvoidTargetId=id;
+			f.Spawn(id,336+(i%2?1:-1)*(34+i%28),561,0,0);
+			CAutoHammer hammer;
+			auto in=f.manual;
+			p->OnDirectInput(&in);
+			p->OnPredictedInput(&in);
+			Require(!hammer.Apply(f.w,0,in,false),"manual weapon conflict");
+			Require(hammer.Apply(f.w,0,in,true),"manual ally hammer");
+			p->OnDirectInput(&in);
+			++f.w.m_GameTick;
+			p->OnPredictedInput(&in);
+			f.w.Tick();
+			hammered+=f.w.m_AvoidHammerHit;
+			Require(!hammer.Apply(f.w,0,in,true),"reload conflict");
+		}
+	}
+	{
+		AvoidFixture f(16);
+		f.Column(13,TILE_SOLID);
+		f.Spawn(1,556,491,0,0);
+		auto in=f.manual;
+		in.m_Hook=1;
+		CHookAim aim;
+		Require(!aim.Apply(f.w,0,in,true,true) && !in.m_TargetY,"no correction through solid");
+	}
+	g_Config.m_ClAvoidHookAimFov=oldFov;
+	std::printf("ASSIST ally hook=%d/48 hammer=%d/48 Legion excluded=48/48\n",hooked,hammered);
+	Require(hooked>=46 && hammered==48,"manual ally contacts");
+}
+
 static void CheckDummyAI()
 {
 	AvoidFixture f(16);
@@ -681,6 +746,7 @@ int AvoidBench()
 	CheckControls();
 	CheckHammer();
 	CheckHookAim();
+	CheckManualAllies();
 	CheckDummyAI();
 	AvoidFixture(16).VerifyInput();
 	{
