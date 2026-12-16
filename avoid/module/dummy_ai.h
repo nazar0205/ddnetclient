@@ -486,8 +486,8 @@ class CDummyAI
 					score+=(initialHazard-finalHazard)*(3.f+3.f*aggression)-finalHazard;
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
-				if(struck)score+=85.f*aggression;
-				if(hooked)score+=freezeIntel?30.f*aggression:30.f;
+				if(struck)score+=35.f*aggression;
+				if(hooked && (!freezeIntel || initialHazard>closestHazard))score+=30.f;
 				if(!hooked && !struck && !insideTicks && !navigation && dist>60.f &&
 					dist>=startGap-3.f)
 					score-=65.f*aggression;
@@ -634,36 +634,13 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(n<(int)candidates.size())candidates[n++]={a,b,split,kind};
 			};
 			const Action stop{0,0,0,false,lead};
-			// Even a one-trial frame should evaluate contact or escape before idle.
-			if(target && !guardian)
-			{
-				if(falling)add({brake,1,0,false,delta},0);
-				const bool reach=CanSwing(world,self,*target,delta,false,ownerId);
-				const bool attached=self.Core()->HookedPlayer()==targetId;
-				const bool edge=gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
-				const int advance=edge?brake:desired;
-				if(reach)add({brake,0,0,true,delta},2);
-				vec2 strip=target->GetPos();
-				const bool push=g_Config.m_ClAvoidDummyFreezeIntel && !edge && !nav &&
-					FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f &&
-					dot(strip-target->GetPos(),delta)>0.f;
-				// Don't pull an opponent away from a strip directly behind them.
-				if(push)
-				{
-					add({advance,0,0,true,delta},2);
-					add({advance,0,0,true,delta},4,{brake,0,0,true,delta},std::clamp(int(gap/10.f)-4,1,8));
-				}
-				if(!nav || attached || edge)
-				{
-					// Pull, then let inertia carry the target across the lip.
-					const int release=attached?2:std::clamp(int(gap/hookSpeed)+3,3,7);
-					add({advance,0,1,false,lead},1,{brake,0,0,true,delta},release);
-					add({brake,0,1,false,lead},1,{brake,0,0,false,delta},attached?1:release+2);
-				}
-				add({advance,route.y<-40.f?1:0,0,true,delta},2);
-				if(!falling)add({brake,1,0,false,delta},0);
-			}
-			add(stop,0);
+			const bool attack=target && !guardian;
+			const bool edge=attack && gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
+			const int advance=edge?brake:desired;
+			const bool contact=attack && CanSwing(world,self,*target,delta,false,ownerId);
+			if(attack && falling)add({brake,1,0,false,delta},0);
+			if(contact)add({advance,0,0,true,delta},2);
+			// Give airborne interceptions a slot before any fixed-duration pull.
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
 				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED ||
 				(combatLearning && m_Profiles[targetId].lastJump>=0 && tick-m_Profiles[targetId].lastJump<18)))
@@ -683,6 +660,37 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(g_Config.m_ClAvoidDummyCombo)
 					add({toward,0,0,false,delta},4,{toward,1,1,true,intercept},2);
 			}
+			if(attack)
+			{
+				const bool attached=self.Core()->HookedPlayer()==targetId;
+				vec2 strip=target->GetPos();
+				const bool push=g_Config.m_ClAvoidDummyFreezeIntel && !edge && !nav &&
+					FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f &&
+					dot(strip-target->GetPos(),delta)>0.f;
+				if(push)
+				{
+					// Preserve forward pressure. Test a delayed swing against a closing tee
+					// before considering a hook that would undo the push.
+					add({advance,0,0,true,delta},2);
+					add({0,0,0,true,delta},2);
+					if(g_Config.m_ClAvoidDummyCombo)
+					{
+						const float closing=dot(self.Core()->m_Vel-target->Core()->m_Vel,normalize(delta));
+						const int delay=std::clamp(int((gap-36.f)/std::max(6.f,closing)),1,7);
+						add({advance,0,0,false,delta},4,{advance,0,0,true,delta},delay);
+						if(closing>2.f)add({advance,1,0,true,delta},4,{advance,0,0,true,delta},delay);
+					}
+				}
+				if(edge || attached || (!nav && !push))
+				{
+					const int release=attached?2:std::clamp(int(gap/hookSpeed)+3,3,7);
+					add({advance,0,1,false,lead},1,{brake,0,0,true,delta},release);
+					add({brake,0,1,false,lead},1,{brake,0,0,false,delta},attached?1:release+2);
+				}
+				if(!push)add({advance,route.y<-40.f?1:0,0,true,delta},2);
+				if(!falling && (edge || danger))add({brake,1,0,false,delta},0);
+			}
+			add(stop,0);
 			if(target && !guardian && g_Config.m_ClAvoidDummyFreezeIntel)
 			{
 				vec2 point=target->GetPos();
