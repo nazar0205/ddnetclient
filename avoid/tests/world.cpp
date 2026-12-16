@@ -32,6 +32,21 @@ public:
 			actual.m_Fire==trial.m_Fire && actual.m_TargetX==trial.m_TargetX && actual.m_TargetY==trial.m_TargetY,
 			"first-tick hook release parity");
 		std::puts("PASS first-tick hook release parity");
+		bot.m_Allies[0]=true;
+		auto *nearby=Spawn(3,705,561,0,0);
+		auto *caster=Spawn(4,820,561,0,0);
+		Spawn(5,515,561,0,0);
+		bot.m_Allies[5]=true;
+		action.aim=vec2(-100,0);
+		Require(bot.SafeHook(w,*caster,nearby,action,false,false),"clear hook before distant ally");
+		bot.m_Allies[3]=true;
+		Require(!bot.SafeHook(w,*caster,target,action,false,false),"ally blocks line");
+		auto core=caster->GetCore();
+		core.m_HookState=HOOK_FLYING;
+		core.m_HookDir=vec2(-1,0);
+		core.m_HookPos=vec2(740,561);
+		caster->SetCore(core);
+		Require(!bot.SafeHook(w,*caster,target,action,false,false),"ally blocks in-flight hook");
 	}
 	static constexpr int W = 32, H = 22;
 	CTile tiles[W*H]{}, front[W*H]{};

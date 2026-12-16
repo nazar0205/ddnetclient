@@ -298,12 +298,24 @@ class CDummyAI
 		auto forbidden=[&](int i){return (guardian && (!rescue || i!=targetId)) ||
 			dummy_ai::ProtectedHook(i,targetId,rescue,Allied(i));};
 		if(held>=0)return !forbidden(held);
-		if(k->m_HookState!=HOOK_IDLE)return true;
-		const auto origin=self.GetPos();
+		const bool flying=k->m_HookState==HOOK_FLYING;
+		if(!flying && k->m_HookState!=HOOK_IDLE)return true;
+		const auto origin=flying?k->m_HookPos:self.GetPos();
 		const float reach=std::clamp((float)world.GetTuning(self.GetOverriddenTuneZone())->m_HookLength,0.f,1600.f);
 		const auto wire=avoid_hammer::Toward(a.aim.x,a.aim.y);
-		const auto dir=normalize(vec2(wire.x,wire.y));
-		vec2 end=origin+dir*reach;
+		const auto dir=flying?k->m_HookDir:normalize(vec2(wire.x,wire.y));
+		// Check the actual tip on every flight tick, even if the target dodges.
+		// The initial segment also includes the tee's launch offset.
+		const float step=std::max(1.f,(float)k->m_Tuning.m_HookFireSpeed)+(flying?0.f:42.f);
+		float scan=reach;
+		if(target && !guardian && !Allied(targetId))
+		{
+			const auto offset=target->GetPos()-origin;
+			const float along=dot(offset,dir);
+			if(along>0.f && length(offset-dir*along)<26.f)
+				scan=std::min(reach,std::max(step+16.f,along+36.f));
+		}
+		vec2 end=origin+dir*scan;
 		world.Collision()->IntersectLineTeleHook(origin,end,&end,nullptr);
 		const float limit=distance(origin,end);
 		for(int i=0;i<MAX_CLIENTS;++i)
@@ -312,7 +324,10 @@ class CDummyAI
 			if(!p || p==&self || !self.CanCollide(i) || !forbidden(i))continue;
 			const auto d=p->GetPos()-origin;
 			const float along=dot(d,dir);
-			if(along>=0.f && along<=limit+32.f && length(d-dir*along)<36.f)return false;
+			if(along>=(flying?-32.f:0.f) && along<=limit+32.f && length(d-dir*along)<36.f)return false;
+			const auto next=d+p->Core()->m_Vel;
+			const float projected=dot(next,dir);
+			if(projected>=0.f && projected<=limit+32.f && length(next-dir*projected)<36.f)return false;
 		}
 		return true;
 	}
@@ -628,6 +643,16 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				const bool edge=gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
 				const int advance=edge?brake:desired;
 				if(reach)add({brake,0,0,true,delta},2);
+				vec2 strip=target->GetPos();
+				const bool push=g_Config.m_ClAvoidDummyFreezeIntel && !edge && !nav &&
+					FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f &&
+					dot(strip-target->GetPos(),delta)>0.f;
+				// Don't pull an opponent away from a strip directly behind them.
+				if(push)
+				{
+					add({advance,0,0,true,delta},2);
+					add({advance,0,0,true,delta},4,{brake,0,0,true,delta},std::clamp(int(gap/10.f)-4,1,8));
+				}
 				if(!nav || attached || edge)
 				{
 					// Pull, then let inertia carry the target across the lip.
