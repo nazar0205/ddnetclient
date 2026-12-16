@@ -27,7 +27,7 @@ def install(replace):
     replace(cc, anchor, '''
 	const bool Hammer = m_aAutoHammer[Dummy].Apply(GameClient()->m_PredictedWorld,
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
-		Playing && g_Config.m_ClAvoidAutoHammer && !Applied && !ManualWeapon &&
+		Playing && g_Config.m_ClAvoidAutoHammer && (!Applied || (m_Avoid.SteeringOnly() && !Air && !Aim)) && !ManualWeapon &&
 		GameClient()->m_Snap.m_pLocalCharacter->m_Weapon == WEAPON_HAMMER);
 	if(Hammer)
 		m_aInputData[Dummy].m_Fire = EffectiveInput.m_Fire;

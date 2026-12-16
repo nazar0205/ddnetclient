@@ -110,7 +110,7 @@ struct Options
 	int anchorWeight = 0, directionWeight = 0, exitDir = 0;
 	bool combo = false, bounce = false;
 	int pushDir = 0;
-	bool pushEdge = false, pushLatched = false, pushStop = false;
+	bool urgentPush = false, damp = false, repeat = false, steerOnly = false, pushEdge = false, pushLatched = false, pushStop = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
@@ -172,6 +172,21 @@ inline CandidateList Generate(Action a, const Options &o)
 	};
 	add({a});
 	if(o.reuse) add(o.prior);
+	if(o.urgentPush && o.pushDir && o.hook && o.aim && !a.hook && !a.jump && o.count)
+	{
+		int best=-1;
+		for(int i=0;i<o.count;++i)
+			if(o.anchors[i].y>0 && o.anchors[i].x*o.pushDir>0 &&
+				(best<0 || o.anchors[i].x*o.pushDir>o.anchors[best].x*o.pushDir))best=i;
+		if(best>=0)
+		{
+			Candidate brace{o.anchors[best]};
+			brace.action.dir=o.pushDir;
+			if(o.release)brace.drop=1;
+			brace.turn=2;
+			add(brace);
+		}
+	}
 	if(o.lock && o.attached && !a.hook && o.hook && !o.combo)
 	{
 		Candidate keep{a};
@@ -516,17 +531,14 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	// response. Every accepted pulse must survive the existing full replay.
 	if(o.pushDir && o.move && o.brake && available())
 	{
-		const int attempts = o.pushStop ? 1 : (!o.pushEdge && manual.dir && manual.dir != o.pushDir ? 4 : 2);
-		for(int i = 0; i < attempts && available(); ++i)
+		const int attempts = o.urgentPush ? 2 : !o.pushEdge && manual.dir && manual.dir != o.pushDir ? 6 : 3;
+		for(int i = o.pushStop ? (o.damp ? -2 : -1) : 0; i < attempts && available(); ++i)
 		{
 			Candidate pulse{manual};
-			pulse.action.dir = o.pushStop ? 0 : o.pushDir;
-			if(!o.pushStop)
-			{
-				pulse.turn = (i & 1) ? 3 : 1;
-				pulse.direction = o.pushEdge || i >= 2 ? 0 : manual.dir;
-			}
-			if(Same(At(pulse, 0), manual)) continue;
+			pulse.action.dir = i == -2 ? manual.dir : i == -1 ? 0 : o.pushDir;
+			pulse.turn = i<0 ? 1 : 1 + (o.repeat ? (i+1)%3 : i%3);
+			pulse.direction = o.urgentPush || o.pushEdge || i >= 3 ? 0 : manual.dir;
+			if(i>=0 && Same(At(pulse, 0), manual)) continue;
 			const Outcome v = eval(pulse, 1, o.horizon);
 			++r.simulations;
 			if(v.discarded) continue;
@@ -556,6 +568,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	int bestScore = -1000000;
 	auto run = [&](int i) {
 		const Candidate p = list.data[i];
+		if(o.steerOnly)
+		{
+			auto first = At(p,0);
+			first.dir = manual.dir;
+			if(!Same(first,manual) || p.release || p.drop<51 || p.refire<51 || p.detach<51 || p.third<51) return;
+		}
 		if(o.manualHookPriority && !KeepsManualHook(p, manual)) return;
 		const Outcome v = eval(p, i, o.horizon);
 		++r.simulations;

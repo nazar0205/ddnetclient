@@ -49,7 +49,8 @@ class CAvoid
 	int m_ImpactUntil = -1;
 	int m_EdgePushDir = 0;
 	float m_EdgePushStart = 0.f;
-	bool m_ExpectedValid = false, m_LastPeerNear = false;
+	bool m_ExpectedValid = false, m_SteeringOnly = false;
+	vec2 m_ExpectedPos{};
 	int m_PullTicks = 0, m_ReturnUntil = -1;
 	float m_HomeY = 0;
 	int m_LastId = -1, m_LastTick = -1;
@@ -490,12 +491,14 @@ public:
 		m_PullTicks = 0;
 		m_ImpactUntil = -1;
 		m_EdgePushDir = 0;
-		m_ExpectedValid = m_LastPeerNear = false;
+		m_ExpectedValid = m_SteeringOnly = false;
 		m_LastId = -1;
 		m_Sim.Clear();
 		std::snprintf(m_Status, sizeof(m_Status), "Avoid | Idle");
 		m_Perf[0] = 0;
 	}
+
+	bool SteeringOnly() const { return m_SteeringOnly; }
 
 	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false, CAiBudget *budget = nullptr)
 	{
@@ -511,8 +514,22 @@ public:
 		const Action manual = Read(input);
 		m_Base.hook = m_Selected.hook = false;
 		const bool next = id == m_LastId && source.GameTick() == m_LastTick+1;
-		if(!g_Config.m_ClAvoidAntiPush || manual.dir != m_EdgePushDir || manual.jump || manual.hook ||
-			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !local->IsGrounded())
+		// Retain a held edge only while the same strip is actually present.
+		// Network corrections, row transitions and releases invalidate it.
+		const bool corrected = next && m_ExpectedValid && distance(m_ExpectedPos,k->m_Pos)>4.f;
+		auto lateral = [&](int dir, float range) {
+			auto *map = source.Collision();
+			const int at = map->GetPureMapIndex(k->m_Pos);
+			const int col = at % map->GetWidth();
+			const float edge = (col+(dir>0?1:0))*32.f;
+			if(!dir || col+dir<0 || col+dir>=map->GetWidth() || std::abs(edge-k->m_Pos.x)>range)
+				return false;
+			return ((Tile(map->GetTileIndex(at+dir)) | Tile(map->GetFrontTileIndex(at+dir))) &
+				(Freeze | Deep | Live))!=0;
+		};
+		if(corrected) m_HavePlan = false;
+		if(!g_Config.m_ClAvoidAntiPush || manual.dir != m_EdgePushDir || corrected ||
+			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !lateral(m_EdgePushDir,12.f))
 			m_EdgePushDir = 0;
 		Context ctx{id};
 		ctx.impact = next && distance(m_Expected, k->m_Vel) >
@@ -552,12 +569,11 @@ public:
 				}
 			}
 		}
-		// Only use a measured horizontal discrepancy with a recent collidable
-		// peer. The normal replay still decides whether it threatens freeze.
+		// Velocity can arrive a tick after contact or after the peer leaves range.
+		// Require motion toward the actual hazard in the DDNet replay below.
 		const float externalX = k->m_Vel.x - m_Expected.x;
 		const bool observedPush = g_Config.m_ClAvoidAntiPush && next && m_ExpectedValid &&
-			(ctx.nearCount || m_LastPeerNear) && !ctx.pulls && ctx.hammer < 0 &&
-			std::abs(externalX) >= 2.5f;
+			!corrected && !ctx.pulls && ctx.hammer < 0 && std::abs(externalX) >= 0.6f;
 		if(!ctx.pulls) m_PullTicks = 0;
 		else if(next) m_PullTicks = std::min(100, m_PullTicks + 1);
 		else if(id != m_LastId || source.GameTick() != m_LastTick) m_PullTicks = 1;
@@ -569,13 +585,26 @@ public:
 		o.move = g_Config.m_ClAvoidAutoMove;
 		o.jump = g_Config.m_ClAvoidAutoJump;
 		o.brake = g_Config.m_ClAvoidAutoBrake;
-		if(!o.move || !o.brake || ctx.pulls || ctx.impact)
+		if(!o.move || !o.brake || ctx.pulls || ctx.impact || observedPush || ctx.hammer>=0)
 			m_EdgePushDir = 0;
 		if(m_EdgePushDir)
 		{
 			o.pushDir = -m_EdgePushDir;
 			o.pushEdge = o.pushLatched = true;
-			o.pushStop = (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 2.f;
+			o.pushStop = !lateral(m_EdgePushDir,4.f) || (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 1.f || k->m_Vel.x*o.pushDir>0.5f;
+			o.steerOnly = manual.jump || manual.hook || !local->IsGrounded();
+			o.damp = !local->IsGrounded() && k->m_Vel.x*o.pushDir>1.5f;
+		}
+		// A repeated impulse may arrive before the next snapshot. At the
+		// last few pixels require the observed velocity to point into
+		// the strip; still verify the complete counter-pulse in Simulate.
+		if(observedPush && !manual.dir && o.move && o.brake && local->IsGrounded() &&
+			std::abs(externalX)>=1.f && externalX*k->m_Vel.x>0.f &&
+			lateral(externalX>0.f?1:-1,std::min(6.f,std::abs(externalX)+2.f)))
+		{
+			o.pushDir = externalX>0.f?-1:1;
+			o.pushLatched = true;
+			o.repeat = std::abs(k->m_Vel.x)>2.f;
 		}
 		o.hook = g_Config.m_ClAvoidAutoHook;
 		o.aim = g_Config.m_ClAvoidAutoAim && !(input.m_Fire & 1) && !fireChanged;
@@ -832,29 +861,37 @@ public:
 			{
 				const float travelX = m_Base.n > 1 ? m_Base.points[m_Base.n-1].x-k->m_Pos.x : 0.f;
 				if(observedPush && externalX*travelX > 0.f && externalX*k->m_Vel.x > 0.f)
+				{
 					options.pushDir = externalX > 0.f ? -1 : 1;
+					// Leave room for another contact when friction alone
+					// would stop us on the very last pixel.
+					options.repeat = !manual.dir && lateral(-options.pushDir,5.f) && std::abs(externalX)>2.f;
+					options.urgentPush = local->IsGrounded() && base.safe<=1 && std::abs(externalX)>4.f;
+				}
 				else if((cause & Push) && ctx.nearCount && std::abs(k->m_Vel.x)>0.6f &&
 					k->m_Vel.x*travelX > 0.f)
 					options.pushDir = k->m_Vel.x > 0.f ? -1 : 1;
 				// Use the literal adjacent edge rather than a proximity alarm.
 				// Wider precision-gap profiles retain their existing behavior.
-				if(!options.pushDir && !(cause & Push) && !ctx.impact &&
-					manual.dir && local->IsGrounded() &&
-					g_Config.m_ClAvoidEdgeDistance <= 1)
+				if(!(cause & Push) && !ctx.impact && manual.dir && travelX*manual.dir>0.f &&
+					g_Config.m_ClAvoidEdgeDistance <= 1 && lateral(manual.dir,local->IsGrounded()?
+						4.f + (m_Base.n>1 && k->m_Vel.x*manual.dir>0.f?
+							std::clamp((m_Base.points[1].x-k->m_Pos.x)*manual.dir,0.f,4.f):0.f):2.f))
 				{
-					auto *map = source.Collision();
-					const int at = map->GetPureMapIndex(k->m_Pos);
-					const int col = at % map->GetWidth(), x = col+manual.dir;
-					const float edge = (col+(manual.dir>0?1:0))*32.f;
-					if(x >= 0 && x < map->GetWidth() && std::abs(edge-k->m_Pos.x) <= 2.f)
+					options.pushDir = -manual.dir;
+					options.pushEdge = true;
+				}
+				// For a manual jump or hook beside a vertical strip, keep
+				// the assisted aim, jump edge and hook bit in every rollout.
+				if((manual.jump || manual.hook || !local->IsGrounded()) && manual.dir && !ctx.nearCount && !ctx.impact &&
+					lateral(travelX>0.f?1:-1,24.f) && std::abs(travelX)>0.1f)
+				{
+					options.steerOnly = true;
+					if(!options.pushDir && lateral(manual.dir,6.f))
 					{
-						const unsigned tile = Tile(map->GetTileIndex(at+manual.dir)) |
-							Tile(map->GetFrontTileIndex(at+manual.dir));
-						if(tile & (Freeze | Deep | Live))
-						{
-							options.pushDir = -manual.dir;
-							options.pushEdge = true;
-						}
+						options.pushDir = -manual.dir;
+						options.pushEdge = true;
+						options.pushStop = k->m_Vel.x*manual.dir<=0.f;
 					}
 				}
 			}
@@ -1037,18 +1074,20 @@ public:
 		m_Manual = manual;
 		m_Plan = d.choice;
 		const auto chosen = avoid::At(m_Plan, 0);
-		if(d.pushCounter && d.pushEdge && !manual.jump && !manual.hook)
+		if(d.pushCounter && d.pushEdge)
 		{
 			if(!m_EdgePushDir) m_EdgePushStart = k->m_Pos.x;
 			m_EdgePushDir = manual.dir;
 		}
 		else m_EdgePushDir = 0;
 		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
-		if(applied) Write(input, chosen);
+		m_SteeringOnly = applied && d.pushCounter;
+		if(m_SteeringOnly) input.m_Direction = chosen.dir;
+		else if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
 		m_ExpectedValid = path.n > 1 && !path.gap[1];
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
-		m_LastPeerNear = ctx.nearCount != 0;
+		if(m_ExpectedValid) m_ExpectedPos = path.points[1];
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
