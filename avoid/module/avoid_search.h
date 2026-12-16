@@ -110,7 +110,8 @@ struct Options
 	int anchorWeight = 0, directionWeight = 0, exitDir = 0;
 	bool combo = false, bounce = false;
 	int pushDir = 0;
-	bool urgentPush = false, damp = false, repeat = false, steerOnly = false, pushEdge = false, pushLatched = false, pushStop = false;
+	bool ceilingBrake = false, hardBrake = false, urgentPush = false;
+	bool damp = false, repeat = false, steerOnly = false, pushEdge = false, pushLatched = false, pushStop = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
 	int pilots = 0;
@@ -172,6 +173,18 @@ inline CandidateList Generate(Action a, const Options &o)
 	};
 	add({a});
 	if(o.reuse) add(o.prior);
+	// General ceiling protection, after steering-only pulses have
+	// failed. A delayed jump still hits a low ceiling.
+	if(o.ceilingBrake && o.jump && a.jump && o.move && o.brake)
+	{
+		Candidate stop{a};
+		stop.action.jump = 0;
+		stop.action.dir = 0;
+		add(stop);
+		stop.action.dir = -a.dir;
+		stop.turn = 1;
+		add(stop);
+	}
 	if(o.urgentPush && o.pushDir && o.hook && o.aim && !a.hook && !a.jump && o.count)
 	{
 		int best=-1;
@@ -531,12 +544,13 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	// response. Every accepted pulse must survive the existing full replay.
 	if(o.pushDir && o.move && o.brake && available())
 	{
-		const int attempts = o.urgentPush ? 2 : !o.pushEdge && manual.dir && manual.dir != o.pushDir ? 6 : 3;
+		const int attempts = !o.urgentPush && !o.pushEdge && manual.dir && manual.dir != o.pushDir ? 6 : 3;
 		for(int i = o.pushStop ? (o.damp ? -2 : -1) : 0; i < attempts && available(); ++i)
 		{
 			Candidate pulse{manual};
 			pulse.action.dir = i == -2 ? manual.dir : i == -1 ? 0 : o.pushDir;
-			pulse.turn = i<0 ? 1 : 1 + (o.repeat ? (i+1)%3 : i%3);
+			const int phase = o.hardBrake ? 2 - i % 3 : o.repeat ? (i + 1) % 3 : i % 3;
+			pulse.turn = i < 0 ? 1 : 1 + phase;
 			pulse.direction = o.urgentPush || o.pushEdge || i >= 3 ? 0 : manual.dir;
 			if(i>=0 && Same(At(pulse, 0), manual)) continue;
 			const Outcome v = eval(pulse, 1, o.horizon);

@@ -610,8 +610,10 @@ public:
 			o.pushDir = -m_EdgePushDir;
 			o.pushEdge = o.pushLatched = true;
 			o.pushStop = !lateral(m_EdgePushDir,4.f) || (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 1.f || k->m_Vel.x*o.pushDir>0.5f;
-			o.steerOnly = manual.jump || manual.hook || !local->IsGrounded();
-			o.damp = !local->IsGrounded() && k->m_Vel.x*o.pushDir>1.5f;
+			// Counter airborne drift only if the held direction followed
+			// by neutral survives a complete replay.
+			o.damp = !local->IsGrounded() && k->m_Vel.x*o.pushDir >
+				(manual.hook && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 ? 0.75f : 1.5f);
 		}
 		// A repeated impulse may arrive before the next snapshot. At the
 		// last few pixels require the observed velocity to point into
@@ -910,6 +912,34 @@ public:
 				!(cause & (Pull | Push | Hammer | Speedup)) && options.horizon >= 6;
 			// Both uses share the AntiPush switch. A safe manual replay is never
 			// overridden except to finish a previously verified held-edge retreat.
+			// A jump can enter a ceiling before reaching the adjacent
+			// strip, including while a previous edge pulse is latched.
+			bool overhead = false;
+			if(g_Config.m_ClAvoidAntiPush && (cause & Fly) && (manual.jump || k->m_Vel.y < -0.5f || o.lifting) &&
+				(g_Config.m_ClAvoidAntiCeiling || (manual.hook && g_Config.m_ClAvoidAntiCeilingHook)) &&
+				(options.pushLatched || lateral(manual.dir,24.f)))
+			{
+				// The baseline may end at the wall *before* reaching the
+				// ceiling. Check the escape column too. This only broadens
+				// the search; DDNet still validates every candidate.
+				auto *map = source.Collision();
+				const int startTile = map->GetPureMapIndex(k->m_Pos);
+				for(int j = 1; j <= 4; ++j)
+				{
+					const int at = startTile - j * map->GetWidth();
+					if(at < 0) break;
+					const int tile = map->GetTileIndex(at);
+					if(tile == TILE_SOLID || tile == TILE_NOHOOK) break;
+					if((Tile(tile) | Tile(map->GetFrontTileIndex(at))) & (Freeze | Deep | Live))
+					{
+						overhead = true;
+						break;
+					}
+				}
+			}
+			options.ceilingBrake = overhead;
+			if(!overhead && options.pushEdge)
+				options.steerOnly = manual.jump || manual.hook || !local->IsGrounded();
 			if(g_Config.m_ClAvoidAntiPush && options.move && options.brake &&
 				(cause & (Freeze | Deep | Live)) && !(cause & (Pull | Hammer | Speedup | Death)) &&
 				!ctx.pulls && !options.pushLatched)
@@ -922,6 +952,9 @@ public:
 					// would stop us on the very last pixel.
 					options.repeat = !manual.dir && lateral(-options.pushDir,5.f) && std::abs(externalX)>2.f;
 					options.urgentPush = local->IsGrounded() && base.safe<=1 && std::abs(externalX)>4.f;
+					// Prefer a longer verified brake for high incoming speed.
+					// Check the shorter pulses too if the long one fails.
+					options.hardBrake = options.urgentPush && std::abs(k->m_Vel.x)>5.f;
 				}
 				else if((cause & Push) && ctx.nearCount && std::abs(k->m_Vel.x)>0.6f &&
 					k->m_Vel.x*travelX > 0.f)
@@ -941,7 +974,7 @@ public:
 				if((manual.jump || manual.hook || !local->IsGrounded()) && manual.dir && !ctx.nearCount && !ctx.impact &&
 					lateral(travelX>0.f?1:-1,24.f) && std::abs(travelX)>0.1f)
 				{
-					options.steerOnly = true;
+					options.steerOnly = !overhead;
 					if(!options.pushDir && lateral(manual.dir,6.f))
 					{
 						options.pushDir = -manual.dir;

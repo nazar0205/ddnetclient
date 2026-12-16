@@ -1,7 +1,43 @@
+static void EdgeCeiling()
+{
+#include "defaults.h"
+	g_Config.m_ClAvoid=1;
+	g_Config.m_ClAvoidAntiPush=1;
+	int lost=0;
+	for(int dir : {-1,1})
+	for(int gap : {1,3,5})
+	for(int held : {0,1})
+	{
+		AvoidFixture f(16);
+		f.Column(10+dir,TILE_FREEZE);
+		f.Row(16,TILE_FREEZE);
+		auto *p=f.w.GetCharacterById(0);
+		auto core=p->GetCore();
+		core.m_Pos.x=336+dir*(16-gap);
+		p->SetCore(core);
+		CAvoid planner;
+		for(int t=0;t<16;++t)
+		{
+			auto in=f.manual;
+			in.m_Direction=dir;
+			in.m_Jump=t==held;
+			planner.Override(f.w,0,in,0,0.016f,false);
+			p->OnDirectInput(&in);
+			++f.w.m_GameTick;
+			p->OnPredictedInput(&in);
+			f.w.Tick();
+			if(f.Lost()){++lost;break;}
+		}
+	}
+	std::printf("EDGE-CEILING n=12 lost=%d\n",lost);
+	Require(!lost,"steering must not block ceiling avoidance");
+}
+
 // Extra deterministic layouts for the headless DDNet client. No synthetic
 // outcome flags: count actual collision, hammer contact and sustained freeze.
 static void LegionLab()
 {
+	EdgeCeiling();
 #include "defaults.h"
 	g_Config.m_ClAvoid=1;
 	g_Config.m_ClAvoidAntiPush=1;
@@ -54,6 +90,8 @@ static void LegionLab()
 				planner.Override(f.w,0,in,0,0.016f,in.m_Fire!=p->AvoidFire());
 				if(mode==5 && t==10)restored+=in.m_Direction==side;
 				before.m_Direction=in.m_Direction;
+				if(planner.SteeringOnly())
+					Require(!std::memcmp(&before,&in,sizeof(in)),"Anti-Push changed non-direction input");
 				if(std::memcmp(&before,&in,sizeof(in)))++changed;
 				if(in.m_Direction==-side)counter=true;
 				if(prior*in.m_Direction<0)++oscillation;
@@ -66,6 +104,9 @@ static void LegionLab()
 		}
 		std::printf("EDGE-LAB mode=%d n=16 lost=%d counter=%d switched=%d otherFields=%d meanBack=%.2f restored=%d\n",
 			mode,lost,reverse,oscillation,changed,retreat/16.f,restored);
+		Require(!lost,"Anti-Push edge safety");
+		if(mode==4) Require(!changed,"manual jump, hook, fire and aim");
+		if(mode==5) Require(restored==16,"edge release on correction");
 	}
 	// Layouts 7 and 8 use a moving whitelisted blocker in open and low
 	// passages. "back" counts hits with no first-tick advance toward the

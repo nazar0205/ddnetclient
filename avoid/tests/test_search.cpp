@@ -83,6 +83,19 @@ int main(){
     At(decision.choice,0).jump==armed.jump && At(decision.choice,0).hook==armed.hook &&
     At(decision.choice,0).x==armed.x && At(decision.choice,0).y==armed.y);
   assert(At(decision.choice,1).jump==armed.jump && At(decision.choice,1).hook==armed.hook);
+  push.pushEdge=false;
+  push.urgentPush=push.hardBrake=true;
+  decision=Search(a,push,evaluate);
+  assert(decision.pushCounter && decision.choice.turn==3 && decision.simulations==2);
+  decision=Search(a,push,[](Candidate p,int index,int horizon){
+   return index && p.turn==1 ? Outcome{horizon,true,0} : Outcome{1,true,1};
+  });
+  assert(decision.pushCounter && decision.choice.turn==1 && decision.simulations==4);
+  push.steerOnly=true;
+  decision=Search(armed,push,[](Candidate p,int,int horizon){
+   return !p.action.jump ? Outcome{horizon,true,0} : Outcome{1,true,1};
+  });
+  assert(!decision.pushCounter && At(decision.choice,0).jump);
   std::cout<<"PASS unified Anti-Push pulse, return, latch, safe input, manual actions and disabled steering\n";
  }
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
