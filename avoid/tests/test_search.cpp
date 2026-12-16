@@ -76,7 +76,14 @@ int main(){
   push.move=false; push.brake=false;
   decision=Search(a,push,evaluate);
   assert(!decision.pushCounter);
-  std::cout<<"PASS unified Anti-Push pulse, return, latch, safe input and disabled steering\\n";
+  push.move=true; push.brake=true; push.pushEdge=true;
+  const Action armed{1,1,1,123,-321};
+  decision=Search(armed,push,evaluate);
+  assert(decision.pushCounter && At(decision.choice,0).dir==-1 &&
+    At(decision.choice,0).jump==armed.jump && At(decision.choice,0).hook==armed.hook &&
+    At(decision.choice,0).x==armed.x && At(decision.choice,0).y==armed.y);
+  assert(At(decision.choice,1).jump==armed.jump && At(decision.choice,1).hook==armed.hook);
+  std::cout<<"PASS unified Anti-Push pulse, return, latch, safe input, manual actions and disabled steering\n";
  }
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
  o.anchors[0]={0,0,1,0,-200};o.count=1;

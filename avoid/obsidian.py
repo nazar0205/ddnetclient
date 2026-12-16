@@ -36,7 +36,7 @@ DETAIL = {
 'AntiPull': ('Models incoming hook pull and release alternatives.', 'Учитывает затягивание чужим крюком и варианты отпускания.'),
 'MultiPullDefense': ('Adds alternatives for multiple incoming hooks; requires Anti Pull.', 'Добавляет варианты нескольких чужих крюков; требует Anti Pull.'),
 'AntiHammer': ('Models nearby hammer impacts and associated protective actions.', 'Учитывает удары ближайших игроков молотом и защитные действия.'),
-'AntiPush': ('Counters external horizontal shoves and held input at a literal freeze edge; replays safe short steering, then settles until release.', 'Компенсирует внешний толчок и удержание движения вплотную к фризу; проверяет короткое обратное движение, затем останавливается до отпускания.'),
+'AntiPush': ('Counters external horizontal shoves and held input at a literal freeze edge. Changes only steering; manual jump, hook, fire and aim remain available. Release or move away to end the edge correction.', 'Компенсирует внешний толчок и движение вплотную к фризу. Меняет только направление; прыжок, крюк, удар и прицел остаются доступны. Отпусти движение или иди от фриза для выхода.'),
 'AntiFall': ('Enables fall-related protection in the hazard filter.', 'Включает защиту при падении в фильтре опасностей.'),
 'AntiFly': ('Enables flight-related protection in the hazard filter.', 'Включает защиту при полёте в фильтре опасностей.'),
 'AntiFreeze': ('Enables protection from normal freeze tiles.', 'Включает защиту от обычного фриза.'),

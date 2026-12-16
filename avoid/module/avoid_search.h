@@ -516,22 +516,23 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	// response. Every accepted pulse must survive the existing full replay.
 	if(o.pushDir && o.move && o.brake && available())
 	{
-		const int attempts = o.pushStop ? 1 : 2;
+		const int attempts = o.pushStop ? 1 : (!o.pushEdge && manual.dir && manual.dir != o.pushDir ? 4 : 2);
 		for(int i = 0; i < attempts && available(); ++i)
 		{
 			Candidate pulse{manual};
 			pulse.action.dir = o.pushStop ? 0 : o.pushDir;
 			if(!o.pushStop)
 			{
-				pulse.turn = i ? 3 : 1;
-				pulse.direction = o.pushEdge ? 0 : manual.dir;
+				pulse.turn = (i & 1) ? 3 : 1;
+				pulse.direction = o.pushEdge || i >= 2 ? 0 : manual.dir;
 			}
 			if(Same(At(pulse, 0), manual)) continue;
 			const Outcome v = eval(pulse, 1, o.horizon);
 			++r.simulations;
+			if(v.discarded) continue;
 			if(!v.complete)
 			{
-				if(!v.discarded) r.aborted = true;
+				r.aborted = true;
 				break;
 			}
 			if(v.discarded || v.reasons || v.safe < o.horizon || v.nominal < r.baseline.nominal ||

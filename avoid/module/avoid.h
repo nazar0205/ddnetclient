@@ -575,7 +575,7 @@ public:
 		{
 			o.pushDir = -m_EdgePushDir;
 			o.pushEdge = o.pushLatched = true;
-			o.pushStop = (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 4.f;
+			o.pushStop = (k->m_Pos.x-m_EdgePushStart)*o.pushDir >= 2.f;
 		}
 		o.hook = g_Config.m_ClAvoidAutoHook;
 		o.aim = g_Config.m_ClAvoidAutoAim && !(input.m_Fire & 1) && !fireChanged;
@@ -839,7 +839,7 @@ public:
 				// Use the literal adjacent edge rather than a proximity alarm.
 				// Wider precision-gap profiles retain their existing behavior.
 				if(!options.pushDir && !(cause & Push) && !ctx.impact &&
-					manual.dir && !manual.jump && !manual.hook && local->IsGrounded() &&
+					manual.dir && local->IsGrounded() &&
 					g_Config.m_ClAvoidEdgeDistance <= 1)
 				{
 					auto *map = source.Collision();
@@ -1037,7 +1037,7 @@ public:
 		m_Manual = manual;
 		m_Plan = d.choice;
 		const auto chosen = avoid::At(m_Plan, 0);
-		if(d.pushCounter && d.pushEdge)
+		if(d.pushCounter && d.pushEdge && !manual.jump && !manual.hook)
 		{
 			if(!m_EdgePushDir) m_EdgePushStart = k->m_Pos.x;
 			m_EdgePushDir = manual.dir;

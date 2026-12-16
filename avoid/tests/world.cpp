@@ -314,14 +314,30 @@ static void CheckAntiPush()
 			Require(!f.Lost(),"anti-push edge survival");
 		}
 		const float retreat=(start-p->Core()->m_Pos.x)*sign;
-		Require(opposite>0 && !towardAfter && retreat>=3.f && retreat<=16.f,
+		Require(opposite>0 && !towardAfter && retreat>=1.f && retreat<=12.f,
 			"anti-push bounded mirrored retreat without oscillation");
 		manual.m_Direction=-sign;
 		Require(!planner.Override(f.w,0,manual),"anti-push manual direction restored");
 		g_Config.m_ClAvoidAntiPush=0;
 		manual.m_Direction=0;
 		Require(!planner.Override(f.w,0,manual),"anti-push disabled");
-		std::printf("PASS anti-push edge sign=%d retreat=%.1f reverse=%d\\n",sign,retreat,opposite);
+		// With the switch off, an ordinary freeze edge still uses the original
+		// protection. Check the original exact gap independently.
+		AvoidFixture legacyEdge(30);
+		CAvoid legacyPlanner;
+		for(int tick=0;tick<legacyEdge.duration;++tick)
+		{
+			auto in=legacyEdge.manual;
+			auto *tee=legacyEdge.w.GetCharacterById(0);
+			legacyPlanner.Override(legacyEdge.w,0,in);
+			tee->OnDirectInput(&in);
+			++legacyEdge.w.m_GameTick;
+			tee->OnPredictedInput(&in);
+			legacyEdge.w.Tick();
+			Require(!legacyEdge.Lost(),"anti-push off preserves original protection");
+		}
+		Require(legacyEdge.w.GetCharacterById(0)->Core()->m_Pos.x==321.f,"anti-push off original exact gap");
+		std::printf("PASS anti-push edge sign=%d retreat=%.1f reverse=%d\n",sign,retreat,opposite);
 	}
 #include "defaults.h"
 }
@@ -1248,7 +1264,6 @@ int AvoidBench()
 #include "defaults.h"
 			g_Config.m_ClAvoid = 1;
 			AvoidFixture f(s);
-			if(s == 30) g_Config.m_ClAvoidAntiPush=0; // legacy one-unit stop, mirrored ON behavior tested above
 			CAvoid advanced;
 			CLegacy previous;
 			int n = 0, changes = 0, jumps = 0, hooks = 0, ground = 0, air = 0;
@@ -1392,7 +1407,7 @@ int AvoidBench()
 			if(s == 61 && variant == 2) Require(!changes && !lost, "unnecessary hook change");
 			if(s>=55 && s<=57 && !variant) Require(lost,"missing narrow hook threat");
 			if(s == 50 && variant == 2) Require(!changes && !lost, "unnecessary reaction in open area");
-			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x == 321, "left gap");
+			if(s == 30 && variant == 2) Require(!lost && f.w.GetCharacterById(0)->Core()->m_Pos.x >= 321 && f.w.GetCharacterById(0)->Core()->m_Pos.x <= 333, "left gap with bounded anti-push retreat");
 			if(s == 32 && variant == 2) Require(!lost && maxX <= 346 && maxX >= 340, "target gap 8");
 			if(s == 33 && variant == 2) Require(!lost && maxX <= 342 && maxX >= 337, "target gap 12");
 			if(s == 23 && variant == 2)
