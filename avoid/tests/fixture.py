@@ -37,6 +37,12 @@ patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\
 
 # The integration driver is absent from the Android build. Only run it
 # explicitly on the ephemeral, non-advertised local server in loopback.sh.
+# Block background HTTP (master lists, news, updates) before curl queues any
+# request. The game sockets still connect to the fixture's loopback address.
+http = 'src/engine/shared/http_curl.cpp'
+patch(http, '#include <cstring>', '#include <cstdlib>\n#include <cstring>')
+patch(http, 'if(m_Shutdown || m_State == CHttpCurl::ERROR)\n\t{\n\t\tstr_copy(pRequestImpl->m_aErr, "Shutting down");',
+      'if(const bool LocalTest = std::getenv("AVOID_LOCAL_TEST"); LocalTest || m_Shutdown || m_State == CHttpCurl::ERROR)\n\t{\n\t\tstr_copy(pRequestImpl->m_aErr, LocalTest ? "HTTP disabled for local-only fixture" : "Shutting down");')
 loopback = (Path(__file__).parent / 'loopback.inc').read_text()
 patch('src/game/client/gameclient.cpp', '#include "gameclient.h"', '#include "gameclient.h"\n#include <cstdlib>')
 patch('src/game/client/gameclient.cpp', 'void CGameClient::OnUpdate()\n{', 'void CGameClient::OnUpdate()\n{\n' + loopback)

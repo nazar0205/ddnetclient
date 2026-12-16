@@ -1051,9 +1051,14 @@ public:
 		for(int id=0;id<MAX_CLIENTS;++id)
 		{
 			auto *p=world.GetCharacterById(id);
-			if(!p || !self->CanCollide(id) || !dummy_ai::Eligible(mode,id,ownerId,selfId,allowed[id],Frozen(*p),mode!=dummy_ai::Guardian && NeedsReturn(*world.Collision(),*p)))continue;
+			if(!p || !self->CanCollide(id))continue;
+			const bool frozen=Frozen(*p);
+			// Check identity and range before rolling a frozen enemy forward.
+			// Guardian never predicts a hostile freeze return.
+			if(!dummy_ai::Eligible(mode,id,ownerId,selfId,allowed[id],frozen,true))continue;
 			const float d=distance(self->GetPos(),p->GetPos());
 			if(d>range)continue;
+			if(mode!=dummy_ai::Guardian && frozen && !NeedsReturn(*world.Collision(),*p))continue;
 			const bool blocked=mode==dummy_ai::Aggressive && world.Collision()->IntersectLine(self->GetPos(),p->GetPos(),nullptr,nullptr);
 			if(blocked && !g_Config.m_ClAvoidDummyNavigation)continue;
 			float rank=d;

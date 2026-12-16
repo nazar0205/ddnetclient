@@ -1,8 +1,60 @@
 #include "avoid_search.h"
 #include <cassert>
 #include <iostream>
+#include <random>
 using namespace avoid;
+
+// Compare insertion/rejection and first-winner order against dense replay.
+static void CheckTimelineDedup()
+{
+ std::mt19937 rng(0x49);
+ const auto pick = [&](int n) { return static_cast<int>(rng() % n); };
+ const auto edge = [&] { return pick(3) ? 51 : pick(51); };
+ for(int horizon=1; horizon<=50; ++horizon){
+  CandidateList actual;
+  std::array<Candidate, 192> reference{};
+  int count=0;
+  for(int i=0; i<384; ++i){
+   Candidate p{{0,1,1,20,-30}};
+   p.turn=edge(); p.direction=pick(3)-1;
+   p.settle=edge(); p.finalDir=pick(3)-1;
+   p.release=pick(4); p.second=edge();
+   p.drop=edge(); p.refire=edge(); p.detach=edge(); p.third=edge();
+   p.aimX=40; p.aimY=-pick(2)*30;
+   p.thirdX=60; p.thirdY=pick(2)*60;
+   if(i % 11 == 0) p=reference[pick(std::max(1,count))];
+   if(i % 29 == 0) ++p.action.x;
+   bool duplicate=false;
+   for(int j=0; j<count && !duplicate; ++j){
+    int tick=0;
+    while(tick<horizon && Same(At(reference[j],tick),At(p,tick))) ++tick;
+    duplicate=tick==horizon;
+   }
+   const bool insert=!duplicate && count<static_cast<int>(reference.size());
+   assert(actual.add(p,horizon)==insert);
+   if(insert) reference[count++]=p;
+   assert(actual.size==count);
+  }
+  for(int j=0; j<count; ++j){
+   for(int t=0; t<horizon; ++t)
+    assert(Same(At(actual.data[j],t),At(reference[j],t)));
+  }
+ }
+ Candidate stop{{1,0,0,20,-30}}, late=stop;
+ late.turn=49;
+ CandidateList lastTick;
+ assert(lastTick.add(stop,49) && !lastTick.add(late,49));
+ assert(lastTick.add(late,50)); // tick 49 is now inside the horizon
+ late.turn=51;
+ assert(!lastTick.add(late,50));
+ // Even with a released hook, exact aim coordinates are part of the input.
+ ++late.action.x;
+ assert(lastTick.add(late,50));
+ std::cout<<"PASS candidate dedup matches tick replay at all 50 horizons\n";
+}
+
 int main(){
+ CheckTimelineDedup();
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
  o.anchors[0]={0,0,1,0,-200};o.count=1;
  auto d=Search(manual,o,[](Candidate,int,int h){return Outcome{h,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS safe manual input is untouched\n";
@@ -10,6 +62,17 @@ int main(){
  d=Search(manual,o,[](Candidate c,int,int h){return c.action.hook&&c.action.y<0?Outcome{h,true,0}:Outcome{1,true,1};});assert(d.choice.action.hook&&d.choice.action.y<0);std::cout<<"PASS selects alternate hook direction\n";
  d=Search(manual,o,[](Candidate c,int,int h){return At(c,0).jump==0&&At(c,1).jump==1?Outcome{h,true,0}:Outcome{2,true,1};});assert(d.choice.release==2);std::cout<<"PASS release/press jump sequence\n";
  d=Search(manual,o,[](Candidate,int i,int){return i?Outcome{19,false,0}:Outcome{2,true,1};});assert(d.index==0&&d.simulations==2);std::cout<<"PASS incomplete simulation rejected\n";
+ bool timeForAnother=true;
+ int deadlineCalls=0,deadlineSaves=0;
+ d=Search(manual,o,[&](Candidate,int i,int h){
+  ++deadlineCalls;
+  if(!i)return Outcome{2,true,1};
+  timeForAnother=false; // this full simulation completed at the cutoff
+  return Outcome{h,true,0};
+ },[](Options &,Outcome){},[&]{++deadlineSaves;},
+ [](Candidate){return Outcome{};},[&]{return timeForAnother;});
+ assert(d.index && d.best.complete && deadlineCalls==2 && deadlineSaves==1);
+ std::cout<<"PASS cutoff keeps a completed plan without starting another replay\n";
  d=Search(manual,o,[](Candidate,int,int){return Outcome{2,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS disabled hazard ignored\n";
  Options off{20,2,false,false,false,false};assert(Generate(manual,off).size==1);std::cout<<"PASS feature toggles preserve manual input\n";
  d=Search(manual,o,[](Candidate,int,int){return Outcome{2,true,1};});assert(d.index==0&&d.simulations<=64);std::cout<<"PASS no benefit means no override, simulation cap respected\n";

@@ -36,6 +36,7 @@ def install(get, replace):
 	''')
     before(gh,'int OnSnapInput(','''int LegionSnap(int Slot,int *pData) override;
 	void LegionDrop(int Slot) override;
+	bool LegionPredictSolo(int Id) const;
 	''')
     before(c,'int *CClient::GetInput(','''int CClient::LegionId(int Slot) const
 {
@@ -178,20 +179,28 @@ int *CClient::LegionInput(int Tick,int d) const
 		if(i>=2 && (!m_aPeers[i].m_Sent || m_aReceivedSnapshots[i]<1))continue;
 		auto *pOut=m_aInputs[i][m_aCurrentInput[i]].m_aData;
 		int Size=i<2?GameClient()->OnSnapInput(pOut,Dummy!=0,Force):GameClient()->LegionSnap(i,pOut);''')
-    # DDNet uses IsOtherTeam for both different teams and solo tees. Keep
-    # visible local solo characters in the prediction world so every slot can
-    # simulate its own movement. TeamsCore still decides all interactions.
-    replace(gc, '''if((!m_Snap.m_aCharacters[i].m_Active && pChar->m_SnapTicks > 10) || IsOtherTeam(i))
-				pChar->Destroy();''','''{
-				const bool Visible=m_Snap.m_aCharacters[i].m_Active;
-				bool LocalPeer=i==m_aLocalIds[0] || (Client()->DummyConnected() && i==m_aLocalIds[1]);
-				for(int s=2; s<IClient::LEGION_SLOTS; ++s)LocalPeer|=i==Client()->LegionId(s);
-				const bool PredictSolo=Visible && LocalPeer && m_Snap.m_LocalClientId>=0 &&
-					m_Teams.Team(i)==m_Teams.Team(m_Snap.m_LocalClientId) &&
-					(m_aClients[i].m_Solo || m_aClients[m_Snap.m_LocalClientId].m_Solo);
-				if((!Visible && pChar->m_SnapTicks>10) || (IsOtherTeam(i) && !PredictSolo))
-					pChar->Destroy();
-			}''')
+    # Admission and pruning must agree: a visible owned solo tee needs its
+    # own prediction, without changing collision rules for that or any tee.
+    before(gc,'void CGameClient::OnPredict()','''bool CGameClient::LegionPredictSolo(int Id) const
+{
+	const int Local=m_Snap.m_LocalClientId;
+	if(Id<0 || Id>=MAX_CLIENTS || Local<0 || Local>=MAX_CLIENTS ||
+		!m_Snap.m_aCharacters[Id].m_Active || m_Teams.Team(Id)!=m_Teams.Team(Local) ||
+		!(m_aClients[Id].m_Solo || m_aClients[Local].m_Solo))return false;
+	if(Id==m_aLocalIds[0] || (Client()->DummyConnected() && Id==m_aLocalIds[1]))return true;
+	for(int s=2;s<IClient::LEGION_SLOTS;++s)
+		if(Id==Client()->LegionId(s))return true;
+	return false;
+}
+
+''')
+    replace(gc, '|| IsOtherTeam(i))\n\t\t\t\tpChar->Destroy();',
+        '|| (IsOtherTeam(i) && !LegionPredictSolo(i)))\n\t\t\t\tpChar->Destroy();')
+    sig='CNetObj_DDNetCharacter *pExtended, int GameTeam, bool IsLocal)'
+    replace('src/game/client/prediction/gameworld.h',sig+';',sig[:-1]+', bool KeepVisibleSolo);')
+    replace('src/game/client/prediction/gameworld.cpp',sig+'\n{\n\tif(IsLocalTeam(ObjId))',
+        sig[:-1]+', bool KeepVisibleSolo)\n{\n\tif(KeepVisibleSolo || IsLocalTeam(ObjId))')
+    replace(gc, 'GameTeam, IsLocal);', 'GameTeam, IsLocal, LegionPredictSolo(i));')
     after(gc, 'bool IsLocal = (i == m_Snap.m_LocalClientId || (PredictDummy() && i == m_aLocalIds[!g_Config.m_ClDummy]));',
           '''
 			for(int s=2;s<IClient::LEGION_SLOTS;++s)IsLocal|=i==Client()->LegionId(s);''')

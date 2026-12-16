@@ -6,5 +6,10 @@ cmake --build native --target game-client game-server --parallel 4
 cd native
 status=0
 bash ../avoid/tests/loopback.sh | tee ../results.txt || status=$?
-/usr/bin/time -v ./DDNet | tee -a ../results.txt
+export AVOID_LOCAL_TEST=1
+if [[ -x /usr/bin/time ]]; then
+  /usr/bin/time -v ./DDNet | tee -a ../results.txt
+else
+  time ./DDNet | tee -a ../results.txt
+fi
 exit "$status"

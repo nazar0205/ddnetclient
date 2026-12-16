@@ -72,6 +72,8 @@ public:
 };
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
+// Extra-slot cameras leave the native connection selector unchanged.
+inline int SelectedSlot(int native,int view){return view>=2 && view<Slots?view:native;}
 inline bool ManualSelected(int view,int initialized,int mode,bool owned,bool release)
 {
 	return view>=2 && view<Slots && view==initialized && mode==Off && !owned && !release;

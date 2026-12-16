@@ -1,6 +1,7 @@
 #pragma once
 #include "hook_aim_logic.h"
 #include <array>
+#include <bitset>
 #include <engine/graphics.h>
 #include <engine/shared/config.h>
 #include <game/client/prediction/entities/character.h>
@@ -119,7 +120,7 @@ public:
 		}
 		// Only build and sort alternate rays if the original shot would miss.
 		if(!count || Trace(world,tracks,count,self,V(manual),reach,speed,ticks)>=0)return false;
-		struct Candidate { Point aim{}; float score=-2.f; float dist=0; int id=-1; };
+		struct Candidate { Point aim{}; float score=-2.f; float dist=0; std::bitset<MAX_CLIENTS> targets{}; };
 		std::array<Candidate,MaxRays> candidates{};
 		int n=0;
 		for(int i=0;i<count;++i)
@@ -141,20 +142,28 @@ public:
 				int at=0;
 				while(at<n && (candidates[at].score>score ||
 					(candidates[at].score==score && candidates[at].dist<=d2)))++at;
+				// Identical wire angles can lead to different eligible tees.
+				// Keep every proposer so a nearer one can be the first contact.
+				int duplicate=0;
+				while(duplicate<n && (candidates[duplicate].aim.x!=wire.x || candidates[duplicate].aim.y!=wire.y))
+					++duplicate;
+				if(duplicate<n)
+				{
+					candidates[duplicate].targets.set(tr.id);
+					continue;
+				}
 				if(at>=MaxRays)continue;
-				bool duplicate=false;
-				for(int j=0;j<n;++j)if(candidates[j].aim.x==wire.x && candidates[j].aim.y==wire.y){duplicate=true;break;}
-				if(duplicate)continue;
 				n=std::min(n+1,MaxRays);
 				for(int j=n-1;j>at;--j)candidates[j]=candidates[j-1];
-				candidates[at]={wire,score,d2,tr.id};
+				candidates[at]={wire,score,d2,{}};
+				candidates[at].targets.set(tr.id);
 			}
 		}
 		for(int i=0;i<n;++i)
 		{
 			const auto &c=candidates[i];
 			const int hit=Trace(world,tracks,count,self,V(Unit(c.aim)),reach,speed,ticks);
-			if(hit!=c.id)continue;
+			if(hit<0 || !c.targets.test(hit))continue;
 			m_Aim=V(c.aim);m_Latched=true;
 			in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
 			return true;

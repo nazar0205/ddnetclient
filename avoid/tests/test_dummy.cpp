@@ -30,6 +30,8 @@ int main()
 	assert(MainMode(0)==Off && MainMode(1)==Aggressive && MainMode(2)==Hybrid && MainMode(3)==Off);
 	assert(ConnectionSlot(0,false)==0 && ConnectionSlot(0,true)==1);
 	assert(ConnectionSlot(1,false)==1 && ConnectionSlot(1,true)==0);
+	assert(SelectedSlot(0,0)==0 && SelectedSlot(1,0)==1);
+	assert(SelectedSlot(0,2)==2 && SelectedSlot(1,3)==3);
 	assert(ManualSelected(2,2,Off,false,false) && ManualSelected(3,3,Off,false,false));
 	assert(!ManualSelected(4,4,Off,false,false) && !ManualSelected(2,3,Off,false,false));
 	assert(!ManualSelected(2,2,Aggressive,false,false) && !ManualSelected(2,2,Off,true,false) && !ManualSelected(2,2,Off,false,true));

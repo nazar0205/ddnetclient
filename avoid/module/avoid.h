@@ -385,6 +385,17 @@ class CAvoid
 				auto *map = m_Sim.Collision();
 				const int at = map->GetPureMapIndex(k->m_Pos);
 				unsigned contact = Tile(map->GetTileIndex(at)) | Tile(map->GetFrontTileIndex(at));
+				// Use the detached world's team switch state, just as HandleTiles
+				// would on the next tick. A disabled switch or zero-duration
+				// regular freeze must not cause a spurious last-tick alarm.
+				const unsigned switchContact = Tile(map->GetSwitchType(at)) & (Freeze | Deep | Live);
+				if(switchContact && p->Team() != p->TeamsCore()->TeamSuper())
+				{
+					const int number = map->GetSwitchNumber(at);
+					const auto &switches = m_Sim.Switchers();
+					if(number == 0 || (number < (int)switches.size() && switches[number].m_aStatus[p->Team()]))
+						if(switchContact != Freeze || map->GetSwitchDelay(at) > 0) contact |= switchContact;
+				}
 				if(k->m_FreezeStart >= m_Sim.GameTick()+1-m_Sim.GameTickSpeed()) contact &= ~Freeze;
 				if(contact) { hazard = contact; uncertain = true; }
 			}
@@ -708,7 +719,9 @@ public:
 			for(int i = 0; i < count; ++i)
 			{
 				auto v = Simulate(source, input, plan, horizon, scenarios[i], ctx, index && !i ? futureTicks : 0);
-				if(!v.complete || Clock::now() >= ctx.deadline) return {};
+				// Simulate checks the deadline before each tick. A complete final
+				// rollout is still valid if its last tick used the rest of the budget.
+				if(!v.complete) return {};
 				// The minimum can never increase after a losing scenario.
 				// Return a dominated score, never store a partial path.
 				if(index && v.safe < baselineFloor)
@@ -908,8 +921,14 @@ public:
 			++ctx.previews;
 			return Simulate(source, input, p, std::min(o.horizon, std::clamp(baselineFloor+2, 4, 12)), critical, ctx);
 		};
-		auto available = [&] { return ctx.limit-ctx.runs >= count; };
+		bool deadlineReached = false;
+		auto available = [&] {
+			if(ctx.limit-ctx.runs < count) return false;
+			deadlineReached |= Clock::now() >= ctx.deadline;
+			return !deadlineReached;
+		};
 		auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; }, preview, available);
+		d.aborted |= deadlineReached;
 		// A voluntary return only follows an observed release. Never override
 		// a rescue, firing input, a new movement request or a nearby player.
 		bool returning = false;

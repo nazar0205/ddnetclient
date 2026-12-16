@@ -125,20 +125,38 @@ inline int Cost(Action a, Action b)
 	return 3 * std::abs(a.dir - b.dir) + 4 * (a.jump != b.jump) +
 		5 * (a.hook != b.hook) + 2 * (a.x != b.x || a.y != b.y);
 }
+
+// Both actions are piecewise constant. Once tick zero matches, only a
+// steering, jump or hook edge in either plan can make them differ.
+inline bool SameAfterFirstTick(const Candidate &a, const Candidate &b, int horizon)
+{
+	const auto sameAt = [&](int t) { return t <= 0 || t >= horizon || Same(At(a, t), At(b, t)); };
+	const auto sameStage = [&](int t) { return t >= 51 || sameAt(t); };
+	const auto sameEdges = [&](const Candidate &p) {
+		if(!sameStage(p.turn) || !sameStage(p.settle) || !sameStage(p.drop) ||
+			!sameStage(p.refire) || !sameStage(p.detach) || !sameStage(p.third))
+			return false;
+		if(p.release && !sameAt(1)) return false;
+		if(p.release == 2) return sameAt(2);
+		if(p.release == 3 && p.second >= 0 && p.second < horizon)
+			return sameAt(p.second) && sameAt(p.second + 1);
+		return true;
+	};
+	return sameEdges(a) && sameEdges(b);
+}
 struct CandidateList
 {
 	std::array<Candidate, 192> data{};
 	int size = 0;
 	bool add(Candidate p, int horizon)
 	{
-		for(int i = 0; i < size; i++)
-		{
-			if(!Same(At(data[i], 0), At(p, 0))) continue;
-			int t = 1;
-			while(t < horizon && Same(At(data[i], t), At(p, t))) ++t;
-			if(t == horizon) return false;
-		}
 		if(size == (int)data.size()) return false;
+		const Action first = At(p, 0);
+		for(int i = 0; i < size; ++i)
+		{
+			if(Same(At(data[i], 0), first) && SameAfterFirstTick(data[i], p, horizon))
+				return false;
+		}
 		data[size++] = p;
 		return true;
 	}
@@ -491,6 +509,7 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	prepare(o, r.baseline);
 	const int caps[] = {12, 28, 64, 36, 48};
 	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 192);
+	if(cap == 1 || !available()) return r;
 	auto list = Generate(manual, o);
 	struct Node { int score = -1000000; Candidate plan{}; };
 	std::array<Node, 12> beam{};

@@ -49,10 +49,25 @@ public:
 		caster->SetCore(core);
 		Require(!bot.SafeHook(w,*caster,target,action,false,false),"ally blocks in-flight hook");
 	}
+	void AddSwitchColumn(int x, int type, int delay, bool active)
+	{
+		map.m_pSwitch = switches;
+		map.m_HighestSwitchNumber = 1;
+		w.m_Core.InitSwitchers(1);
+		w.Switchers()[1].m_aStatus[0] = active;
+		for(int y = 1; y < H-1; ++y)
+		{
+			auto &tile = switches[y*W+x];
+			tile.m_Type = type;
+			tile.m_Number = 1;
+			tile.m_Delay = delay;
+		}
+	}
 	static constexpr int W = 32, H = 22;
 	CTile tiles[W*H]{}, front[W*H]{};
 	CSpeedupTile speed[W*H]{};
 	CTeleTile tele[W*H]{};
+	CSwitchTile switches[W*H]{};
 	CCollision map;
 	CTuningParams tuning[256]{};
 	CMapBugs bugs;
@@ -218,6 +233,51 @@ public:
 		return p->m_FreezeTime || k->m_LiveFrozen || k->m_DeepFrozen || k->m_IsInFreeze || p->GameLayerClipped(k->m_Pos);
 	}
 };
+static void CheckSwitchFreezeHorizon()
+{
+#include "defaults.h"
+	constexpr int Horizon = 5;
+	g_Config.m_ClAvoid = 1;
+	g_Config.m_ClAvoidMode = 4;
+	g_Config.m_ClAvoidAutoPrediction = 0;
+	g_Config.m_ClAvoidPrediction = Horizon;
+	g_Config.m_ClAvoidReactionThreshold = Horizon;
+	int checked = 0;
+	for(int type : {TILE_FREEZE, TILE_DFREEZE, TILE_LFREEZE})
+	for(bool active : {true, false})
+	for(int delay : {2, 0})
+	{
+		AvoidFixture f(16);
+		auto *p = f.w.GetCharacterById(0);
+		auto core = p->GetCore();
+		core.m_Vel.x = 10.f;
+		p->SetCore(core);
+		f.manual.m_Direction = 1;
+		f.AddSwitchColumn(12, type, delay, active);
+		const bool freezes = active && (type != TILE_FREEZE || delay > 0);
+		CAvoid planner;
+		auto out = f.manual;
+		planner.Override(f.w, 0, out);
+		const auto frozen = [&] {
+			return p->m_FreezeTime > 0 || p->Core()->m_DeepFrozen || p->Core()->m_LiveFrozen;
+		};
+		for(int t = 0; t <= Horizon; ++t)
+		{
+			p->OnDirectInput(&f.manual);
+			++f.w.m_GameTick;
+			p->OnPredictedInput(&f.manual);
+			f.w.Tick();
+			if(t < Horizon)
+				Require(!frozen(), "terminal switch freeze did not trigger early in DDNet replay");
+		}
+		Require(frozen() == freezes, "terminal switch freeze DDNet replay");
+		Require(std::strstr(planner.Status(), freezes ? "hit 5 / 5 ticks" : "hit - / 5 ticks"),
+			"terminal switch freeze matches next DDNet tick");
+		++checked;
+	}
+	std::printf("PASS terminal switch freeze parity (%d cases)\n", checked);
+#include "defaults.h"
+}
 static void CheckControls()
 {
 #include "defaults.h"
@@ -272,7 +332,30 @@ static void CheckHammer()
 	g_Config.m_ClAvoidIgnoreFrozen = 1;
 	frozen->m_FreezeTime = 0;
 	Require(hammer.Apply(f.w,0,in,true) && in.m_Fire == 4, "unfrozen target after reset");
-	std::puts("PASS hammer world selection, strict overlap and reset");
+	// The centered swing would hit both characters. The user's existing
+	// diagonal aim can hit the intended target while leaving the frozen tee alone.
+	AvoidFixture angled(16);
+	auto *self = angled.w.GetCharacterById(0);
+	self->SetActiveWeapon(WEAPON_HAMMER);
+	self->SetWeaponGot(WEAPON_HAMMER,true);
+	self->SetWeaponAmmo(WEAPON_HAMMER,10);
+	angled.w.m_AvoidTargetId = 1;
+	angled.Spawn(1,393,561,0,0);
+	auto *protectedTee = angled.Spawn(2,378,526,0,0);
+	protectedTee->m_FreezeTime = 100;
+	const auto protectedVelocity = protectedTee->Core()->m_Vel;
+	CAutoHammer safeHammer;
+	auto diagonal = angled.manual;
+	diagonal.m_TargetX = 400;
+	diagonal.m_TargetY = 220;
+	self->OnDirectInput(&diagonal);
+	Require(safeHammer.Apply(angled.w,0,diagonal,true) && diagonal.m_Fire == 2 &&
+		diagonal.m_TargetX == 400 && diagonal.m_TargetY == 220, "preserve safe manual hammer angle");
+	self->OnDirectInput(&diagonal);
+	Require(angled.w.m_AvoidHammerHit && protectedTee->m_FreezeTime == 100 &&
+		protectedTee->Core()->m_Vel == protectedVelocity, "hammer hits target without touching frozen tee");
+
+	std::puts("PASS hammer world selection, strict overlap, safe manual angle and reset");
 }
 
 static void CheckHookAim()
@@ -294,7 +377,27 @@ static void CheckHookAim()
 	aim.Reset();
 	in=f.manual;
 	Require(!aim.Apply(f.w,0,in,true,false) && in.m_Hook==0, "never press hook");
-	std::puts("PASS hook aim moving target, FOV and manual-only activation");
+	// Two tracks produce the same wire angle. The nearer frozen tee is
+	// still a valid manual target even when the farther tee has the lower ID.
+	AvoidFixture aligned(16);
+	auto *self = aligned.w.GetCharacterById(0);
+	aligned.Spawn(1,496,441,0,0);
+	aligned.Spawn(2,416,501,0,0)->m_FreezeTime=100;
+	g_Config.m_ClAvoidHookAimFov=100;
+	g_Config.m_ClAvoidHookAimPredict=0;
+	aim.Reset();
+	in=aligned.manual;
+	in.m_Hook=1;
+	Require(aim.Apply(aligned.w,0,in,true,true) && in.m_TargetX==800 && in.m_TargetY==-600,
+		"coincident hook rays keep every eligible target");
+	self->OnDirectInput(&in);
+	++aligned.w.m_GameTick;
+	self->OnPredictedInput(&in);
+	aligned.w.Tick();
+	Require(self->Core()->HookedPlayer()==2,"first contact with nearer frozen tee");
+	g_Config.m_ClAvoidHookAimPredict=1;
+	g_Config.m_ClAvoidHookAimFov=5;
+	std::puts("PASS hook aim moving target, FOV, coincident rays and manual-only activation");
 }
 
 // These are real input replays. A corrected angle or a fire pulse alone isn't a hit.
@@ -509,12 +612,36 @@ static void TimerBench()
 		const int cell=17*AvoidFixture::W+x/32;
 		layer[cell].m_Index=TILE_FREEZE;
 		Require(select()==-1,"stable frozen target");
-		const auto saved=target->GetCore();
-		auto sliding=saved;
-		sliding.m_Vel=vec2(-side*6.f,0.f);
-		target->SetCore(sliding);
-		Require(select()==2,"sliding off strip must remain a target");
-		target->SetCore(saved);
+		// At ground friction 0.5, 6 units/tick of initial speed need not
+		// take a tee out of a whole tile. Exercise both cases, and require
+		// actual DDNet ticks to confirm the direction of the prediction.
+		const int left=x/32*32;
+		for(bool leaves : {false,true})
+		{
+			CGameWorld replay;
+			replay.CopyWorldAvoid(&f.w);
+			replay.m_LocalClientId=1;
+			const float origin=leaves?(side>0?left+2.f:left+30.f):left+16.f;
+			for(int id : {1,2})
+			{
+				auto *p=replay.GetCharacterById(id);
+				auto core=p->GetCore();
+				core.m_Pos.x+=origin-x;
+				if(id==2)core.m_Vel=vec2(-side*6.f,0.f);
+				p->SetCore(core);
+				p->m_Pos=core.m_Pos;
+			}
+			const int selected=CDummyAI::Select(replay,1,0,dummy_ai::Aggressive,allies,800);
+			for(int tick=0;tick<8;++tick)
+			{
+				++replay.m_GameTick;
+				replay.Tick();
+			}
+			const auto position=replay.GetCharacterById(2)->GetPos();
+			Require((layer[f.map.GetPureMapIndex(position)].m_Index!=TILE_FREEZE)==leaves,
+				"passive DDNet replay confirms sliding fixture");
+			Require(selected==(leaves?2:-1),leaves?"sliding off strip must remain a target":"sliding to a stop on strip is not a target");
+		}
 		layer[cell].m_Index=0;
 		CNetObj_PlayerInput input{};
 		bool acted=false;
@@ -910,6 +1037,7 @@ int AvoidBench()
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	CheckSwitchFreezeHorizon();
 	CheckControls();
 	CheckHammer();
 	CheckHookAim();

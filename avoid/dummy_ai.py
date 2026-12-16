@@ -86,6 +86,9 @@ bool CGameClient::LegionSelect(int Slot)
 	if(Slot<0 || Slot>=dummy_ai::Slots || Client()->State()!=IClient::STATE_ONLINE)return false;
 	if(Slot==1 && !Client()->DummyConnected())return false;
 	if(Slot>=2 && Client()->LegionId(Slot)<0)return false;
+	// Re-selecting the controlled tee is not a switch. Leave held buttons,
+	// the manual bank, and Avoid/HOLD state exactly as they were.
+	if(Slot==dummy_ai::SelectedSlot(g_Config.m_ClDummy,m_LegionView))return true;
 	m_Controls.ClearLegionManual();
 	for(int s=0;s<2;++s)
 	{

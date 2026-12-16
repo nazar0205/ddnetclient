@@ -44,6 +44,18 @@ public:
 			if(dist2 >= reach*reach) continue;
 			targets[n++]={d.x,d.y,dist2,hitRadius};
 		}
+		const Aim manual{input.m_TargetX,input.m_TargetY};
+		const auto safeHit = [&](Aim aim,const Nearby &target) {
+			if(!aim.x && !aim.y) return false;
+			const auto center=Center(aim,radius);
+			if(!InCircle(center,target.x,target.y,target.hitRadius)) return false;
+			for(int i=0; i<protectedCount; ++i)
+			{
+				const auto &p=protectedPlayers[i];
+				if(Protected(center,p.x,p.y,p.hitRadius)) return false;
+			}
+			return true;
+		};
 		float best=1e30f;
 		Aim chosen{};
 		bool found=false;
@@ -51,29 +63,14 @@ public:
 		{
 			const auto &t=targets[i];
 			if(t.dist2 >= best) continue;
-			// Keep a correct manual angle when it also clears the protected circle.
-			const Aim manual{input.m_TargetX,input.m_TargetY};
-			const auto aim=Toward(t.x,t.y);
-			const auto center=Center(aim,radius);
-			if(!InCircle(center,t.x,t.y,t.hitRadius)) continue;
-			bool blocked=false;
-			for(int j=0; j<protectedCount; ++j)
+			// A safe manual angle may still work when the centered swing
+			// would hit a frozen tee. Evaluate each direction independently.
+			if(safeHit(manual,t)) chosen=manual;
+			else
 			{
-				const auto &p=protectedPlayers[j];
-				if(Protected(center,p.x,p.y,p.hitRadius)) { blocked=true; break; }
-			}
-			if(blocked) continue;
-			chosen=aim;
-			if((manual.x || manual.y) && InCircle(Center(manual,radius),t.x,t.y,t.hitRadius))
-			{
-				const auto direct=Center(manual,radius);
-				bool safe=true;
-				for(int j=0;j<protectedCount;++j)
-				{
-					const auto &p=protectedPlayers[j];
-					if(Protected(direct,p.x,p.y,p.hitRadius)){safe=false;break;}
-				}
-				if(safe)chosen=manual;
+				const auto aim=Toward(t.x,t.y);
+				if(!safeHit(aim,t)) continue;
+				chosen=aim;
 			}
 			best=t.dist2;
 			found=true;
