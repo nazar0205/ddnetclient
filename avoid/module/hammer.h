@@ -10,7 +10,7 @@ class CAutoHammer
 public:
 	void Reset() { m_Counter.Reset(); }
 	// Practice aid for servers where automation is permitted.
-	bool Apply(CGameWorld &world, int id, CNetObj_PlayerInput &input, bool eligible)
+	bool Apply(CGameWorld &world, int id, CNetObj_PlayerInput &input, bool eligible,const bool *allies=nullptr)
 	{
 		using namespace avoid_hammer;
 		if(!eligible || !m_Counter.Ready(world.GameTick(),input.m_Fire)) return false;
@@ -35,7 +35,7 @@ public:
 			const float dist2 = Squared(d.x,d.y);
 			const float hitRadius = radius*0.5f+p->GetProximityRadius();
 			const float reach = radius*0.75f+hitRadius;
-			if(strict && Frozen(p->m_FreezeTime,p->Core()->m_DeepFrozen,p->Core()->m_LiveFrozen))
+			if((allies && allies[i]) || (strict && Frozen(p->m_FreezeTime,p->Core()->m_DeepFrozen,p->Core()->m_LiveFrozen)))
 			{
 				if(dist2 < (reach+0.25f)*(reach+0.25f))
 					protectedPlayers[protectedCount++]={d.x,d.y,dist2,hitRadius};

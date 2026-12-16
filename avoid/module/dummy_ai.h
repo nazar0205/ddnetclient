@@ -79,6 +79,7 @@ class CDummyAI
 	std::array<Profile,MAX_CLIENTS> m_Profiles{};
 	std::array<std::array<char,MAX_NAME_LENGTH>,MAX_CLIENTS> m_Names{};
 	Clock::time_point m_End=Clock::time_point::max();
+	int m_Follow=300;
 	int m_RouteTick=-1,m_RouteTarget=-1;
 	vec2 m_RouteStart{},m_RouteGoal{},m_RoutePoint{};
 	std::array<vec2,64> m_Trail{};
@@ -574,7 +575,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			}
 			const vec2 route=nav?waypoint-pos:delta;
 			const int toward=route.x>4.f?1:route.x<-4.f?-1:0;
-			const int desired=guardian&&!rescue&&target&&!nav?dummy_ai::FollowDirection(delta.x,self.Core()->m_Vel.x,g_Config.m_ClAvoidDummyFollow):toward;
+			const int desired=guardian&&!rescue&&target&&!nav?dummy_ai::FollowDirection(delta.x,self.Core()->m_Vel.x,m_Follow):toward;
 			const int brake=self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0;
 			const float hookSpeed=std::max(1.f,(float)self.Core()->m_Tuning.m_HookFireSpeed);
 			vec2 lead=delta;
@@ -768,7 +769,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			{
 				const auto &candidate=candidates[i];
 				const auto result=Trial(world,id,targetId,ownerId,task,rescue,candidate.first,
-					shortH,g_Config.m_ClAvoidDummyFollow,previous.m_Fire,i==0?deadline:seedDeadline,&candidate,Observed,waypoint,nav,threatId);
+					shortH,m_Follow,previous.m_Fire,i==0?deadline:seedDeadline,&candidate,Observed,waypoint,nav,threatId);
 				if(!result.complete)break;
 				++completed;
 				if(result.score<=-10000.f)
@@ -807,7 +808,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 							CombatPlan child=parent;
 							if(!child.Append(split,move))continue;
 							const auto result=Trial(world,id,targetId,ownerId,task,rescue,child.first,
-								shortH,g_Config.m_ClAvoidDummyFollow,previous.m_Fire,branchDeadline,&child,Observed,waypoint,nav,threatId);
+								shortH,m_Follow,previous.m_Fire,branchDeadline,&child,Observed,waypoint,nav,threatId);
 							if(!result.complete || result.score<=-10000.f)continue;
 							const float score=result.score+(combatLearning?m_Learned[targetId][child.kind]:0.f);
 							if(score<=parents[j].score)continue;
@@ -831,7 +832,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(top[i].index<0 || Clock::now()>=deadline)break;
 				const auto &candidate=candidates[top[i].index];
 				auto run=[&](Reaction r){return Trial(world,id,targetId,ownerId,task,rescue,
-					candidate.first,horizon,g_Config.m_ClAvoidDummyFollow,previous.m_Fire,deadline,&candidate,r,waypoint,nav,threatId);};
+					candidate.first,horizon,m_Follow,previous.m_Fire,deadline,&candidate,r,waypoint,nav,threatId);};
 				const auto a=run(Observed);
 				if(!a.complete)break;
 				if(a.score<=-10000.f){rejected[top[i].index]=true;continue;}
@@ -913,10 +914,12 @@ public:
 		return best;
 	}
 	CNetObj_PlayerInput Step(CGameWorld &world,int selfId,int ownerId,int mode,
-		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr)
+		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,bool followMain=false,int maxUs=0,bool rescueEnabled=true,int follow=0)
 	{
+		m_Follow=follow>0?follow:g_Config.m_ClAvoidDummyFollow;
 		CAiBudget::Scope charge(budget,CAiBudget::Dummy,world.GameTick(),frame);
 		m_End=charge.Deadline();
+		if(maxUs>0)m_End=std::min(m_End,Clock::now()+std::chrono::microseconds(maxUs));
 		m_Owned=true;
 		CNetObj_PlayerInput neutral{};
 		neutral.m_PlayerFlags=PLAYERFLAG_PLAYING;neutral.m_TargetY=-1;
@@ -963,7 +966,7 @@ public:
 		}
 		int rescueId=-1;
 		float rescueRank=1e30f;
-		if(dummy_ai::RescueEnabled(mode,g_Config.m_ClAvoidDummyAutoRescue))
+		if(rescueEnabled && dummy_ai::RescueEnabled(mode,g_Config.m_ClAvoidDummyAutoRescue))
 		{
 			for(int i=0;i<MAX_CLIENTS;++i)
 			{
@@ -993,7 +996,9 @@ public:
 		int task=mode==dummy_ai::Guardian||rescue?dummy_ai::Guardian:dummy_ai::Aggressive;
 		int targetId=rescue?rescueId:task==dummy_ai::Guardian?ownerId:
 			Select(world,selfId,ownerId,dummy_ai::Aggressive,allowed,range,m_LastMode==task?m_LastTarget:-1);
-		if(mode==dummy_ai::Hybrid && targetId<0){task=dummy_ai::Guardian;targetId=ownerId;}
+		if(!rescue && ownerId!=selfId && followMain && (targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
+		{task=dummy_ai::Guardian;targetId=ownerId;}
+		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
 		const bool verify=rescue && m_SafeSince>=0;
 		auto out=CombatStep(world,*self,world.GetCharacterById(targetId),ownerId,previous,frame,task,rescue&&!verify,threat);
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
