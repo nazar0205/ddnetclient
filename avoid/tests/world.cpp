@@ -1032,11 +1032,92 @@ static void CheckSharedBudget()
 	}
 }
 
+// Fixed inputs and geometry. Count only rescues before the natural thaw.
+static void RescuePaths()
+{
+#include "defaults.h"
+	const char *names[]={"motion","push","wall","floor","sealed","direct","pit","coast","shove","descent"};
+	for(int scenario=0;scenario<10;++scenario)
+	{
+		int freezes=0,saved=0,total=0,stuck=0,blockedInputs=0;
+		for(int trial=0;trial<12;++trial)
+		{
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *ally=f.w.GetCharacterById(0);
+			const bool rescue=scenario>=2 && scenario<=5;
+			const int x=scenario>=7?544+trial*4:580+trial*5;
+			auto *bot=f.Spawn(1,x,scenario<2 || scenario>=7?460:scenario==3?433:561,scenario==0?-12-trial%4:scenario==7?-14:0,scenario==9?10:0);
+			bot->m_IsLocal=true;
+			f.w.m_LocalClientId=1;
+			if(rescue)ally->m_FreezeTime=145;
+			if(scenario<2 || scenario==7 || scenario==8)
+			{
+				f.Column(15,TILE_FREEZE);
+				f.Column(22,TILE_SOLID);
+			}
+			if(scenario==2 || scenario==4)
+				for(int y=scenario==4?1:16-trial%3;y<18;++y)f.tiles[y*f.W+14].m_Index=TILE_SOLID;
+			if(scenario==3)
+			{
+				// Stand over the ally. The opening on the right requires first moving away.
+				for(int col=1;col<=21;++col)f.tiles[14*f.W+col].m_Index=TILE_SOLID;
+			}
+			if(scenario==9)
+			{
+				f.Row(16,TILE_FREEZE);f.Row(10,TILE_SOLID);
+				auto core=bot->GetCore();core.m_Jumped=2;core.m_JumpedTotal=1;bot->SetCore(core);
+			}
+			if(scenario==6)
+			{
+				for(int col=12;col<17;++col)
+				{
+					f.tiles[18*f.W+col].m_Index=0;
+					f.tiles[19*f.W+col].m_Index=TILE_FREEZE;
+				}
+			}
+			CDummyAI ai;
+			std::array<bool,MAX_CLIENTS> allies{};
+			allies[0]=true;
+			CNetObj_PlayerInput input{};
+			int idle=0;
+			bool jam=false;
+			vec2 anchor=bot->GetPos();
+			for(int tick=1;tick<=120;++tick)
+			{
+				if((scenario==1 || scenario==8) && tick==3)bot->AddVelocity(vec2(-16-trial%4,-2));
+				input=ai.Step(f.w,1,0,dummy_ai::Guardian,allies,input,0.016f,nullptr,true,850,true,100);
+				const bool wall=f.map.IntersectLine(bot->GetPos(),ally->GetPos(),nullptr,nullptr)!=0;
+				if(wall && input.m_Hook && bot->Core()->m_HookState==HOOK_IDLE)++blockedInputs;
+				bot->OnDirectInput(&input);
+				++f.w.m_GameTick;
+				bot->OnPredictedInput(&input);
+				f.w.Tick();
+				if(bot->m_FreezeTime){++freezes;break;}
+				if(rescue && !ally->m_FreezeTime){++saved;total+=tick;break;}
+				if(distance(anchor,bot->GetPos())>12.f){anchor=bot->GetPos();idle=0;}
+				else if(wall && (input.m_Direction || input.m_Hook || input.m_Jump))++idle;
+				jam|=idle>=20;
+				if(std::getenv("PATH_TRACE") && trial==0 && tick%5==1)
+					std::printf("%s %d %.0f %.0f dir=%d j=%d h=%d %s\n",names[scenario],tick,bot->GetPos().x,bot->GetPos().y,input.m_Direction,input.m_Jump,input.m_Hook,ai.Status());
+			}
+			stuck+=jam;
+		}
+		std::printf("PATH %s n=12 freeze=%d saved=%d sumTicks=%d stuck=%d launchesBlockedLOS=%d\n",names[scenario],freezes,saved,total,stuck,blockedInputs);
+	}
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	if(std::getenv("AVOID_RESCUE_TEST"))
+	{
+		RescuePaths();
+		CheckSquad();
+		return 0;
+	}
 	CheckSwitchFreezeHorizon();
 	CheckControls();
 	CheckHammer();

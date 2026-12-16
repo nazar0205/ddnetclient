@@ -93,8 +93,15 @@ class CDummyAI
 	std::array<bool,MAX_CLIENTS> m_Allies{};
 	int m_LastThreat=-1,m_RescueId=-1,m_SafeSince=-1;
 	bool m_LastDanger=false;
+	struct Detour
+	{
+		int target=-1,since=-1,last=-1,search=-1;
+		vec2 origin{},goal{},corner{},avoidStep{};
+		bool alternate=false,waiting=false;
+	};
+	Detour m_Detour{};
 	bool Allied(int id)const{return id>=0 && id<MAX_CLIENTS && m_Allies[id];}
-	static bool RiskSoon(CGameWorld &world,CCharacter &p,int ticks)
+	static bool RiskSoon(CGameWorld &world,CCharacter &p,int ticks,vec2 *impact=nullptr)
 	{
 		auto pos=p.GetPos(),vel=p.Core()->m_Vel;
 		const float gravity=world.GetTuning(p.GetOverriddenTuneZone())->m_Gravity;
@@ -103,7 +110,11 @@ class CDummyAI
 			vel.y+=gravity;
 			if(length(vel)>80.f)vel=normalize(vel)*80.f;
 			world.Collision()->MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),vec2(0,0));
-			if(TileRisk(*world.Collision(),pos))return true;
+			if(TileRisk(*world.Collision(),pos))
+			{
+				if(impact)*impact=pos;
+				return true;
+			}
 		}
 		return false;
 	}
@@ -208,6 +219,52 @@ class CDummyAI
 	{
 		const unsigned key=unsigned(int(p.x/32))+11u*unsigned(int(p.y/32));
 		return DistanceToFreeze(map,p,nearest,m_Nearby[key%m_Nearby.size()]);
+	}
+	// Search for a clear hammer position. Unlike a closest-cell heuristic,
+	// this can lead away from the ally to reach a gap in a platform.
+	static vec2 RescueCorner(CCollision &map,vec2 start,vec2 goal,vec2 avoidStep,Clock::time_point end)
+	{
+		constexpr int N=41,mid=N*N/2;
+		const int ox=int(start.x/32)-N/2,oy=int(start.y/32)-N/2;
+		auto center=[&](int i){return vec2((ox+i%N)*32+16,(oy+i/N)*32+16);};
+		std::array<int,N*N> parent{},queue{};
+		int head=0,tail=1;
+		queue[0]=mid;
+		parent[mid]=mid+1;
+		while(head<tail)
+		{
+			if((head&31)==0 && Clock::now()>=end)break;
+			int i=queue[head++];
+			const auto at=center(i);
+			if(i!=mid && distance(at,goal)<60.f && !map.IntersectLine(at,goal,nullptr,nullptr))
+			{
+				// Stop at the first corner. Cutting it diagonally can hit the wall.
+				int corner=i;
+				while(parent[i]!=mid+1)
+				{
+					const int p=parent[i]-1;
+					if(i-p!=p-(parent[p]-1))corner=p;
+					i=p;
+				}
+				return center(corner);
+			}
+			const int side=avoidStep.x>0?-1:1;
+			for(int step:{side,-side,-N,N})
+			{
+				const int j=i+step;
+				if(j<0 || j>=N*N || parent[j] || std::abs(j%N-i%N)>1)continue;
+				// Temporarily exclude the first step of a failed path. If it
+				// was the only exit, wait before retrying instead of spamming it.
+				if(i==mid && dot(center(j)-center(mid),avoidStep)>0.f)continue;
+				parent[j]=i+1;
+				const int x=ox+j%N,y=oy+j/N;
+				if(x<0 || y<0 || x>=map.GetWidth() || y>=map.GetHeight())continue;
+				const auto point=center(j);
+				if(!map.TestBox(point,CCharacterCore::PhysicalSizeVec2()) && !TileRisk(map,point))
+					queue[tail++]=j;
+			}
+		}
+		return start;
 	}
 	static vec2 Navigation(CCollision &map,vec2 start,vec2 goal)
 	{
@@ -529,7 +586,10 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		const int power=std::clamp(g_Config.m_ClAvoidDummyPower,0,2);
 		const bool guardian=task==dummy_ai::Guardian;
 		auto *threat=world.GetCharacterById(threatId);
-		const bool falling=RiskSoon(world,self,6);
+		const auto velocity=self.Core()->m_Vel;
+		vec2 impact{};
+		const bool fast=g_Config.m_ClAvoidDummySelfDefense && (length(velocity)>9.f || velocity.y>2.f);
+		const bool falling=RiskSoon(world,self,fast?12:6,&impact);
 		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (falling ||
 			(threat && (threat->Core()->HookedPlayer()==id || distance(threat->GetPos(),self.GetPos())<120.f)));
 		const bool returning=!guardian && target && NeedsReturn(*world.Collision(),*target);
@@ -598,6 +658,89 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				((stalled && gap>96.f) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
+			const bool obstructed=nav && rescue && world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr);
+			// A clear center ray immediately after a turn can still send a hook
+			// into the lip of a platform. Close on foot while a short, safe
+			// replay keeps making progress toward a stationary ally.
+			if(g_Config.m_ClAvoidDummyNavigation && !obstructed && rescue && !falling && m_Detour.target==targetId &&
+				tick>=m_Detour.last && tick-m_Detour.last<=2 && std::abs(delta.x)>70.f &&
+				std::abs(delta.y)<100.f && length(target->Core()->m_Vel)<1.f &&
+				!TileRisk(*world.Collision(),target->GetPos()) && tick-m_Detour.since<16)
+			{
+				Action run{delta.x>0?1:-1,0,0,false,delta};
+				const auto test=Trial(world,id,targetId,ownerId,task,true,run,10,m_Follow,previous.m_Fire,deadline);
+				auto *actor=m_Sim.GetCharacterById(id);
+				if(test.complete && test.score>-10000.f && actor && distance(actor->GetPos(),target->GetPos())<gap-12.f)
+				{
+					m_Detour.last=tick;
+					if(distance(pos,m_Detour.origin)>12.f){m_Detour.origin=pos;m_Detour.since=tick;}
+					m_CombatTick=-1;
+					m_Status="RESCUE: closing";
+					return Input(world,self,target,run,previous.m_Fire,true,ownerId,true);
+				}
+			}
+			if(obstructed && !falling)
+			{
+				auto &route=m_Detour;
+				const auto goal=target->GetPos();
+				if(route.target!=targetId || tick<route.last || tick-route.last>2 || distance(goal,route.goal)>24.f)
+					route={targetId,tick,tick,-1,pos,goal};
+				route.last=tick;
+				// Judge progress by actual movement, including moving away
+				// from the ally. Retry a different opening after a stall.
+				if(distance(pos,route.origin)>12.f){route.origin=pos;route.since=tick;route.avoidStep=vec2(0,0);route.alternate=false;}
+				if(tick-route.since>=16)
+				{
+					route.alternate=!route.alternate;
+					route.avoidStep=vec2(0,0);
+					if(route.alternate && !route.waiting)
+					{
+						const vec2 failed=route.corner-pos;
+						route.avoidStep=std::abs(failed.x)>std::abs(failed.y)?vec2(failed.x,0):vec2(0,failed.y);
+					}
+					route.since=tick;
+					route.search=-1;
+				}
+				if(route.search<0 || distance(route.goal,goal)>8.f || tick-route.search>=(route.waiting?6:2) ||
+					(!route.waiting && distance(route.corner,pos)<18.f))
+				{
+					route.corner=RescueCorner(*world.Collision(),pos,goal,route.avoidStep,start+(deadline-start)/3);
+					route.search=tick;
+					route.waiting=route.corner==pos;
+					route.goal=goal;
+				}
+				const auto corner=route.waiting?pos:route.corner;
+				const auto v=self.Core()->m_Vel;
+				const int brake=v.x>1.f?-1:v.x<-1.f?1:0;
+				if(corner==pos && length(v)<1.f && !RiskSoon(world,self,12))
+				{
+					m_CombatTick=-1;
+					m_Status="RESCUE: waiting";
+					return Input(world,self,nullptr,Action{},previous.m_Fire,true,ownerId);
+				}
+				const auto offset=corner-pos;
+				const int dir=offset.x>3.f?1:offset.x<-3.f?-1:0;
+				const bool climb=offset.y<-20.f;
+				const bool jump=climb && !(self.Core()->m_Jumped&1) && v.y>=-1.f;
+				const bool drop=offset.y>20.f;
+				const int move=route.waiting || (drop && std::abs(offset.x)<4.f)?brake:dir;
+				// Validate the detour independently of distance to the ally.
+				// Old hook and attack plans cannot steer into the obstruction.
+				const vec2 aim=route.waiting?vec2(0,-1):offset;
+				for(Action a:{Action{move,jump,0,false,aim},Action{brake,0,0,false,vec2(0,-1)}})
+				{
+					const auto test=Trial(world,id,targetId,ownerId,task,true,a,10,m_Follow,previous.m_Fire,deadline);
+					if(!test.complete || test.score<=-10000.f)continue;
+					m_CombatTick=-1;
+					m_Status="RESCUE: detour";
+					return Input(world,self,target,a,previous.m_Fire,true,ownerId,true);
+				}
+				// No verified approach. Release the interaction instead of
+				// falling back to a direct hook into the obstruction.
+				m_CombatTick=-1;
+				m_Status="RESCUE: waiting";
+				return Input(world,self,nullptr,Action{},previous.m_Fire,true,ownerId);
+			}
 			if(nav && Clock::now()<deadline)
 			{
 				auto &map=*world.Collision();
@@ -659,6 +802,40 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const bool edge=attack && gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
 			const int advance=edge?brake:desired;
 			const bool contact=attack && CanSwing(world,self,*target,delta,false,ownerId);
+			if(falling && g_Config.m_ClAvoidDummySelfDefense)
+			{
+				// A lateral impulse can outlast the remaining air control.
+				// Test an anchor opposing the actual momentum before pursuit.
+				const vec2 v=self.Core()->m_Vel;
+				// Don't brake over a pit when momentum carries us to a safe bank.
+				// Propose a landing on solid ground, then validate it like every other seed.
+				if(v.y>0.f && impact.y>pos.y+12.f)
+				{
+					auto &map=*world.Collision();
+					float bestLanding=1e9f;
+					int steer=0;
+					for(int dx=-5;dx<=5;++dx)
+					for(int dy=-2;dy<=0;++dy)
+					{
+						const vec2 ground=impact+vec2(dx*32.f,dy*32.f);
+						if(!map.CheckPoint(ground))continue;
+						const vec2 land=map.GetPos(map.GetPureMapIndex(ground))-vec2(0,32);
+						if(TileRisk(map,land) || map.TestBox(land,CCharacterCore::PhysicalSizeVec2()))continue;
+						const float cost=distance(land,pos+v*4.f);
+						if(cost<bestLanding){bestLanding=cost;steer=land.x>pos.x?1:-1;}
+					}
+					if(steer)
+					{
+						add({steer,0,0,false,delta},0);
+						add({steer,1,0,false,delta},0);
+						add({steer,1,1,false,vec2(steer*0.75f,-1.f)},0);
+					}
+				}
+				if(std::abs(v.x)>4.f)
+					add({brake,0,1,false,vec2(float(brake),0.f)},0);
+				add({brake,0,0,false,vec2(0,-1)},0);
+				add({brake,1,1,false,vec2(0,-1)},0);
+			}
 			if(attack && falling)add({brake,1,0,false,delta},0);
 			if(guardian && target && !danger)
 			{
@@ -1035,13 +1212,14 @@ public:
 		m_Learned[id]={};
 		if(m_ObserveId==id)m_ObserveId=m_ObserveTick=-1;
 		if(m_RescueId==id)m_RescueId=m_SafeSince=-1;
+		if(m_Detour.target==id)m_Detour={};
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
 		if(m_LastTarget==id)m_LastTarget=-1;
 		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
