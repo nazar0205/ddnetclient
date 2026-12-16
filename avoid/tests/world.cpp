@@ -353,6 +353,53 @@ static void CheckDummyAI()
 	std::puts("PASS dummy target selection and guardian authorization");
 }
 
+// Freeze is between the bot and target. Count actual attachments, releases,
+// and uninterrupted freeze after release separately from contact.
+static void PullBench()
+{
+	int grabs=0,releases=0,stable=0,unsafe=0,idle=0;
+	for(int trial=0;trial<40;++trial)
+	{
+		AvoidFixture f(16);
+		f.hammer=true;
+		const int side=trial%2?1:-1;
+		auto *self=f.Spawn(1,592-side*58,561,0,0);
+		auto *target=f.Spawn(2,592+side*(42+trial/2*4),561,0,0);
+		auto *layer=trial%4<2?f.tiles:f.front;
+		for(int y=1;y<18;++y)layer[y*AvoidFixture::W+18].m_Index=TILE_FREEZE;
+		f.w.m_AvoidTargetId=2;
+		f.w.m_LocalClientId=1;
+		self->m_IsLocal=true;
+		CDummyAI bot;
+		std::array<bool,MAX_CLIENTS> allies{};
+		CNetObj_PlayerInput input{};
+		bool grabbed=false,released=false;
+		int streak=0,idleTicks=0;
+		for(int tick=0;tick<260;++tick)
+		{
+			input=bot.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+			if(tick<20 && !grabbed && !input.m_Hook && !input.m_Direction && !input.m_Jump)++idleTicks;
+			if(self->Core()->HookedPlayer()==2 && !input.m_Hook)released=true;
+			self->OnDirectInput(&input);
+			++f.w.m_GameTick;
+			self->OnPredictedInput(&input);
+			f.w.Tick();
+			if(self->m_FreezeTime)break;
+			grabbed|=self->Core()->HookedPlayer()==2;
+			const bool inside=layer[f.map.GetPureMapIndex(target->GetPos())].m_Index==TILE_FREEZE;
+			streak=released && inside && target->m_FreezeTime>0 && self->Core()->HookedPlayer()!=2?streak+1:0;
+			if(streak==180 || (tick>=79 && !streak))break;
+		}
+		grabs+=grabbed;
+		releases+=released;
+		stable+=streak==180 && !self->m_FreezeTime;
+		unsafe+=self->m_FreezeTime!=0;
+		idle+=idleTicks==20;
+	}
+	std::printf("BOT pull trials=40 grabs=%d releases=%d persistent180=%d unsafe=%d idle20=%d\n",grabs,releases,stable,unsafe,idle);
+	Require(grabs>0 && releases>0 && stable>0 && !unsafe && !idle,"hook pull across freeze");
+}
+
 static void TimerBench()
 {
 	int returned=0,unsafe=0,active=0,persistent=0;
@@ -869,6 +916,7 @@ int AvoidBench()
 	BotBench<CDummyAI47,CAirHold47>("47");
 	BotBench<CDummyAI,CAirHold>("current");
 	TimerBench();
+	PullBench();
 	MovingBench<CDummyAI47>("47");
 	MovingBench<CDummyAI>("current");
 	CheckSharedBudget();
