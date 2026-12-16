@@ -5,6 +5,20 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	FreezeWatch watch;
+	for(int tick=0;tick<179;++tick)
+	{
+		assert(!watch.Observe(tick,true));
+		assert(!watch.Observe(tick,true));
+	}
+	assert(!watch.Observe(179,false));
+	for(int tick=180;tick<359;++tick)assert(!watch.Observe(tick,true));
+	assert(watch.Observe(359,true));
+	assert(!watch.Observe(359,true) && !watch.Observe(360,true));
+	assert(!watch.Observe(362,true) && watch.ticks==1);
+	assert(!watch.Observe(1,true) && watch.ticks==1);
+	assert(TargetRank(150,150,30,false,true)<TargetRank(60,60,30,false,false));
+	assert(TargetRank(150,150,30,true,true)>TargetRank(60,60,30,false,false));
 	assert(MainMode(0)==Off && MainMode(1)==Aggressive && MainMode(2)==Hybrid && MainMode(3)==Off);
 	assert(ConnectionSlot(0,false)==0 && ConnectionSlot(0,true)==1);
 	assert(ConnectionSlot(1,false)==1 && ConnectionSlot(1,true)==0);

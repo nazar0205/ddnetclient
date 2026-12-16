@@ -7,6 +7,20 @@
 namespace dummy_ai
 {
 enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
+// Only consecutive observed ticks count. Repeated input callbacks are not ticks.
+struct FreezeWatch
+{
+	int last=-1, ticks=0, kind=0;
+	bool Observe(int tick,bool inside)
+	{
+		if(!inside){last=-1;ticks=0;return false;}
+		if(last<0 || tick<last || tick-last>1)ticks=1;
+		else if(tick==last)return false;
+		else if(ticks<181)++ticks;
+		last=tick;
+		return ticks==180;
+	}
+};
 constexpr int Slots=4;
 inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
@@ -67,7 +81,7 @@ inline float RobustScore(float nominal,float alternate,float counter)
 inline float TargetRank(float distance,float closing,float freezeDistance,bool blocked,bool locked)
 {
 	return 0.65f*distance+0.35f*closing+0.45f*freezeDistance+
-		(blocked?220.f:0.f)-(locked?48.f:0.f);
+		(blocked?220.f:0.f)-(locked && !blocked?135.f:0.f);
 }
 inline float Learn(float previous,float observed)
 {

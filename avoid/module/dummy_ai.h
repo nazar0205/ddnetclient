@@ -42,7 +42,7 @@ class CDummyAI
 	int m_CombatTick=-1,m_ObserveTick=-1,m_LastFireTick=-1,m_ObserveId=-1;
 	int m_ObservedKind=0,m_CombatPower=-1;
 	float m_ObserveDistance=0.f;
-	bool m_ObserveFrozen=false;
+	std::array<dummy_ai::FreezeWatch,MAX_CLIENTS> m_Watch{};
 	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist };
 	struct Profile
 	{
@@ -135,16 +135,20 @@ class CDummyAI
 	static bool NeedsReturn(CCollision &map,const CCharacter &p)
 	{
 		const auto *k=p.Core();
-		if(p.m_FreezeTime<=0 || k->m_DeepFrozen || k->m_LiveFrozen)return false;
+		if(!Frozen(p))return false;
+		if(k->m_DeepFrozen && !OnFreeze(map,p.GetPos()))return false;
 		auto pos=p.GetPos();
 		if(!OnFreeze(map,pos))return true;
+		if(!k->m_DeepFrozen && !k->m_LiveFrozen && p.m_FreezeTime<=0)return true;
 		// Watch a sliding target until it comes to rest inside the strip.
 		auto vel=k->m_Vel;
-		for(int i=0;i<3;++i)
+		const int lookAhead=std::clamp(p.m_FreezeTime,8,18);
+		for(int i=0;i<lookAhead;++i)
 		{
 			vel.y+=k->m_Tuning.m_Gravity;
 			map.MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),vec2(0,0));
 			if(!OnFreeze(map,pos))return true;
+			if(length(vel)<0.01f)break;
 		}
 		return false;
 	}
@@ -316,13 +320,23 @@ class CDummyAI
 		Action a,int fire,bool guardian,int ownerId,bool rescue=false)
 	{
 		if(!target){a.swing=false;a.hook=0;}
+		if(target && !guardian && a.hook && self.Core()->HookedPlayer()==target->GetCid())
+		{
+			const auto pos=target->GetPos();
+			const auto vel=target->Core()->m_Vel;
+			if(Frozen(*target) && !NeedsReturn(*world.Collision(),*target))a.hook=0;
+			// A pull towards us also needs a release before it crosses the strip.
+			if(g_Config.m_ClAvoidDummyFreezeIntel && !OnFreeze(*world.Collision(),pos) &&
+				(OnFreeze(*world.Collision(),pos+vel) || OnFreeze(*world.Collision(),pos+vel*2.f)))
+				a.hook=0;
+		}
 		if(target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel &&
 			dot(target->Core()->m_Vel,target->GetPos()-self.GetPos())>0.f &&
 			FreezeDistance(*world.Collision(),target->GetPos()+target->Core()->m_Vel*2.f)+3.f<FreezeDistance(*world.Collision(),target->GetPos()))
 			a.hook=0;
 		if(!SafeHook(world,self,target,a,guardian,rescue))a.hook=0;
 		if(guardian && !rescue)a.swing=false;
-		if(target && a.swing && !a.hook)a.aim=target->GetPos()-self.GetPos();
+		if(target && a.swing && (!a.hook || self.Core()->HookedPlayer()==target->GetCid()))a.aim=target->GetPos()-self.GetPos();
 		CNetObj_PlayerInput in{};
 		in.m_PlayerFlags=PLAYERFLAG_PLAYING;
 		in.m_Direction=a.dir;in.m_Jump=a.jump;in.m_Hook=a.hook;
@@ -355,10 +369,11 @@ class CDummyAI
 		const float aggression=combat?g_Config.m_ClAvoidDummyAggression*0.01f:1.f;
 		const float initialHazard=freezeIntel&&target?FreezeDistance(*m_Sim.Collision(),target->GetPos()):0.f;
 		const bool initialFrozen=target&&Frozen(*target);
+		const float startGap=target?distance(start,target->GetPos()):0.f;
 		float reward=0.f,safetyCost=0.f;
 		float closestHazard=initialHazard;
 		int safeRescueTicks=0,insideTicks=0;
-		bool hooked=false;
+		bool hooked=false,struck=false;
 		float pushProgress=0.f;
 		for(int tick=0;tick<horizon;++tick)
 		{
@@ -375,6 +390,7 @@ class CDummyAI
 			}
 			const int currentFire=tick==0?fire:self->AvoidFire();
 			auto in=Input(m_Sim,*self,target,a,currentFire,guardian,ownerId,rescue);
+			struck|=in.m_Fire!=currentFire && !(currentFire&1);
 			self->OnDirectInput(&in);
 			++m_Sim.m_GameTick;
 			self->OnPredictedInput(&in);
@@ -416,13 +432,13 @@ class CDummyAI
 		if(m_Sim.m_AvoidAmbiguous)return {-15000.f,true};
 		if(combat && target)
 		{
-			if(insideTicks>0)
+			if(insideTicks>0 && !NeedsReturn(*m_Sim.Collision(),*target))
 			{
 				reward=1800.f+std::min(insideTicks,12)*120.f;
-				if(!NeedsReturn(*m_Sim.Collision(),*target))reward+=2600.f;
+				if(insideTicks>=5)reward+=2600.f;
 				reward-=length(target->Core()->m_Vel)*22.f;
 			}
-			else if(Frozen(*target))reward=initialFrozen?0.f:450.f;
+			else if(Frozen(*target))reward=0.f;
 			else if(initialFrozen && target->m_FreezeTime==0)reward=-120.f;
 		}
 		float score=reward-safetyCost;
@@ -455,7 +471,11 @@ class CDummyAI
 					score+=(initialHazard-finalHazard)*(3.f+3.f*aggression)-finalHazard;
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
-				if(hooked && !freezeIntel)score+=30.f;
+				if(struck)score+=85.f*aggression;
+				if(hooked)score+=freezeIntel?30.f*aggression:30.f;
+				if(!hooked && !struck && !insideTicks && !navigation && dist>60.f &&
+					dist>=startGap-3.f)
+					score-=65.f*aggression;
 				// Favor controllable positions, especially when aggression is low.
 				score-=std::max(0.f,64.f-FreezeDistance(*m_Sim.Collision(),pos))*(1.4f-aggression*0.7f);
 			}
@@ -477,7 +497,8 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		const int power=std::clamp(g_Config.m_ClAvoidDummyPower,0,2);
 		const bool guardian=task==dummy_ai::Guardian;
 		auto *threat=world.GetCharacterById(threatId);
-		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (RiskSoon(world,self,6) ||
+		const bool falling=RiskSoon(world,self,6);
+		const bool danger=g_Config.m_ClAvoidDummySelfDefense && (falling ||
 			(threat && (threat->Core()->HookedPlayer()==id || distance(threat->GetPos(),self.GetPos())<120.f)));
 		const bool returning=!guardian && target && NeedsReturn(*world.Collision(),*target);
 		if(!target && !danger && threatId<0 && self.Core()->m_HookState==HOOK_IDLE &&
@@ -503,13 +524,13 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			tick>=m_ObserveTick && tick-m_ObserveTick<=4)
 		{
 			const float dist=length(delta);
-			const float gain=(m_ObserveDistance-dist)*2.f+(!m_ObserveFrozen&&Frozen(*target)?100.f:0.f);
+			const float gain=(m_ObserveDistance-dist)*2.f;
 			m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],gain);
 		}
 		if(tick!=m_ObserveTick || targetId!=m_ObserveId)
 		{
 			m_ObserveTick=tick;m_ObserveId=targetId;
-			m_ObserveDistance=length(delta);m_ObserveFrozen=target&&Frozen(*target);
+			m_ObserveDistance=length(delta);
 		}
 		if(m_CombatTick<0 || tick<m_CombatTick || tick-m_CombatTick>=interval ||
 			(combatLearning && m_Profiles[targetId].lastJump==tick && m_CombatTick!=tick) ||
@@ -598,6 +619,25 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(n<(int)candidates.size())candidates[n++]={a,b,split,kind};
 			};
 			const Action stop{0,0,0,false,lead};
+			// Even a one-trial frame should evaluate contact or escape before idle.
+			if(target && !guardian)
+			{
+				if(falling)add({brake,1,0,false,delta},0);
+				const bool reach=CanSwing(world,self,*target,delta,false,ownerId);
+				const bool attached=self.Core()->HookedPlayer()==targetId;
+				const bool edge=gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
+				const int advance=edge?brake:desired;
+				if(reach)add({brake,0,0,true,delta},2);
+				if(!nav || attached || edge)
+				{
+					// Pull, then let inertia carry the target across the lip.
+					const int release=attached?2:std::clamp(int(gap/hookSpeed)+3,3,7);
+					add({advance,0,1,false,lead},1,{brake,0,0,true,delta},release);
+					add({brake,0,1,false,lead},1,{brake,0,0,false,delta},attached?1:release+2);
+				}
+				add({advance,route.y<-40.f?1:0,0,true,delta},2);
+				if(!falling)add({brake,1,0,false,delta},0);
+			}
 			add(stop,0);
 			if(target && !guardian && g_Config.m_ClAvoidDummyCombatPredict &&
 				(target->Core()->m_Vel.y<-2.f || target->Core()->m_HookState==HOOK_GRABBED ||
@@ -856,6 +896,9 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				for(const auto &slot:top)
 					if(slot.index>=0 && !rejected[slot.index]){chosen=candidates[slot.index];break;}
 			}
+			// Only use a contact swing on a timeout. Never send an untested pull or chase.
+			if(!completed && target && !guardian && !falling && CanSwing(world,self,*target,delta,false,ownerId))
+				chosen={{brake,0,0,true,delta},{},101,2};
 			m_Sim.Clear();
 			m_Combat=chosen;m_CombatTick=tick;m_CombatPower=power;
 			m_LastTarget=targetId;m_LastMode=task;m_LastRescue=rescue;m_LastThreat=threatId;m_LastDanger=danger;
@@ -873,6 +916,7 @@ public:
 	{
 		if(id<0 || id>=MAX_CLIENTS || std::strcmp(m_Names[id].data(),name)==0)return;
 		std::snprintf(m_Names[id].data(),m_Names[id].size(),"%s",name);
+		m_Watch[id]={};
 		m_Profiles[id]={};
 		m_Learned[id]={};
 		if(m_ObserveId==id)m_ObserveId=m_ObserveTick=-1;
@@ -882,8 +926,8 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveFrozen=false;m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
-	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1)
+	void Reset(){m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_ObservedKind=0;m_ObserveDistance=0.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
 		if(!self)return -1;
@@ -907,6 +951,7 @@ public:
 				const float hazard=g_Config.m_ClAvoidDummyFreezeIntel?
 					std::min(DistanceToFreeze(*world.Collision(),p->GetPos(),nullptr,area),DistanceToFreeze(*world.Collision(),future,nullptr,area)):0.f;
 				rank=dummy_ai::TargetRank(d,closing,hazard,blocked,id==current);
+				if(id==retry && !blocked)rank-=240.f;
 				if(p->m_FreezeTime>0)rank-=120.f+std::max(0,50-p->m_FreezeTime)*2.f;
 			}
 			if(rank<score){score=rank;best=id;}
@@ -962,6 +1007,7 @@ public:
 		{
 			m_RescueId=m_SafeSince=m_ObserveTick=m_LastFireTick=-1;
 			m_Profiles={};
+			m_Watch={};
 			m_Learned={};
 		}
 		int rescueId=-1;
@@ -994,13 +1040,34 @@ public:
 		const bool rescue=rescueId>=0;
 		const int threat=Threat(world,*self);
 		int task=mode==dummy_ai::Guardian||rescue?dummy_ai::Guardian:dummy_ai::Aggressive;
+		// Keep observing previous opponents while fighting the next one.
+		int retry=-1;
+		bool watching=false;
+		if(mode!=dummy_ai::Guardian)
+		for(int i=0;i<MAX_CLIENTS;++i)
+		{
+			auto &watch=m_Watch[i];
+			const bool recent=m_LastMode==dummy_ai::Aggressive && m_LastTarget==i && m_CombatTick>=0;
+			if(!recent && !watch.ticks)continue;
+			auto *p=world.GetCharacterById(i);
+			if(!p || allowed[i] || i==ownerId || i==selfId || !self->CanCollide(i)){watch={};continue;}
+			const bool inside=Frozen(*p) && OnFreeze(*world.Collision(),p->GetPos()) &&
+				!NeedsReturn(*world.Collision(),*p);
+			if(!inside && watch.ticks && watch.ticks<180 && world.GameTick()>=watch.last &&
+				world.GameTick()-watch.last<=1)retry=i;
+			if(recent && !watch.ticks)watch.kind=m_ObservedKind;
+			if(watch.Observe(world.GameTick(),inside) && g_Config.m_ClAvoidDummyLearning)
+				m_Learned[i][watch.kind]=dummy_ai::Learn(m_Learned[i][watch.kind],100.f);
+			watching|=watch.ticks>0 && watch.ticks<180;
+		}
 		int targetId=rescue?rescueId:task==dummy_ai::Guardian?ownerId:
-			Select(world,selfId,ownerId,dummy_ai::Aggressive,allowed,range,m_LastMode==task?m_LastTarget:-1);
+			Select(world,selfId,ownerId,dummy_ai::Aggressive,allowed,range,m_LastMode==task?m_LastTarget:-1,retry);
 		if(!rescue && ownerId!=selfId && followMain && (targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
 		{task=dummy_ai::Guardian;targetId=ownerId;}
 		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
 		const bool verify=rescue && m_SafeSince>=0;
 		auto out=CombatStep(world,*self,world.GetCharacterById(targetId),ownerId,previous,frame,task,rescue&&!verify,threat);
+		if(watching && targetId<0 && !m_LastDanger)m_Status="VERIFY FREEZE";
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
 		return out;
 	}

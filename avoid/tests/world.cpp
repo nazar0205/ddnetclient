@@ -381,6 +381,12 @@ static void TimerBench()
 		const int cell=17*AvoidFixture::W+x/32;
 		layer[cell].m_Index=TILE_FREEZE;
 		Require(select()==-1,"stable frozen target");
+		const auto saved=target->GetCore();
+		auto sliding=saved;
+		sliding.m_Vel=vec2(-side*6.f,0.f);
+		target->SetCore(sliding);
+		Require(select()==2,"sliding off strip must remain a target");
+		target->SetCore(saved);
 		layer[cell].m_Index=0;
 		CNetObj_PlayerInput input{};
 		bool acted=false;
