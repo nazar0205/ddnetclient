@@ -1,6 +1,7 @@
 #pragma once
 #include "dummy_logic.h"
 #include "ai_budget.h"
+#include "avoid.h"
 #include <cstring>
 #include "hammer_logic.h"
 #include <array>
@@ -100,6 +101,7 @@ class CDummyAI
 		bool alternate=false,waiting=false;
 	};
 	Detour m_Detour{};
+	CAvoid m_Defense;
 	bool Allied(int id)const{return id>=0 && id<MAX_CLIENTS && m_Allies[id];}
 	static bool RiskSoon(CGameWorld &world,CCharacter &p,int ticks,vec2 *impact=nullptr)
 	{
@@ -612,7 +614,13 @@ class CDummyAI
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
 				const bool struck=m_Sim.m_AvoidStrikeConnected;
-				if(struck)score+=35.f*aggression;
+				if(struck)
+				{
+					// Contact alone does not justify another hammer cycle.
+					const bool fruitless=freezeIntel && initialHazard<192.f && !insideTicks &&
+						closestHazard>=initialHazard-2.f && pushProgress<=0.f;
+					score+=(fruitless?-64.f:35.f)*aggression;
+				}
 				if(hooked && (!freezeIntel || initialHazard>closestHazard))score+=30.f;
 				if(!hooked && !struck && !insideTicks && !navigation && dist>60.f &&
 					dist>=startGap-3.f)
@@ -698,8 +706,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
-				gap<m_BestGap-12.f || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue ||
-				(self.Core()->HookedPlayer()==targetId && targetId>=0 && self.Core()->m_HookTick<=1))
+				gap<m_BestGap-12.f || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue)
 			{
 				m_ProgressTick=tick;
 				m_ProgressTarget=targetId;
@@ -891,6 +898,25 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const bool edge=attack && gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
 			const int advance=edge?brake:desired;
 			const bool contact=attack && CanSwing(world,self,*target,delta,false,ownerId);
+			if(falling && fast && std::abs(velocity.x)>9.f && (impact.x-pos.x)*velocity.x>0.f)
+			{
+				// A reachable wall behind us arrests a fast airborne shove.
+				// Validate with DDNet and release on the next safe tick.
+				vec2 hit;
+				const vec2 aim(float(brake),0.f);
+				const float reach=self.Core()->m_Tuning.m_HookLength;
+				if(world.Collision()->IntersectLineTeleHook(pos+aim*42.f,pos+aim*reach,&hit,nullptr)==TILE_SOLID)
+				{
+					const Action arrest{brake,0,1,false,aim};
+					const auto test=Trial(world,id,targetId,ownerId,task,rescue,arrest,12,m_Follow,previous.m_Fire,deadline);
+					if(test.complete && test.score>-10000.f && SafeHook(world,self,target,arrest,guardian,rescue))
+					{
+						m_CombatTick=-1;
+						m_Status="DEFEND: brake";
+						return Input(world,self,target,arrest,previous.m_Fire,guardian,ownerId,rescue);
+					}
+				}
+			}
 			if(falling && g_Config.m_ClAvoidDummySelfDefense)
 			{
 				// A lateral impulse can outlast the remaining air control.
@@ -935,7 +961,46 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				}
 				else add({desired,0,0,false,route},3);
 			}
-			if(contact)add({advance,0,0,true,delta},2);
+			// Crossing to the shove side and pulling from the strip side
+			// are different plans. Give a pull-and-release a chance before
+			// close-range swings exhaust the seed window.
+			vec2 strip=target?target->GetPos():pos;
+			const bool located=attack && !nav && g_Config.m_ClAvoidDummyFreezeIntel &&
+				FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f;
+			const vec2 drive=located?strip-target->GetPos():vec2(0,0);
+			const bool front=located && dot(drive,delta)<0.f && std::abs(drive.x)>12.f;
+			if(front && !falling && !returning)
+			{
+				const int side=drive.x>0?1:-1;
+				const float margin=(strip.x-pos.x)*side;
+				const int pull=margin>36.f+std::max(0.f,velocity.x*side)*3.f?side:brake;
+				const int flight=std::clamp(int(gap/hookSpeed)+1,1,6);
+				const float closing=std::max(0.f,target->Core()->m_Vel.x*side);
+				const int release=std::clamp(int((std::abs(drive.x)-16.f)/(closing+5.f)),flight,9);
+				add({pull,0,1,false,lead},1,{brake,0,0,false,delta},release);
+				if(stalled && g_Config.m_ClAvoidDummyCombo)
+					add({toward,1,0,false,delta},4,{side,0,0,true,delta},std::clamp(int(gap/9.f),2,8));
+			}
+			const bool repel=contact && threatId==targetId &&
+				(target->Core()->HookedPlayer()==id || (target->AvoidHammerReady() &&
+				dot(target->Core()->m_Vel-velocity,delta)<-gap*3.f));
+			if(repel && g_Config.m_ClAvoidDummyCounter)add({brake,0,0,true,delta},2);
+			if(contact && (!front || repel))add({advance,0,0,true,delta},2);
+			// Recheck the remaining combo before the seed limit drops it.
+			const int age=tick-m_CombatTick;
+			if(target && !falling && !stalled && g_Config.m_ClAvoidDummyCombo && m_CombatTick>=0 && age>0 && age<=3 &&
+				m_Combat.split<101 && m_LastTarget==targetId && m_LastMode==task && m_LastRescue==rescue)
+			{
+				Action next=At(m_Combat,age);
+				Action later=m_Combat.second;
+				if(next.swing || next.hook)next.aim=next.hook?lead:delta;
+				if(later.swing || later.hook)later.aim=later.hook?lead:delta;
+				CombatPlan tail{next,{},101,m_Combat.kind};
+				tail.Append(m_Combat.split-age,later);
+				for(size_t i=0;i<m_Combat.starts.size() && m_Combat.starts[i]<101;++i)
+					tail.Append(m_Combat.starts[i]-age,m_Combat.extra[i]);
+				if(n<(int)candidates.size())candidates[n++]=tail;
+			}
 			if(stalled)
 			{
 				const int side=toward?toward:(delta.x<0?-1:1);
@@ -965,10 +1030,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			if(attack)
 			{
 				const bool attached=self.Core()->HookedPlayer()==targetId;
-				vec2 strip=target->GetPos();
-				const bool push=g_Config.m_ClAvoidDummyFreezeIntel && !edge && !nav &&
-					FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f &&
-					dot(strip-target->GetPos(),delta)>0.f;
+				const bool push=located && !edge && dot(drive,delta)>0.f;
 				if(push)
 				{
 					// Preserve forward pressure. Test a delayed swing against a closing tee
@@ -1031,21 +1093,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				add({-brake,1,0,false,lead},0);
 				add({0,0,1,false,vec2(0,-1)},0);
 			}
-			// Recheck the remaining combo before the seed limit drops it.
-			const int age=tick-m_CombatTick;
-			if(target && g_Config.m_ClAvoidDummyCombo && m_CombatTick>=0 && age>0 && age<=3 &&
-				m_Combat.split<101 && m_LastTarget==targetId && m_LastMode==task && m_LastRescue==rescue)
-			{
-				Action next=At(m_Combat,age);
-				Action later=m_Combat.second;
-				if(next.swing || next.hook)next.aim=next.hook?lead:delta;
-				if(later.swing || later.hook)later.aim=later.hook?lead:delta;
-				CombatPlan tail{next,{},101,m_Combat.kind};
-				tail.Append(m_Combat.split-age,later);
-				for(size_t i=0;i<m_Combat.starts.size() && m_Combat.starts[i]<101;++i)
-					tail.Append(m_Combat.starts[i]-age,m_Combat.extra[i]);
-				candidates[n++]=tail;
-			}
+
 			if(target && !guardian && g_Config.m_ClAvoidDummyFreezeIntel && !nav && length(delta)>1.f)
 			{
 				const vec2 ahead=target->GetPos()+normalize(delta)*64.f;
@@ -1104,8 +1152,8 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				add({toward,0,0,true,delta},2);
 				if(g_Config.m_ClAvoidDummyCombo)
 				{
-					const int contact=std::clamp((int)(length(delta)/80.f)+1,2,6);
-					add({toward,0,1,true,lead},4,{brake,0,0,true,delta},contact);
+					const int contactTick=std::clamp((int)(length(delta)/80.f)+1,2,6);
+					add({toward,0,1,true,lead},4,{brake,0,0,true,delta},contactTick);
 				}
 				add({toward,1,1,true,lead},1);
 				add({-toward,0,1,true,lead},1);
@@ -1309,7 +1357,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -1366,7 +1414,7 @@ public:
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_Sim.Clear();m_Watch={};m_LastTarget=-1;
+			m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}
@@ -1375,7 +1423,7 @@ public:
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
 			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
-			m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
+			m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
 		if(m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20)
@@ -1466,7 +1514,40 @@ public:
 		{task=dummy_ai::Guardian;targetId=ownerId;}
 		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
 		const bool verify=rescue && m_SafeSince>=0;
-		auto out=CombatStep(world,*self,world.GetCharacterById(targetId),ownerId,previous,frame,task,rescue&&!verify,threat);
+		auto *target=world.GetCharacterById(targetId);
+		auto *peer=world.GetCharacterById(threat);
+		const bool pressured=peer && (peer->Core()->HookedPlayer()==selfId ||
+			(distance(self->GetPos(),peer->GetPos())<80.f && peer->AvoidHammerReady()));
+		const bool defend=g_Config.m_ClAvoidDummySelfDefense &&
+			(RiskSoon(world,*self,9) || (pressured && RiskSoon(world,*self,14)) ||
+			(pressured && TileRisk(*world.Collision(),self->GetPos()+self->Core()->m_Vel*4.f)));
+		const auto end=std::min(m_End,Clock::now()+std::chrono::microseconds(
+			std::clamp(g_Config.m_ClAvoidDummyBudget,500,frame>0.019f?1150:1850)));
+		if(defend)
+		{
+			const auto now=Clock::now();
+			if(now<end)m_End=now+(end-now)*7/10;
+		}
+		auto out=CombatStep(world,*self,target,ownerId,previous,frame,task,rescue&&!verify,threat);
+		if(defend && Clock::now()<end)
+		{
+			// Share the actual Avoid engine but never its manual player's
+			// history or budget. A changed aim cannot redirect a swing.
+			auto safe=out;
+			const bool firing=out.m_Fire!=previous.m_Fire;
+			if(m_Defense.Override(world,selfId,safe,0,frame,firing,nullptr,end))
+			{
+				Action step{safe.m_Direction,safe.m_Jump,safe.m_Hook,false,vec2(safe.m_TargetX,safe.m_TargetY)};
+				if((!firing || (safe.m_TargetX==out.m_TargetX && safe.m_TargetY==out.m_TargetY)) &&
+					SafeHook(world,*self,target,step,task==dummy_ai::Guardian,rescue&&!verify))
+				{
+					out=safe;
+					m_CombatTick=-1;
+					m_Status="DEFEND: Avoid";
+				}
+				else m_Defense.Reset();
+			}
+		}
 		if(watching && targetId<0 && !m_LastDanger)m_Status="VERIFY FREEZE";
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
 		return out;

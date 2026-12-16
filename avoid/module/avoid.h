@@ -500,12 +500,14 @@ public:
 
 	bool SteeringOnly() const { return m_SteeringOnly; }
 
-	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false, CAiBudget *budget = nullptr)
+	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false, CAiBudget *budget = nullptr,
+		Clock::time_point cutoff = Clock::time_point::max())
 	{
 		CAiBudget::Scope charge(budget, CAiBudget::Avoid, source.GameTick(), frame);
 		const auto start = Clock::now();
 		auto *local = source.GetCharacterById(id);
-		if(!g_Config.m_ClAvoid || !local || !source.Collision() || Hazard(*local))
+		const bool bot = cutoff != Clock::time_point::max();
+		if((!bot && !g_Config.m_ClAvoid) || !local || !source.Collision() || Hazard(*local))
 		{
 			Reset();
 			return false;
@@ -647,7 +649,7 @@ public:
 		if(o.mode==3 && (g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidMainMode ||
 			g_Config.m_ClLegionMode2 || g_Config.m_ClLegionMode3 || g_Config.m_ClAvoidAirHold))
 			us=std::min(us,frame>0.0185f?1400:pressure?2600:1800);
-		ctx.deadline = std::min(charge.Deadline(), start + std::chrono::microseconds(us));
+		ctx.deadline = std::min(std::min(cutoff,charge.Deadline()), start + std::chrono::microseconds(us));
 		const int depth[] = {8, 14, 22, busy ? 10 : 16, g_Config.m_ClAvoidPrediction};
 		o.horizon = g_Config.m_ClAvoidPrediction;
 		if(g_Config.m_ClAvoidAutoPrediction)
@@ -666,6 +668,12 @@ public:
 			k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
 		const int releaseGuard = releasing && g_Config.m_ClAvoidAutoPrediction ? 8 : 0;
 		o.horizon = std::min(50, o.horizon + releaseGuard + (o.dragging && g_Config.m_ClAvoidAutoPrediction ? 4 : 0));
+		// The outer bot scope owns this slice, including every world copy.
+		if(bot)
+		{
+			o.horizon = std::min(o.horizon, busy ? 8 : 10);
+			ctx.limit = std::min(ctx.limit, 12);
+		}
 		const int react = std::clamp(releaseGuard + g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
 			leadTicks + (o.mode == 2 ? 6 : o.mode == 0 ? -4 : 0) + (pressure ? 2 : 0), 1, 50);
 		o.reuse = m_HavePlan && next && !ctx.impact && avoid::Compatible(manual, m_Manual);
@@ -745,7 +753,7 @@ public:
 		const bool stationary = local->IsGrounded() && std::abs(k->m_Vel.x) < 0.6f;
 		if((!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !neutral || std::abs(k->m_Pos.x-m_HoldX) > 96.f ||
 			!g_Config.m_ClAvoidPositionHold) m_Holding = false;
-		const bool allowReturn = g_Config.m_ClAvoidAutoReturn && g_Config.m_ClAvoidPositionHold &&
+		const bool allowReturn = !bot && g_Config.m_ClAvoidAutoReturn && g_Config.m_ClAvoidPositionHold &&
 			g_Config.m_ClAvoidAntiPull && o.move && o.brake && neutral && !fireChanged && !(input.m_Fire & 1);
 		if(!m_Holding || !allowReturn || std::abs(k->m_Pos.y-m_HomeY) > 24.f)
 			m_ReturnUntil = -1;
@@ -965,7 +973,7 @@ public:
 			if(emergency)
 			{
 				ctx.limit = std::min(maxRuns, ctx.limit + std::max(6, ctx.limit/2));
-				ctx.deadline = std::min(charge.Deadline(), start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500)));
+				ctx.deadline = std::min(std::min(cutoff,charge.Deadline()), start + std::chrono::microseconds(std::min(g_Config.m_ClAvoidBudgetUs, us + 1500)));
 			}
 			const int free = ctx.limit - ctx.runs;
 			const int full = free / count;
@@ -1022,6 +1030,14 @@ public:
 		};
 		auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; }, preview, available);
 		d.aborted |= deadlineReached;
+		// A partial best effort must not displace a validated combat action.
+		if(bot && (!d.index || !d.best.complete || d.best.safe<o.horizon || d.best.reasons ||
+			d.best.future>=6000 || !d.baseline.reasons || d.baseline.safe>=o.horizon))
+		{
+			m_HavePlan = m_ExpectedValid = false;
+			m_EdgePushDir = 0;
+			return false;
+		}
 		// A voluntary return only follows an observed release. Never override
 		// a rescue, firing input, a new movement request or a nearby player.
 		bool returning = false;
@@ -1089,6 +1105,7 @@ public:
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
 		if(m_ExpectedValid) m_ExpectedPos = path.points[1];
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
+		if(bot) return applied;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
