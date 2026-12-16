@@ -34,3 +34,9 @@ for header, cls in [('dummy_ai', 'CDummyAI'), ('air_hold', 'CAirHold')]:
     dest.write_text(source.replace('class ' + cls, 'class ' + cls + '47'))
 
 patch('src/game/client/avoid/dummy_ai.h','class CDummyAI\n{','class CDummyAI\n{\n\tfriend class AvoidFixture;')
+
+# The integration driver is absent from the Android build. Only run it
+# explicitly on the ephemeral, non-advertised local server in loopback.sh.
+loopback = (Path(__file__).parent / 'loopback.inc').read_text()
+patch('src/game/client/gameclient.cpp', '#include "gameclient.h"', '#include "gameclient.h"\n#include <cstdlib>')
+patch('src/game/client/gameclient.cpp', 'void CGameClient::OnUpdate()\n{', 'void CGameClient::OnUpdate()\n{\n' + loopback)

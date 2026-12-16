@@ -150,6 +150,11 @@ jobs:
         ref: 2ce782903aa104ed414eb231e34ba9f5ad1d5f27
         path: baseline47
         persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: 30fcb150fe7c14ec6873d651fd94bd917d38de96
+        path: baseline75
+        persist-credentials: false
     - name: Prepare offline DDNet fixtures
       run: |
         sudo apt-get update -y
