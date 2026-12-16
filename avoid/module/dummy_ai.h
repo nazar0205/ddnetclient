@@ -220,9 +220,38 @@ class CDummyAI
 		const unsigned key=unsigned(int(p.x/32))+11u*unsigned(int(p.y/32));
 		return DistanceToFreeze(map,p,nearest,m_Nearby[key%m_Nearby.size()]);
 	}
+	// Only collidable tees obstruct a rescue. Sweep their next two ticks
+	// against the lane, including players entering from the side.
+	struct Lane
+	{
+		std::array<vec2,MAX_CLIENTS> pos,step;
+		int count=0;
+		Lane(CGameWorld &world,CCharacter &self,CCharacter &target)
+		{
+			for(int i=0;i<MAX_CLIENTS;++i)
+			{
+				auto *p=world.GetCharacterById(i);
+				if(!p || p==&self || p==&target || !self.CanCollide(i))continue;
+				pos[count]=p->GetPos();
+				step[count++]=p->Core()->m_Vel;
+			}
+		}
+		bool Blocked(vec2 from,vec2 to,float radius=30.f)const
+		{
+			const auto d=to-from;
+			const float scale=1.f/std::max(1.f,dot(d,d));
+			for(int i=0;i<count;++i)
+				for(int j=0;j<=2;++j)
+				{
+					const auto rel=pos[i]+step[i]*float(j)-from;
+					if(length(rel-d*std::clamp(dot(rel,d)*scale,0.f,1.f))<radius)return true;
+				}
+			return false;
+		}
+	};
 	// Search for a clear hammer position. Unlike a closest-cell heuristic,
 	// this can lead away from the ally to reach a gap in a platform.
-	static vec2 RescueCorner(CCollision &map,vec2 start,vec2 goal,vec2 avoidStep,Clock::time_point end)
+	static vec2 RescueCorner(CCollision &map,vec2 start,vec2 goal,vec2 avoidStep,Clock::time_point end,const Lane &lane)
 	{
 		constexpr int N=41,mid=N*N/2;
 		const int ox=int(start.x/32)-N/2,oy=int(start.y/32)-N/2;
@@ -236,7 +265,7 @@ class CDummyAI
 			if((head&31)==0 && Clock::now()>=end)break;
 			int i=queue[head++];
 			const auto at=center(i);
-			if(i!=mid && distance(at,goal)<60.f && !map.IntersectLine(at,goal,nullptr,nullptr))
+			if(i!=mid && distance(at,goal)<60.f && !lane.Blocked(at,goal) && !map.IntersectLine(at,goal,nullptr,nullptr))
 			{
 				// Stop at the first corner. Cutting it diagonally can hit the wall.
 				int corner=i;
@@ -260,7 +289,7 @@ class CDummyAI
 				const int x=ox+j%N,y=oy+j/N;
 				if(x<0 || y<0 || x>=map.GetWidth() || y>=map.GetHeight())continue;
 				const auto point=center(j);
-				if(!map.TestBox(point,CCharacterCore::PhysicalSizeVec2()) && !TileRisk(map,point))
+				if(!map.TestBox(point,CCharacterCore::PhysicalSizeVec2()) && !TileRisk(map,point) && !lane.Blocked(center(i),point,27.f))
 					queue[tail++]=j;
 			}
 		}
@@ -351,6 +380,25 @@ class CDummyAI
 		}
 		return true;
 	}
+	// Rotate only a free hammer aim. The final wire direction is tested
+	// against every bystander with the same hit circle as a direct swing.
+	bool RescueAim(CGameWorld &world,CCharacter &self,CCharacter &target,vec2 &aim,int ownerId)
+	{
+		const auto d=target.GetPos()-self.GetPos();
+		if(length(d)>64.f || !self.AvoidHammerReady() || !self.CanCollide(target.GetCid()) ||
+			world.Collision()->IntersectLine(self.GetPos(),target.GetPos(),nullptr,nullptr))return false;
+		for(vec2 rot:{vec2(1,0),vec2(.966f,.259f),vec2(.866f,.5f),vec2(.707f,.707f),
+			vec2(.5f,.866f),vec2(.259f,.966f),vec2(0,1)})
+		{
+			for(int sign:{1,-1})
+			{
+				const vec2 ray=d*rot.x+vec2(-d.y,d.x)*(rot.y*sign);
+				if(CanSwing(world,self,target,ray,true,ownerId)){aim=ray;return true;}
+				if(!rot.y)break;
+			}
+		}
+		return false;
+	}
 	bool SafeHook(CGameWorld &world,CCharacter &self,CCharacter *target,const Action &a,bool guardian,bool rescue)const
 	{
 		if(!a.hook)return true;
@@ -422,7 +470,11 @@ class CDummyAI
 			a.hook=0;
 		if(!SafeHook(world,self,target,a,guardian,rescue))a.hook=0;
 		if(guardian && !rescue)a.swing=false;
-		if(target && a.swing && (!a.hook || self.Core()->HookedPlayer()==target->GetCid()))a.aim=target->GetPos()-self.GetPos();
+		if(target && a.swing && (!a.hook || self.Core()->HookedPlayer()==target->GetCid()))
+		{
+			a.aim=target->GetPos()-self.GetPos();
+			if(guardian)a.swing=RescueAim(world,self,*target,a.aim,ownerId);
+		}
 		CNetObj_PlayerInput in{};
 		in.m_PlayerFlags=PLAYERFLAG_PLAYING;
 		in.m_Direction=a.dir;in.m_Jump=a.jump;in.m_Hook=a.hook;
@@ -658,6 +710,42 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				((stalled && gap>96.f) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
+			// A clear map ray is insufficient when tees are packed together.
+			// Cross the lane in the air and strike from a clean angle. Recheck
+			// the exit and swing every tick; never hook through a bystander.
+			if(rescue && target && !falling && g_Config.m_ClAvoidDummyNavigation && gap<240.f &&
+				!world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr))
+			{
+				const Lane lane(world,self,*target);
+				vec2 ray=delta;
+				const bool blocked=lane.Blocked(pos,target->GetPos(),32.f);
+				const auto v=self.Core()->m_Vel;
+				if(lane.count && gap<=64.f && RescueAim(world,self,*target,ray,ownerId))
+				{
+					const Action hit{v.x>1.f?-1:v.x<-1.f?1:0,0,0,true,ray};
+					auto test=Trial(world,id,targetId,ownerId,task,true,hit,8,m_Follow,previous.m_Fire,deadline);
+					if(test.complete && test.score>-10000.f)
+					{
+						m_CombatTick=-1;
+						m_Status="RESCUE: clear swing";
+						return Input(world,self,target,hit,previous.m_Fire,true,ownerId,true);
+					}
+				}
+				if((blocked || (lane.count && stalled && gap<64.f)) && std::abs(delta.y)<58.f &&
+					!world.Collision()->TestBox(pos-vec2(0,54),CCharacterCore::PhysicalSizeVec2()))
+				{
+					const int dir=delta.x>0?1:-1;
+					const bool jump=!(self.Core()->m_Jumped&1) && v.y>=-1.f;
+					const Action cross{dir,jump,0,false,vec2(dir,-1)};
+					const auto test=Trial(world,id,targetId,ownerId,task,true,cross,12,m_Follow,previous.m_Fire,deadline);
+					if(test.complete && test.score>-10000.f)
+					{
+						m_CombatTick=-1;
+						m_Status="RESCUE: crossing";
+						return Input(world,self,target,cross,previous.m_Fire,true,ownerId,true);
+					}
+				}
+			}
 			const bool obstructed=nav && rescue && world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr);
 			// A clear center ray immediately after a turn can still send a hook
 			// into the lip of a platform. Close on foot while a short, safe
@@ -681,6 +769,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			}
 			if(obstructed && !falling)
 			{
+				const Lane lane(world,self,*target);
 				auto &route=m_Detour;
 				const auto goal=target->GetPos();
 				if(route.target!=targetId || tick<route.last || tick-route.last>2 || distance(goal,route.goal)>24.f)
@@ -704,7 +793,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(route.search<0 || distance(route.goal,goal)>8.f || tick-route.search>=(route.waiting?6:2) ||
 					(!route.waiting && distance(route.corner,pos)<18.f))
 				{
-					route.corner=RescueCorner(*world.Collision(),pos,goal,route.avoidStep,start+(deadline-start)/3);
+					route.corner=RescueCorner(*world.Collision(),pos,goal,route.avoidStep,start+(deadline-start)/3,lane);
 					route.search=tick;
 					route.waiting=route.corner==pos;
 					route.goal=goal;
@@ -1192,7 +1281,8 @@ public:
 					if(blocked && !g_Config.m_ClAvoidDummyNavigation)continue;
 					// Prefer a clear route or an existing safe attachment. A small
 					// handoff cost keeps near-equal rescuer distances from churning.
-					cost[s]=gap+(blocked?2048.f:0.f)+(continuous && team.jobs[s]==i?0.f:32.f)+
+					const bool crowded=Lane(world,*r,*p).Blocked(r->GetPos(),p->GetPos());
+					cost[s]=gap+(blocked?2048.f:crowded?128.f:0.f)+(continuous && team.jobs[s]==i?0.f:32.f)+
 						(r->Core()->HookedPlayer()==i?0.f:80.f);
 				}
 				match.Add(i,frozen,i==ids[0],cost);
