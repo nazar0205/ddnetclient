@@ -44,9 +44,9 @@ status=0
 for offset in 0 1; do
     version=${order[$(((PASS+offset)%2))]}
     echo "RUN $PASS $version"
-    for suite in AVOID_LEGION_TEST AVOID_RESCUE_TEST FULL; do
+    for suite in AVOID_LEGION_TEST AVOID_RESCUE_TEST AVOID_TACTICS_TEST FULL; do
         env AVOID_LOCAL_TEST=1 "$suite=1" "./run-$version" | tee "$root/$version-$suite.log" |
-            grep -E '^(RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
+            grep -E '^(TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
     done
 done
 exit "$status"

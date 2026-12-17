@@ -19,6 +19,16 @@ static void Require(bool ok, const char *what)
 class AvoidFixture
 {
 public:
+	// The Build 97 selector projects constant velocity. Exercise its
+	// extrapolation and the new timer-aware forecast on the same input.
+	template<class Bot>
+	vec2 ThawForecast(CCharacter &p,int ticks)
+	{
+		if constexpr(requires { Bot::AfterThaw(map,p,ticks); })
+			return Bot::AfterThaw(map,p,ticks);
+		else
+			return p.GetPos()+p.Core()->m_Vel*float(ticks);
+	}
 	void VerifyInput()
 	{
 		CDummyAI bot;
@@ -1330,12 +1340,14 @@ static void RescuePaths()
 }
 
 #include "legion.inc"
+#include "tactics.inc"
 
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	if(std::getenv("AVOID_TACTICS_TEST")) { TacticsLab(); return 0; }
 	if(std::getenv("AVOID_LEGION_TEST")) { LegionLab(); return 0; }
 	if(std::getenv("AVOID_RESCUE_TEST"))
 	{
