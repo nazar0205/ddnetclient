@@ -1434,6 +1434,43 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(out.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
 				return out;
 			};
+			// A timer is not a permanent win. Under overhead freeze, keep
+			// a low interception lane until a second strike can actually
+			// return the victim. Do not follow a falling opponent upward.
+			if(returning && pursue && !falling && threatId<0 && target->m_FreezeTime>8 &&
+				!world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) &&
+				!target->Core()->m_DeepFrozen && !target->Core()->m_LiveFrozen &&
+				!OnFreeze(*world.Collision(),target->GetPos()) && gap<240.f)
+			{
+				vec2 point;
+				if(FreezeDistance(*world.Collision(),target->GetPos(),&point)<160.f &&
+					point.y<target->GetPos().y-16.f && std::abs(point.x-target->GetPos().x)<32.f)
+				{
+					const float offset=delta.x+3.f*(target->Core()->m_Vel.x-velocity.x);
+					const int steer=offset>18.f?1:offset<-18.f?-1:brake;
+					const Action cover{steer,0,0,false,delta};
+					const int depth=std::min(horizon,10);
+					const CombatPlan guard{cover,stop,3,3};
+					const auto test=Trial(world,id,targetId,ownerId,task,false,cover,depth,m_Follow,
+						previous.m_Fire,seedDeadline,&guard);
+					auto *actor=m_Sim.GetCharacterById(id);
+					if(test.complete && test.score>-10000.f && actor && !RiskSoon(m_Sim,*actor,6))
+					{
+						if(contact && delta.y<-10.f)
+						{
+							const Action tap{brake,0,0,true,delta};
+							const CombatPlan shot{tap,cover,1,2};
+							const auto result=Trial(world,id,targetId,ownerId,task,false,tap,depth,m_Follow,
+								previous.m_Fire,seedDeadline,&shot);
+							auto *peer=m_Sim.GetCharacterById(targetId);
+							if(result.complete && result.score>-10000.f && peer && Frozen(*peer) &&
+								OnFreeze(*world.Collision(),peer->GetPos()) && !NeedsReturn(*world.Collision(),*peer))
+								return commit(tap,2,"ATTACK: return");
+						}
+						return commit(cover,3,"ATTACK: screen");
+					}
+				}
+			}
 			const bool quiet=combatLearning && pursue && !falling && !nav && gap<300.f &&
 				g_Config.m_ClAvoidDummyCombo && !target->AvoidInput().m_Direction &&
 				!target->AvoidInput().m_Hook && !target->AvoidInput().m_Jump &&
