@@ -25,6 +25,14 @@ constexpr int Slots=4;
 using Roster=std::array<int,Slots>;
 constexpr Roster EmptyRoster{-1,-1,-1,-1};
 
+// Keep existing assignments for near ties, but allow a safe teammate
+// to take over from a rescuer headed into a hazard.
+inline float RescueCost(float gap,float future,bool blocked,bool crowded,bool danger,bool retained,bool attached)
+{
+	const float drift=std::clamp(future-gap,-48.f,48.f);
+	return gap+drift*0.5f+(blocked?2048.f:crowded?128.f:0.f)+
+		(danger?512.f:0.f)+(retained?0.f:32.f)+(attached?0.f:80.f);
+}
 // A mask represents up to four occupied rescuers. Iterate in descending
 // order so an ally can't be allocated twice in a single pass.
 class RescueMatcher

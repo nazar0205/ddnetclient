@@ -5,6 +5,15 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	RescueMatcher relief;
+	const float danger=RescueCost(64,48,false,false,true,true,true);
+	const float clear=RescueCost(160,144,false,false,false,false,false);
+	const float wall=RescueCost(32,32,true,false,false,false,false);
+	relief.Add(7,true,true,{danger,clear,wall,-1.f});
+	assert((relief.Result()==Roster{-1,7,-1,-1}));
+	assert(RescueCost(160,180,false,false,false,false,false)>clear);
+	assert(RescueCost(160,180,false,false,false,true,false)<clear);
+	assert(RescueCost(160,144,false,true,false,false,false)>clear);
 	RescueMatcher match;
 	match.Add(7,true,true,{1.f,2.f,-1.f,-1.f});
 	match.Add(8,true,false,{3.f,-1.f,-1.f,-1.f});

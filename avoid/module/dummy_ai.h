@@ -52,11 +52,23 @@ class CDummyAI
 		int tick=-1,lastJump=-1,jumpCount=0,previousMask=0;
 		float lastVy=0.f;
 		int period=0,run=0,heading=0,turnPeriod=0;
+		int hookStart=-1,hookLength=0,hookPeriod=0;
+		bool hooking=false,groundLane=false;
 		void Update(CCharacter &p,int now)
 		{
 			if(tick==now)return;
 			if(now<tick || now-tick>150)*this={};
 			const auto input=p.AvoidInput();
+			if(input.m_Direction || input.m_Hook || input.m_Jump)groundLane=false;
+			else if(p.IsGrounded() && length(p.Core()->m_Vel)<1.f)groundLane=true;
+			if(input.m_Hook && !hooking)
+			{
+				const int dt=now-hookStart;
+				hookPeriod=hookStart>=0 && dt>hookLength && hookLength>0 && dt<=64?dt:0;
+				hookStart=now;
+			}
+			if(!input.m_Hook && hooking)hookLength=now-hookStart;
+			hooking=input.m_Hook!=0;
 			direction=direction*0.9f+input.m_Direction*0.1f;
 			const auto *core=p.Core();
 			const bool event=(core->m_TriggeredEvents & (COREEVENT_GROUND_JUMP|COREEVENT_AIR_JUMP))!=0;
@@ -86,6 +98,7 @@ class CDummyAI
 		Reaction Likely(int now)const
 		{
 			if((period && now-lastJump<period) || (turnPeriod>=4 && run<=turnPeriod))return Forecast;
+			if(hookPeriod && now-hookStart<hookPeriod)return Forecast;
 			if(hook>0.4f)return Anchor;
 			if((lastJump>=0 && now-lastJump<8) || jump>0.2f)return DoubleJump;
 			if(std::abs(direction)>0.45f)return direction>0?RunRight:RunLeft;
@@ -224,16 +237,23 @@ class CDummyAI
 		if(!k->m_DeepFrozen && !k->m_LiveFrozen && p.m_FreezeTime<=0)return true;
 		// Watch a sliding target until it comes to rest inside the strip.
 		auto vel=k->m_Vel;
-		const int lookAhead=std::clamp(p.m_FreezeTime,8,18);
+		const int lookAhead=std::clamp(p.m_FreezeTime,8,32);
 		for(int i=0;i<lookAhead;++i)
 		{
 			// Passive coast is only a risk hint. The 180-tick watch uses actual positions.
 			const auto &t=k->m_Tuning;
 			vel.y+=t.m_Gravity;
 			vel.x*=map.IsOnGround(pos,CCharacterCore::PhysicalSize())?t.m_GroundFriction:t.m_AirFriction;
+			// Match CCharacterCore::Move and Quantize. On a narrow strip
+			// subpixel drift can change which bank supports the landing.
+			const float ramp=VelocityRamp(length(vel)*50.f,t.m_VelrampStart,t.m_VelrampRange,t.m_VelrampCurvature);
+			if(!(ramp>0.f))return true;
+			vel.x*=ramp;
 			map.MoveBox(&pos,&vel,CCharacterCore::PhysicalSizeVec2(),vec2(t.m_GroundElasticityX,t.m_GroundElasticityY));
+			pos=vec2(round_to_int(pos.x),round_to_int(pos.y));
+			vel=vec2(round_to_int(vel.x/ramp*256.f)/256.f,round_to_int(vel.y*256.f)/256.f);
 			if(!OnFreeze(map,pos))return true;
-			if(dot(vel,vel)<0.0001f)break;
+			if(dot(vel,vel)<0.0001f && map.IsOnGround(pos,CCharacterCore::PhysicalSize()))break;
 		}
 		return false;
 	}
@@ -431,7 +451,12 @@ class CDummyAI
 		{
 			const auto &model=m_Profiles[target.GetCid()];
 			in=target.AvoidInput();
-			in.m_Jump=model.period && model.tick-model.lastJump+tick+1==model.period;
+			const int ahead=tick+1;
+			const int sinceJump=model.tick-model.lastJump;
+			in.m_Jump=model.period && sinceJump<model.period && (sinceJump+ahead)%model.period==0;
+			const int sinceHook=model.tick-model.hookStart;
+			if(model.hookPeriod && sinceHook<model.hookPeriod)
+				in.m_Hook=(sinceHook+ahead)%model.hookPeriod<model.hookLength;
 			in.m_Direction=model.heading;
 			if(model.turnPeriod>=4 && model.run<=model.turnPeriod &&
 				((model.run+tick)/model.turnPeriod)%2)in.m_Direction=-model.heading;
@@ -651,7 +676,7 @@ class CDummyAI
 				return {-20000.f+tick*100.f,true};
 			if(settleOnly)
 			{
-				if(!target || !Frozen(*target))return {};
+				if(!target || (initialFrozen && !Frozen(*target)))return {-20000.f,true};
 				continue;
 			}
 			if(g_Config.m_ClAvoidDummySelfDefense && (tick%4==0 || tick+1==horizon))
@@ -886,6 +911,28 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				((stalled && gap>96.f) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
+			// A clear, stationary rescue needs no adversarial search. Confirm
+			// contact or actual progress in a detached world before committing.
+			if(rescue && target && !falling && !nav && threatId<0 && Frozen(*target) &&
+				g_Config.m_ClAvoidDummyNavigation && gap<320.f && std::abs(delta.y)<26.f &&
+				length(target->Core()->m_Vel)<1.f && !TileRisk(*world.Collision(),target->GetPos()) &&
+				Lane(world,self,*target).count==0)
+			{
+				const bool strike=CanSwing(world,self,*target,delta,true,ownerId);
+				const int dir=delta.x>0?1:-1;
+				const Action help{strike?0:dir,0,0,strike,delta};
+				const auto test=Trial(world,id,targetId,ownerId,task,true,help,10,m_Follow,previous.m_Fire,deadline);
+				auto *actor=m_Sim.GetCharacterById(id);
+				auto *ally=m_Sim.GetCharacterById(targetId);
+				if(test.complete && test.score>-10000.f && actor && ally && !RiskSoon(m_Sim,*actor,5) &&
+					(strike?(!Frozen(*ally) && !RiskSoon(m_Sim,*ally,6)):
+					(distance(actor->GetPos(),ally->GetPos())<gap-12.f && !stalled)))
+				{
+					m_CombatTick=-1;
+					m_Status=strike?"RESCUE: release":"RESCUE: approach";
+					return Input(world,self,target,help,previous.m_Fire,true,ownerId,true);
+				}
+			}
 			// A clear map ray is insufficient when tees are packed together.
 			// Cross the lane in the air and strike from a clean angle. Recheck
 			// the exit and swing every tick; never hook through a bystander.
@@ -1176,6 +1223,92 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const bool located=attack && !nav && g_Config.m_ClAvoidDummyFreezeIntel &&
 				FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f;
 			const vec2 drive=located?strip-target->GetPos():vec2(0,0);
+			// Keep the normal follow-up bookkeeping even for a short verified
+			// action. Re-evaluate the next tick as the contact geometry changes.
+			auto commit=[&](const Action &move,int kind,const char *status){
+				m_Combat={move,{},101,kind};
+				m_CombatTick=tick;m_CombatPower=-1;
+				m_LastTarget=targetId;m_LastMode=task;m_LastRescue=rescue;
+				m_LastThreat=threatId;m_LastDanger=danger;m_ObservedKind=kind;
+				m_Status=status;
+				auto out=Input(world,self,target,move,previous.m_Fire,false,ownerId);
+				if(out.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
+				return out;
+			};
+			const bool quiet=combatLearning && pursue && !falling && !nav && gap<300.f &&
+				g_Config.m_ClAvoidDummyCombo && !target->AvoidInput().m_Direction &&
+				!target->AvoidInput().m_Hook && !target->AvoidInput().m_Jump &&
+				m_Profiles[targetId].hook<0.01f && m_Profiles[targetId].lastJump<0 && !stalled &&
+				!HammerPressure(world,*target) && (threatId<0 || threatId==targetId);
+			// Across a drop, pull from solid ground instead of jumping over
+			// the opponent. Validate the release on the actual map.
+			if(quiet && located && drive.y>12.f && drive.x*delta.x<=0.f && self.IsGrounded() &&
+				!returning && gap>36.f && std::abs(delta.y)<62.f)
+			{
+				const Action pull{0,0,1,false,lead,true};
+				const int depth=std::min(16,horizon);
+				const auto limit=start+(deadline-start)/3;
+				for(int duration:{0,depth})
+				{
+					const CombatPlan drop{duration?pull:stop,{},101,1};
+					const auto test=Trial(world,id,targetId,ownerId,task,false,drop.first,
+						depth,m_Follow,previous.m_Fire,limit,&drop,Observed,{},false,-1,true);
+					if(!test.complete)break;
+					auto *peer=m_Sim.GetCharacterById(targetId);
+					auto *actor=m_Sim.GetCharacterById(id);
+					if(test.score<=-10000.f || !peer || !actor || RiskSoon(m_Sim,*actor,6))continue;
+					const auto dest=peer->GetPos();
+					if(test.settled || (Frozen(*peer) && OnFreeze(*world.Collision(),dest)) ||
+						(duration && actor->Core()->HookedPlayer()==targetId &&
+						distance(dest,strip)<hazard-6.f))
+						return commit(drop.first,1,"ATTACK: drop");
+				}
+			}
+			const int pushSide=delta.x>0?1:-1;
+			bool laneAhead=located && drive.x*pushSide>16.f && std::abs(drive.y)<=16.f;
+			if(quiet && !located)
+				for(int tile=6;tile<=9 && !laneAhead;++tile)
+					laneAhead=OnFreeze(*world.Collision(),target->GetPos()+vec2(pushSide*tile*32.f,0));
+			// A coasting opponent may pass through the strip before the next
+			// search. Compare releasing now with short braking pulls. Accept
+			// only completed trajectories with a safe exit for the attacker.
+			if(quiet && m_Profiles[targetId].groundLane && !busy && power && located && hazard<96.f && std::abs(drive.y)<=16.f &&
+				(returning || (dot(drive,target->Core()->m_Vel)>0.f && hazard<length(target->Core()->m_Vel)*12.f+16.f)))
+			{
+				const int depth=std::min(horizon,16);
+				const auto limit=start+(deadline-start)/4;
+				for(int duration:{0,1,2,3,5,8,12})
+				{
+					if(duration>=depth || Clock::now()>=limit)break;
+					const Action pull{0,0,1,false,lead,true};
+					const CombatPlan finish{duration?pull:stop,stop,duration?duration:101,1};
+					const auto test=Trial(world,id,targetId,ownerId,task,false,finish.first,
+						depth,m_Follow,previous.m_Fire,limit,&finish,Observed,{},false,-1,true);
+					if(!test.complete)break;
+					if(!test.settled)continue;
+					return commit(finish.first,1,"ATTACK: settle");
+				}
+			}
+			// Match the speed of a passive tee from behind. Delay takeoff
+			// until the first impulse has lifted it into a second striking lane.
+			if(quiet && m_Profiles[targetId].groundLane && !returning && laneAhead && std::abs(delta.x)>10.f && gap<260.f)
+			{
+				const int side=delta.x>0?1:-1;
+				const auto v=target->Core()->m_Vel;
+				const float offset=std::abs(delta.x)-41.f;
+				const float needed=side*v.x+offset*0.32f;
+				const int walk=side*velocity.x<needed-1.f?side:side*velocity.x>needed+1.f?-side:0;
+				const bool airborne=!target->IsGrounded();
+				const bool chase=!located || std::abs(drive.x)>std::max(18.f,side*v.x*13.f);
+				const bool jump=chase && airborne && self.IsGrounded() && delta.y<-42.f && self.AvoidReload()<=7;
+				const bool swing=chase && contact && delta.y>-18.f && delta.y<36.f && side*velocity.x>=-1.f;
+				const Action press{walk,jump,0,swing,delta};
+				const CombatPlan approach{press,stop,1,2};
+				const auto test=Trial(world,id,targetId,ownerId,task,false,press,10,m_Follow,previous.m_Fire,deadline,&approach);
+				auto *actor=m_Sim.GetCharacterById(id);
+				if(test.complete && test.score>-10000.f && actor && !RiskSoon(m_Sim,*actor,5))
+					return commit(press,2,"ATTACK: follow");
+			}
 			if(pressure && !nav && !returning && g_Config.m_ClAvoidDummyCombo)
 			{
 				const int side=m_Objective.goal.x>target->GetPos().x?1:-1;
@@ -1462,13 +1595,16 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			struct Ranked {int index=-1;float score=-1e30f;};
 			std::array<Ranked,16> top{};
 			const int seedLimit=power==0?8:adaptive && busy?10:power==1?16:24;
+			// Do not rank the first moves against a direction already due to reverse.
+			const Reaction seed=combatLearning && g_Config.m_ClAvoidDummyCombatPredict &&
+				m_Profiles[targetId].Likely(tick)==Forecast?Forecast:Observed;
 			int completed=0,escapeIndex=-1;
 			float escapeScore=-1e30f;
 			for(int i=0;i<n && i<seedLimit;++i)
 			{
 				const auto &candidate=candidates[i];
 				const auto result=Trial(world,id,targetId,ownerId,task,rescue,candidate.first,
-					shortH,m_Follow,previous.m_Fire,i==0?deadline:seedDeadline,&candidate,Observed,waypoint,nav,threatId);
+					shortH,m_Follow,previous.m_Fire,i==0?deadline:seedDeadline,&candidate,seed,waypoint,nav,threatId);
 				if(!result.complete)break;
 				++completed;
 				if(result.score<=-10000.f)
@@ -1507,7 +1643,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 							CombatPlan child=parent;
 							if(!child.Append(split,move))continue;
 							const auto result=Trial(world,id,targetId,ownerId,task,rescue,child.first,
-								shortH,m_Follow,previous.m_Fire,branchDeadline,&child,Observed,waypoint,nav,threatId);
+								shortH,m_Follow,previous.m_Fire,branchDeadline,&child,seed,waypoint,nav,threatId);
 							if(!result.complete || result.score<=-10000.f)continue;
 							const float score=result.score+(combatLearning?m_Learned[targetId][child.kind]:0.f);
 							if(score<=parents[j].score)continue;
@@ -1616,10 +1752,13 @@ public:
 		if(map && mask)
 		{
 			std::array<CCharacter *,dummy_ai::Slots> rescuers{};
+			std::array<bool,dummy_ai::Slots> danger{};
 			for(int s=0;s<dummy_ai::Slots;++s)
 			{
 				auto *p=world.GetCharacterById(ids[s]);
-				if((mask&(1<<s)) && p && !Frozen(*p))rescuers[s]=p;
+				if(!(mask&(1<<s)) || !p || Frozen(*p))continue;
+				rescuers[s]=p;
+				danger[s]=g_Config.m_ClAvoidDummySelfDefense && RiskSoon(world,*p,6);
 			}
 			for(int i=0;i<MAX_CLIENTS;++i)
 			{
@@ -1641,8 +1780,9 @@ public:
 					// Prefer a clear route or an existing safe attachment. A small
 					// handoff cost keeps near-equal rescuer distances from churning.
 					const bool crowded=Lane(world,*r,*p).Blocked(r->GetPos(),p->GetPos());
-					cost[s]=gap+(blocked?2048.f:crowded?128.f:0.f)+(continuous && team.jobs[s]==i?0.f:32.f)+
-						(r->Core()->HookedPlayer()==i?0.f:80.f);
+					const float future=distance(r->GetPos()+r->Core()->m_Vel*4.f,p->GetPos()+p->Core()->m_Vel*4.f);
+					cost[s]=dummy_ai::RescueCost(gap,future,blocked,crowded,danger[s],
+						continuous && team.jobs[s]==i,r->Core()->HookedPlayer()==i);
 				}
 				match.Add(i,frozen,i==ids[0],cost);
 			}
@@ -1860,7 +2000,19 @@ public:
 				else m_Defense.Reset();
 			}
 		}
-		if(watching && targetId<0 && !m_LastDanger)m_Status="VERIFY FREEZE";
+		if(watching && targetId<0 && task==dummy_ai::Aggressive && !m_LastDanger)
+		{
+			m_Status="VERIFY FREEZE";
+			// Stop drifting into a settled target after releasing the hook.
+			if(!defend && Clock::now()<end && !self->IsGrounded() && threat<0 && !out.m_Hook && !out.m_Jump &&
+				std::abs(self->Core()->m_Vel.x)>1.f)
+			{
+				const Action brake{self->Core()->m_Vel.x>0.f?-1:1,0,0,false,vec2(0,-1)};
+				const CombatPlan stop{brake,{},1,0};
+				const auto test=Trial(world,selfId,-1,ownerId,task,false,brake,12,m_Follow,previous.m_Fire,end,&stop);
+				if(test.complete && test.score>-10000.f)out.m_Direction=brake.dir;
+			}
+		}
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
 		return out;
 	}
