@@ -144,10 +144,32 @@ class CDummyAI
 		}
 		return best;
 	}
-	static bool Frozen(const CCharacter &p)
+	static bool Frozen(CCharacter &p)
 	{
 		const auto *k=p.Core();
-		return p.m_FreezeTime!=0 || k->m_DeepFrozen || k->m_LiveFrozen || k->m_IsInFreeze;
+		if(p.m_FreezeTime!=0 || k->m_DeepFrozen || k->m_LiveFrozen)return true;
+		if(!k->m_IsInFreeze)return false;
+
+		// Vanilla prediction marks switch-tile contact even while the team's
+		// switch is off or its regular freeze delay is zero. Retain all
+		// other contact handling, including mixed game/front and death tiles.
+		auto *map=p.Collision();
+		if(!map)return true;
+		const auto pos=p.GetPos();
+		const int at=map->GetPureMapIndex(pos);
+		const int type=map->GetSwitchType(at);
+		if(!FreezeTile(type) || HazardTile(map->GetTileIndex(at)) || HazardTile(map->GetFrontTileIndex(at)))return true;
+		const float radius=p.GetProximityRadius()/3.f;
+		for(float x:{-radius,radius})for(float y:{-radius,radius})
+			if(map->GetCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH || map->GetFrontCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH)return true;
+
+		const int team=p.Team();
+		if(k->m_Invincible || team==p.TeamsCore()->TeamSuper() || (type==TILE_FREEZE && map->GetSwitchDelay(at)<=0))return false;
+		const int number=map->GetSwitchNumber(at);
+		if(number==0)return true;
+		const auto &switches=p.Switchers();
+		if(number<0 || number>=(int)switches.size() || team<0 || team>=NUM_DDRACE_TEAMS)return true;
+		return switches[number].m_aStatus[team];
 	}
 	static bool FreezeTile(int t){return t==TILE_FREEZE || t==TILE_DFREEZE || t==TILE_LFREEZE;}
 	static bool OnFreeze(CCollision &map,vec2 pos)
@@ -155,7 +177,7 @@ class CDummyAI
 		const int i=map.GetPureMapIndex(pos);
 		return FreezeTile(map.GetTileIndex(i)) || FreezeTile(map.GetFrontTileIndex(i));
 	}
-	static bool NeedsReturn(CCollision &map,const CCharacter &p)
+	static bool NeedsReturn(CCollision &map,CCharacter &p)
 	{
 		const auto *k=p.Core();
 		if(!Frozen(p))return false;

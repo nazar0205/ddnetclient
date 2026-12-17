@@ -314,6 +314,37 @@ static void CheckSwitchFreezeHorizon()
 	std::printf("PASS terminal switch freeze parity (%d cases)\n", checked);
 #include "defaults.h"
 }
+static void CheckLegionSwitchContacts()
+{
+#include "defaults.h"
+	int cases=0;
+	for(int slot : {0, 1, 2, 3})
+	for(int type : {TILE_FREEZE, TILE_DFREEZE, TILE_LFREEZE})
+	for(bool active : {false, true})
+	for(int delay : {0, 2})
+	{
+		AvoidFixture f(16);
+		if(slot==0)f.w.GetCharacterById(0)->Destroy();
+		auto *p=f.Spawn(slot,528,561,0,0);
+		p->m_IsLocal=true;
+		f.w.m_LocalClientId=slot;
+		f.AddSwitchColumn(16,type,delay,active);
+		const auto neutral=f.manual;
+		p->OnDirectInput(&neutral);
+		++f.w.m_GameTick;
+		p->OnPredictedInput(&neutral);
+		f.w.Tick();
+		const bool frozen=p->m_FreezeTime>0 || p->Core()->m_DeepFrozen || p->Core()->m_LiveFrozen;
+		Require(p->Core()->m_IsInFreeze,"Legion switch test exercised tile contact");
+		Require(frozen==(active && (type!=TILE_FREEZE || delay>0)),"Legion switch DDNet physical state");
+		CDummyAI ai;
+		std::array<bool,MAX_CLIENTS> allies{};
+		ai.Step(f.w,slot,0,dummy_ai::Aggressive,allies,neutral,0.016f);
+		Require((std::strcmp(ai.Status(),"Frozen")==0)==frozen,"Legion avoids interpreting switch contact as active freeze");
+		++cases;
+	}
+	std::printf("PASS Legion switch contact vs actual freeze (%d cases)\n",cases);
+}
 static void CheckAntiPush()
 {
 	// Mirror the literal-edge retreat; release or disable the same switch to
@@ -1218,6 +1249,7 @@ int AvoidBench()
 	{
 		RescuePaths();
 		CheckSquad();
+		CheckLegionSwitchContacts();
 		return 0;
 	}
 	CheckSwitchFreezeHorizon();
