@@ -2,7 +2,7 @@ name: Avoid Android
 on:
   workflow_dispatch:
   push:
-    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work]
+    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work, legion-90-planning-20261217]
     paths: ['avoid/**', '!avoid/**/*.md', '.github/workflows/avoid-android.yml']
 permissions:
   contents: read
