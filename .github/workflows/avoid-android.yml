@@ -2,7 +2,7 @@ name: Avoid Android
 on:
   workflow_dispatch:
   push:
-    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work, legion-90-planning-20261217, legion-91-max-performance]
+    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work, legion-90-planning-20261217, legion-91-max-performance, legion-aggressive-safety-20261217]
     paths: ['avoid/**', '!avoid/**/*.md', '.github/workflows/avoid-android.yml']
 permissions:
   contents: read
@@ -177,3 +177,48 @@ jobs:
       with:
         name: avoid-physics
         path: results.txt
+
+  paired:
+    if: contains(github.event.head_commit.message, '[paired legion]')
+    strategy:
+      fail-fast: false
+      matrix:
+        pass: [1, 2, 3, 4, 5]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: ${{ contains(github.event.head_commit.message, '[compare v12]') && '2cc59ae357f720392b82225678843e817c301ebe' || '3370c120c84349f5563d18f2294bc925aedcb928' }}
+        path: previous
+        persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: 2ce782903aa104ed414eb231e34ba9f5ad1d5f27
+        path: baseline47
+        persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: 30fcb150fe7c14ec6873d651fd94bd917d38de96
+        path: baseline75
+        persist-credentials: false
+    - uses: actions/checkout@v5
+      with:
+        ref: b5454507757db9e4b0bdc88a4505802119eb8860
+        path: control
+        persist-credentials: false
+
+    - name: Compare original DDNet replays
+      env:
+        PASS: ${{ matrix.pass }}
+      run: |
+        bash avoid/prepare.sh upstream
+        bash avoid/tests/compare-legion.sh
+    - uses: actions/upload-artifact@v6
+      if: always()
+      with:
+        name: paired-${{ matrix.pass }}
+        path: '*.log'

@@ -395,6 +395,11 @@ class CDummyAI
 		if(phase>1)a.jump=0;
 		return a;
 	}
+	static bool HammerPressure(CGameWorld &world,CCharacter &p)
+	{
+		const int age=world.GameTick()-p.GetAttackTick();
+		return g_Config.m_ClAvoidDummyCounter && p.GetActiveWeapon()==WEAPON_HAMMER && age>=0 && age<40;
+	}
 	void React(CCharacter &target,CCharacter &self,Reaction reaction,int tick)
 	{
 		if(reaction==Observed || Frozen(target))return;
@@ -433,6 +438,11 @@ class CDummyAI
 		}
 		if(reaction==Counter)
 		{
+			if(HammerPressure(m_Sim,target))
+			{
+				in.m_Jump=target.AvoidInput().m_Jump;
+				in.m_Hook=target.AvoidInput().m_Hook;
+			}
 			const auto aim=avoid_hammer::Toward(delta.x,delta.y);
 			in.m_TargetX=aim.x;in.m_TargetY=aim.y;
 			const bool strike=target.AvoidHammerReady() && length(delta)<63.f;
@@ -730,6 +740,21 @@ class CDummyAI
 				}
 				if(navigation)score+=(distance(start,waypoint)-distance(pos,waypoint))*0.9f;
 				const bool struck=m_Sim.m_AvoidStrikeConnected;
+				auto *opponent=source.GetCharacterById(targetId);
+				if(opponent && HammerPressure(source,*opponent))
+				{
+					// Preserve a lateral striking lane instead of stacking vertically.
+					if(!insideTicks && opponent->AvoidInput().m_Hook)
+					{
+						const float spread=std::abs(dest.x-pos.x);
+						score-=std::abs(spread-46.f)*3.f;
+						score-=std::min(160.f,std::abs(dest.y-pos.y))*1.5f;
+					}
+					if(!insideTicks && !opponent->AvoidInput().m_Hook)
+						score-=std::min(160.f,std::abs(dest.y-pos.y))*4.f;
+					if(m_Sim.m_AvoidHammerHit)score-=300.f;
+					if(struck && (!freezeIntel || pushProgress>0.f || insideTicks))score+=320.f;
+				}
 				if(struck)
 				{
 					// Contact alone does not justify another hammer cycle.
@@ -1042,23 +1067,62 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const bool edge=attack && gap>1.f && TileRisk(*world.Collision(),pos+normalize(delta)*40.f);
 			const int advance=edge?brake:desired;
 			const bool contact=attack && CanSwing(world,self,*target,delta,false,ownerId);
+			// Air control alone cannot cancel a close hammer impulse. Keep a
+			// braking margin while facing a nearby enemy with a hazard behind us.
+			if(g_Config.m_ClAvoidDummySelfDefense && !falling && !rescue && !self.IsGrounded() &&
+				std::abs(velocity.x)<5.f && (guardian || (threat && distance(pos,threat->GetPos())<100.f &&
+					std::abs(threat->GetPos().y-pos.y)<40.f && threat->AvoidHammerReady())))
+			{
+				auto &map=*world.Collision();
+				for(int dir:{-1,1})
+				{
+					if(!guardian && (threat->GetPos().x-pos.x)*dir<0.f)continue;
+					const vec2 back=pos-vec2(dir*80.f,0.f);
+					if((!TileRisk(map,back) && !TileRisk(map,pos-vec2(dir*40.f,0.f))) ||
+						map.IntersectLine(pos,back,nullptr,nullptr))continue;
+					const Action cover{dir,0,0,false,delta};
+					const auto test=Trial(world,id,targetId,ownerId,task,false,cover,8,m_Follow,previous.m_Fire,deadline);
+					if(!test.complete || test.score<=-10000.f)continue;
+					m_CombatTick=-1;
+					m_Status="DEFEND: margin";
+					return Input(world,self,target,cover,previous.m_Fire,guardian,ownerId);
+				}
+			}
 			if(falling && fast && std::abs(velocity.x)>9.f && (impact.x-pos.x)*velocity.x>0.f)
 			{
-				// A reachable wall behind us arrests a fast airborne shove.
-				// Validate with DDNet and release on the next safe tick.
-				vec2 hit;
-				const vec2 aim(float(brake),0.f);
+				// A held player or a flying hook cannot be redirected by changing aim.
+				// Replay the release tick and test off-axis anchors around intervening tees.
 				const float reach=self.Core()->m_Tuning.m_HookLength;
-				if(world.Collision()->IntersectLineTeleHook(pos+aim*42.f,pos+aim*reach,&hit,nullptr)==TILE_SOLID)
+				const auto *core=self.Core();
+				const bool tether=core->m_HookState==HOOK_GRABBED && core->HookedPlayer()<0 &&
+					(core->m_HookPos.x-pos.x)*brake>0.f;
+				const bool flying=core->m_HookState==HOOK_FLYING && core->m_HookDir.x*brake>0.f;
+				const bool release=core->m_HookState!=HOOK_IDLE;
+				if(flying || tether)
 				{
-					const Action arrest{brake,0,1,false,aim};
-					const auto test=Trial(world,id,targetId,ownerId,task,rescue,arrest,12,m_Follow,previous.m_Fire,deadline);
-					if(test.complete && test.score>-10000.f && SafeHook(world,self,target,arrest,guardian,rescue))
+					const Action hold{brake,0,1,false,vec2(float(brake),0.f),true};
+					const auto test=Trial(world,id,targetId,ownerId,task,rescue,hold,12,m_Follow,previous.m_Fire,deadline);
+					if(test.complete && test.score>-10000.f)
 					{
 						m_CombatTick=-1;
-						m_Status="DEFEND: brake";
-						return Input(world,self,target,arrest,previous.m_Fire,guardian,ownerId,rescue);
+						m_Status="DEFEND: anchor";
+						return Input(world,self,target,hold,previous.m_Fire,guardian,ownerId,rescue);
 					}
+				}
+				for(float slope:{0.f,-0.65f,0.65f,-1.2f,1.2f})
+				{
+					const vec2 aim=normalize(vec2(float(brake),slope));
+					vec2 hit;
+					if(world.Collision()->IntersectLineTeleHook(pos+aim*42.f,pos+aim*reach,&hit,nullptr)!=TILE_SOLID)continue;
+					const Action arrest{brake,0,1,false,aim,true};
+					const Action drop{brake,0,0,false,aim};
+					const CombatPlan plan{release?drop:arrest,arrest,1,0};
+					const auto test=Trial(world,id,targetId,ownerId,task,rescue,plan.first,12,m_Follow,previous.m_Fire,deadline,&plan);
+					if(!test.complete)break;
+					if(test.score<=-10000.f)continue;
+					m_CombatTick=-1;
+					m_Status="DEFEND: brake";
+					return Input(world,self,target,plan.first,previous.m_Fire,guardian,ownerId,rescue);
 				}
 			}
 			if(falling && g_Config.m_ClAvoidDummySelfDefense)
@@ -1155,6 +1219,37 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					add({run,1,1,false,lead},1);
 				}
 				else if(contact)add({brake,0,0,true,delta},2);
+			}
+			// A recently striking opponent can punish a stationary close pull.
+			// Let a charging tee run underneath, or hit from the safe side and
+			// keep moving through its reload window. Score with normal rollouts.
+			if(attack && !falling && !returning && !nav && threatId==targetId &&
+				HammerPressure(world,*target) && gap<120.f)
+			{
+				const int side=delta.x>0.f?1:-1;
+				if(g_Config.m_ClAvoidDummyCombo && target->AvoidInput().m_Hook)
+				{
+					// Break a clinch with a short lateral step before swinging.
+					for(int dir:{-side,side})
+					{
+						add({dir,0,0,false,delta},4,{0,0,0,true,delta},3);
+						add({dir,0,0,true,delta},4,{-dir,0,0,true,delta},4);
+					}
+				}
+				if(front)
+				{
+					add({side,1,0,false,delta},3);
+					add({0,1,0,false,delta},3);
+					if(g_Config.m_ClAvoidDummyCombo)
+						add({side,1,0,false,delta},4,{-side,0,1,true,lead},4);
+				}
+				else
+				{
+					add({side,0,0,true,delta},2);
+					add({side,0,1,true,lead},1);
+					if(g_Config.m_ClAvoidDummyCombo)
+						add({side,0,0,true,delta},4,{side,0,1,false,lead},2);
+				}
 			}
 			if(front && !falling && !returning)
 			{

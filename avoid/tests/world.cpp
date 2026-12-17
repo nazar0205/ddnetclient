@@ -1183,6 +1183,78 @@ static void CheckSharedBudget()
 }
 
 // Fixed inputs and geometry. Count only rescues before the natural thaw.
+static void CombatPressure()
+{
+#include "defaults.h"
+	const char *names[]={"shove","hammer","hook","cross","pit","duel"};
+	for(int scenario=0;scenario<6;++scenario)
+	{
+		int lost=0,contact=0,hits=0,won=0,taken=0;
+		for(int trial=0;trial<24;++trial)
+		{
+			AvoidFixture f(16);
+			f.hammer=true;
+			const int side=trial%2?1:-1;
+			const int x=640+side*(32+4*(trial/2));
+			const bool across=scenario>=2 && scenario<=4;
+			const int y=scenario==0?460:561;
+			auto *self=f.Spawn(1,x,y,0,0);
+			auto *target=f.Spawn(2,across?640-side*64:x+side*(40+trial/2*2),y,0,0);
+			f.Column(13,TILE_SOLID);
+			f.Column(27,TILE_SOLID);
+			if(scenario==4)
+			{
+				for(int col=19;col<=20;++col)
+				{
+					f.tiles[18*f.W+col].m_Index=0;
+					f.tiles[19*f.W+col].m_Index=TILE_FREEZE;
+				}
+			}
+			else f.Column(side==1?19:20,TILE_FREEZE);
+			if(scenario==5)f.Column(side==1?25:14,TILE_FREEZE);
+			f.w.m_AvoidTargetId=f.w.m_LocalClientId=1;
+			f.w.m_AvoidStrikeTarget=2;
+			self->m_IsLocal=true;
+			CDummyAI ai;
+			std::array<bool,MAX_CLIENTS> allies{};
+			allies[0]=true;
+			CNetObj_PlayerInput input{},enemy=f.manual;
+			bool touched=false;
+			for(int tick=0;tick<75;++tick)
+			{
+				if(!scenario && tick==2)self->AddVelocity(vec2(-side*(16+trial/2%4),-2));
+				input=ai.Step(f.w,1,0,dummy_ai::Aggressive,allies,input,0.016f);
+				const auto aim=self->GetPos()-target->GetPos();
+				enemy.m_TargetX=int(aim.x*10);
+				enemy.m_TargetY=int(aim.y*10);
+				enemy.m_Hook=(scenario==2 || scenario==5) && tick%22<17;
+				if(scenario==1 || scenario==5)
+				{
+					enemy.m_Direction=aim.x>0?1:-1;
+					if(tick%8==2)enemy.m_Fire=(enemy.m_Fire+2)&INPUT_STATE_MASK;
+				}
+				f.w.m_AvoidStrikeConnected=f.w.m_AvoidHammerHit=false;
+				self->OnDirectInput(&input);
+				target->OnDirectInput(&enemy);
+				++f.w.m_GameTick;
+				self->OnPredictedInput(&input);
+				target->OnPredictedInput(&enemy);
+				f.w.Tick();
+				hits+=f.w.m_AvoidStrikeConnected;
+				taken+=f.w.m_AvoidHammerHit;
+				touched|=self->Core()->HookedPlayer()==2 || f.w.m_AvoidStrikeConnected;
+				if(std::getenv("TRACE_DUEL") && trial==std::atoi(std::getenv("TRACE_DUEL")))
+					std::printf("D%d %d x%.0f y%.0f v%.1f dir%d j%d hook%d hit%d enemy%.0f %s\n",scenario,tick,self->GetPos().x,self->GetPos().y,self->Core()->m_Vel.x,input.m_Direction,input.m_Jump,input.m_Hook,f.w.m_AvoidStrikeConnected,target->GetPos().x,ai.Status());
+				if(self->m_FreezeTime)break;
+			}
+			lost+=self->m_FreezeTime>0;
+			contact+=touched;
+			won+=!self->m_FreezeTime && target->m_FreezeTime>0;
+		}
+		std::printf("PRESSURE %s n=24 freeze=%d contact=%d hits=%d taken=%d win=%d\n",names[scenario],lost,contact,hits,taken,won);
+	}
+}
+
 static void RescuePaths()
 {
 #include "defaults.h"
@@ -1268,6 +1340,7 @@ int AvoidBench()
 	if(std::getenv("AVOID_RESCUE_TEST"))
 	{
 		RescuePaths();
+		CombatPressure();
 		CheckSquad();
 		CheckLegionSwitchContacts();
 		return 0;
