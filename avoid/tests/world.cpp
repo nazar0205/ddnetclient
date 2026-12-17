@@ -831,7 +831,7 @@ static bool RemainsFrozen(AvoidFixture &f,CCharacter &self,CCharacter &target,CN
 	return true;
 }
 
-template<class Bot> static void MovingBench(const char *version)
+template<class Bot> static void MovingBench(const char *version,bool mirrored=false)
 {
 	for(int style=0;style<6;++style)
 	{
@@ -840,9 +840,10 @@ template<class Bot> static void MovingBench(const char *version)
 		{
 			AvoidFixture f(16);
 			f.hammer=true;
-			auto *self=f.Spawn(1,480,561,0,0);
-			auto *target=f.Spawn(2,520+trial*4,561,0,0);
-			f.Column(22,TILE_FREEZE);
+			auto *self=f.Spawn(1,mirrored?912:480,561,0,0);
+			auto *target=f.Spawn(2,mirrored?864-trial*4:520+trial*4,561,0,0);
+			f.Column(mirrored?20:22,TILE_FREEZE);
+			if(mirrored)f.Row(12,TILE_SOLID);
 			f.w.m_AvoidTargetId=2;
 			f.w.m_LocalClientId=1;
 			self->m_IsLocal=true;
@@ -858,7 +859,8 @@ template<class Bot> static void MovingBench(const char *version)
 				opponent.m_Direction=style>=4?0:(style==0 && (tick/10)%2?1:-1);
 				opponent.m_Jump=(style==1 || style==4) && tick%16==3;
 				opponent.m_Hook=(style==2 || style==5) && tick%18<14;
-				opponent.m_TargetX=-280;
+				if(mirrored)opponent.m_Direction*=-1;
+				opponent.m_TargetX=mirrored?280:-280;
 				opponent.m_TargetY=-240;
 				self->OnDirectInput(&input);
 				target->OnDirectInput(&opponent);
@@ -866,6 +868,10 @@ template<class Bot> static void MovingBench(const char *version)
 				self->OnPredictedInput(&input);
 				target->OnPredictedInput(&opponent);
 				f.w.Tick();
+				if(!mirrored && trial==16 && tick%5==4)
+					std::printf("TRACE style=%d t=%d self=%.0f,%.0f target=%.0f,%.0f vx=%.1f dir=%d hook=%d jump=%d fire=%d\n",
+						style,tick+1,self->GetPos().x,self->GetPos().y,target->GetPos().x,target->GetPos().y,
+						target->Core()->m_Vel.x,input.m_Direction,input.m_Hook,input.m_Jump,input.m_Fire);
 				if(first<0 && (self->Core()->HookedPlayer()==2 || f.w.m_AvoidHammerHit))first=tick+1;
 				if(!target->m_FreezeTime && !self->m_FreezeTime && !input.m_Direction && !input.m_Hook &&
 					!input.m_Jump && input.m_Fire==before.m_Fire && length(self->Core()->m_Vel)<0.25f)++idle;
@@ -1513,6 +1519,7 @@ int AvoidBench()
 	MovingBench<CDummyAI47>("47");
 	MovingBench<CDummyAI75>("75");
 	MovingBench<CDummyAI>("current");
+	MovingBench<CDummyAI>("mirror-low",true);
 	CheckReplayIsolation();
 	CheckSquad();
 	CheckSharedBudget();

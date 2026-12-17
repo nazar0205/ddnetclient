@@ -45,12 +45,13 @@ class CDummyAI
 	int m_NextWeapon=0,m_PrevWeapon=0;
 	float m_ObserveDistance=0.f,m_ObserveHazard=192.f;
 	std::array<dummy_ai::FreezeWatch,MAX_CLIENTS> m_Watch{};
-	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist };
+	enum Reaction { Observed, Evade, Counter, RunLeft, RunRight, DoubleJump, Anchor, Resist, Forecast };
 	struct Profile
 	{
 		float direction=0.f,jump=0.f,hook=0.f;
 		int tick=-1,lastJump=-1,jumpCount=0,previousMask=0;
 		float lastVy=0.f;
+		int period=0,run=0,heading=0,turnPeriod=0;
 		void Update(CCharacter &p,int now)
 		{
 			if(tick==now)return;
@@ -61,7 +62,19 @@ class CDummyAI
 			const bool event=(core->m_TriggeredEvents & (COREEVENT_GROUND_JUMP|COREEVENT_AIR_JUMP))!=0;
 			const bool edge=tick>=0 && now-tick<=3 && ((core->m_Jumped & ~previousMask & 3) ||
 				core->m_JumpedTotal>jumpCount) && core->m_Vel.y<0.f && core->m_Vel.y<lastVy-1.f;
-			if(event || edge)lastJump=now;
+			if(event || edge)
+			{
+				if(lastJump>=0 && now-lastJump>=3 && now-lastJump<=64)
+					period=now-lastJump;
+				lastJump=now;
+			}
+			if(input.m_Direction!=heading)
+			{
+				if(input.m_Direction*heading<0)turnPeriod=run;
+				heading=input.m_Direction;
+				run=0;
+			}
+			run+=tick<0?1:now-tick;
 			previousMask=core->m_Jumped;
 			jumpCount=core->m_JumpedTotal;
 			lastVy=core->m_Vel.y;
@@ -71,6 +84,7 @@ class CDummyAI
 		}
 		Reaction Likely(int now)const
 		{
+			if((period && now-lastJump<=period) || (turnPeriod>=4 && run<=turnPeriod))return Forecast;
 			if(hook>0.4f)return Anchor;
 			if((lastJump>=0 && now-lastJump<8) || jump>0.2f)return DoubleJump;
 			if(std::abs(direction)>0.45f)return direction>0?RunRight:RunLeft;
@@ -358,7 +372,7 @@ class CDummyAI
 		if(phase>1)a.jump=0;
 		return a;
 	}
-	static void React(CCharacter &target,CCharacter &self,Reaction reaction,int tick)
+	void React(CCharacter &target,CCharacter &self,Reaction reaction,int tick)
 	{
 		if(reaction==Observed || Frozen(target))return;
 		auto in=target.AvoidInput();
@@ -384,6 +398,15 @@ class CDummyAI
 				in.m_TargetX=-toward*120;
 				in.m_TargetY=-400;
 			}
+		}
+		if(reaction==Forecast)
+		{
+			const auto &model=m_Profiles[target.GetCid()];
+			in=target.AvoidInput();
+			in.m_Jump=model.period && model.tick-model.lastJump+tick+1==model.period;
+			in.m_Direction=model.heading;
+			if(model.turnPeriod>=4 && model.run<=model.turnPeriod &&
+				((model.run+tick)/model.turnPeriod)%2)in.m_Direction=-model.heading;
 		}
 		if(reaction==Counter)
 		{
@@ -487,17 +510,32 @@ class CDummyAI
 		// A terrain hook may be the only escape even with no enemy in range.
 		if(!target)a.swing=false;
 		if(!guardian && target && Allied(target->GetCid())){a.swing=false;a.hook=0;}
+		// A hook opposing an overshoot is a brake. Allow the simulator to
+		// compare it to coasting, and release as soon as the coast fits.
+		bool slow=false;
+		if(target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel)
+		{
+			const vec2 v=target->Core()->m_Vel;
+			const vec2 p=target->GetPos();
+			if(dot(v,p-self.GetPos())>0.f && dot(v,v)>4.f)
+			{
+				vec2 center=p;
+				const float d=FreezeDistance(*world.Collision(),p,&center);
+				slow=d<96.f && dot(center-p,v)>=0.f && dot(v,v)*8.f>dot(center-p,v)+14.f*length(v) &&
+					!world.Collision()->IsOnGround(p,CCharacterCore::PhysicalSize());
+			}
+		}
 		if(target && !guardian && a.hook && self.Core()->HookedPlayer()==target->GetCid())
 		{
 			const auto pos=target->GetPos();
 			const auto vel=target->Core()->m_Vel;
 			if(Frozen(*target) && !NeedsReturn(*world.Collision(),*target))a.hook=0;
 			// A pull towards us also needs a release before it crosses the strip.
-			if(g_Config.m_ClAvoidDummyFreezeIntel && !OnFreeze(*world.Collision(),pos) &&
+			if(!slow && g_Config.m_ClAvoidDummyFreezeIntel && !OnFreeze(*world.Collision(),pos) &&
 				(OnFreeze(*world.Collision(),pos+vel) || OnFreeze(*world.Collision(),pos+vel*2.f)))
 				a.hook=0;
 		}
-		if(target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel &&
+		if(!slow && target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel &&
 			dot(target->Core()->m_Vel,target->GetPos()-self.GetPos())>0.f &&
 			FreezeDistance(*world.Collision(),target->GetPos()+target->Core()->m_Vel*2.f)+3.f<FreezeDistance(*world.Collision(),target->GetPos()))
 			a.hook=0;
@@ -777,7 +815,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
-				gap<m_BestGap-12.f || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue)
+				((!pursue || m_Objective.id<0 || m_BestGap>96.f) && gap<m_BestGap-12.f) || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue)
 			{
 				m_ProgressTick=tick;
 				m_ProgressTarget=targetId;
@@ -1040,9 +1078,28 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				FreezeDistance(*world.Collision(),target->GetPos(),&strip)<192.f;
 			const vec2 drive=located?strip-target->GetPos():vec2(0,0);
 			const bool front=located && dot(drive,delta)<0.f && std::abs(drive.x)>12.f;
+			if(located && !falling && dot(delta,target->Core()->m_Vel)>0.f && length(drive)<96.f &&
+				dot(drive,target->Core()->m_Vel)>0.f && g_Config.m_ClAvoidDummyCombo)
+			{
+				add({brake,0,1,false,lead},1,stop,2);
+				add({0,0,1,false,lead},1,stop,4);
+				add(stop,0);
+			}
 			if(attack && m_Objective.resisting && !falling && !nav && !returning)
 			{
 				const int side=m_Objective.goal.x>target->GetPos().x?1:-1;
+				if(delta.x*side>=0.f && g_Config.m_ClAvoidDummyCombo)
+				{
+					// Meet the runner on the ground. Let body collision absorb
+					// the incoming speed before spending the hammer cooldown.
+					const float closing=side*(velocity.x-target->Core()->m_Vel.x);
+					const int meet=std::clamp(int((std::abs(delta.x)-28.f)/std::max(4.f,closing))+2,1,9);
+					const Action pin{side,0,0,false,delta};
+					add(pin,3,{side,0,0,true,delta},meet);
+					add(pin,3);
+					if(stalled || delta.y<-28.f)
+						add({side,1,0,false,delta},4,{side,0,0,true,delta},2);
+				}
 				if(delta.x*side<0.f)
 				{
 					// Keep tension from the leading side, then release before
@@ -1345,7 +1402,11 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				if(!c.complete)break;
 				if(c.score<=-10000.f){rejected[top[i].index]=true;continue;}
 				++verified;
-				const float score=dummy_ai::RobustScore(a.score,b.score,c.score)+
+				// Safety vetoes still apply to every response. Repeated inputs
+				// are stronger evidence than a hypothetical counter attack.
+				const float robust=dummy_ai::RobustScore(a.score,b.score,c.score);
+				const float score=(combatLearning && m_Profiles[targetId].run>=4 ?
+					0.55f*a.score+0.15f*b.score+0.30f*robust:robust)+
 					(combatLearning?m_Learned[targetId][candidate.kind]:0.f);
 				if(score>best){best=score;chosen=candidate;}
 			}
