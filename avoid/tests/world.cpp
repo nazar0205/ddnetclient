@@ -566,6 +566,23 @@ static void CheckManualAllies()
 
 static void CheckDummyAI()
 {
+	{
+		AvoidFixture room(16);
+		room.hammer=true;
+		room.Spawn(1,380,561,0,0);
+		room.Spawn(2,700,561,0,0);
+		room.w.GetCharacterById(0)->m_FreezeTime=100;
+		CDummyAI guardian;
+		std::array<bool,MAX_CLIENTS> roster{};
+		roster[0]=true;
+		CNetObj_PlayerInput last{};
+		last.m_Fire=62;
+		auto hit=guardian.Step(room.w,1,0,dummy_ai::Guardian,roster,last,0.016f);
+		Require(hit.m_Fire==0,"rescue counter wraps once");
+		auto repeat=guardian.Step(room.w,1,0,dummy_ai::Guardian,roster,hit,0.016f);
+		Require(repeat.m_Fire==hit.m_Fire,"selective rescue must not fire twice on the same tick");
+		std::puts("PASS selective rescue repeated callback at counter wrap");
+	}
 	AvoidFixture f(16);
 	auto *owner=f.w.GetCharacterById(0);
 	f.Spawn(1,600,561,0,0);

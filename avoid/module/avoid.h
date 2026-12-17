@@ -31,7 +31,8 @@ class CAvoid
 		std::array<vec2, 51> points{};
 		std::array<bool, 51> gap{};
 		int n = 0;
-		vec2 tip{}, firstVelocity{};
+		vec2 tip{}, firstVelocity{}, firstPosition{};
+		bool firstValid = false;
 		bool hook = false;
 	};
 	struct Context
@@ -323,6 +324,7 @@ class CAvoid
 		int horizon, Scenario scenario, Context &ctx, int futureTicks = 0, Equivalent *same = nullptr)
 	{
 		m_Work.n = 0;
+		m_Work.firstValid = false;
 		m_Work.hook = false;
 		if(ctx.runs >= ctx.limit || Clock::now() >= ctx.deadline) return {};
 		++ctx.runs;
@@ -377,7 +379,12 @@ class CAvoid
 				return terminal;
 			}
 			k = p->Core();
-			if(!t) m_Work.firstVelocity = k->m_Vel;
+			if(!t)
+			{
+				m_Work.firstVelocity = k->m_Vel;
+				m_Work.firstPosition = k->m_Pos;
+				m_Work.firstValid = !m_Sim.m_AvoidTeleport && !m_Sim.m_AvoidAmbiguous;
+			}
 			uncertain |= m_Sim.m_AvoidTeleport || k->m_NewHook;
 			if(t < horizon)
 			{
@@ -550,10 +557,11 @@ public:
 			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !lateral(m_EdgePushDir,12.f))
 			m_EdgePushDir = 0;
 		Context ctx{id};
-		ctx.impact = next && distance(m_Expected, k->m_Vel) >
+		ctx.impact = next && m_ExpectedValid && !corrected && distance(m_Expected, k->m_Vel) >
 			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
 		float pullX = 0;
 		bool leftPull = false, rightPull = false;
+		bool immediateHammer = false;
 		float nearest = 112.f, second = 112.f;
 		for(int j = 0; j < MAX_CLIENTS; ++j)
 		{
@@ -573,6 +581,7 @@ public:
 			const float priority = std::min(dist, closing) + 2.f*std::clamp(p->AvoidReload(),0,10);
 			if(dist < 112.f && priority < second && p->GetActiveWeapon() == WEAPON_HAMMER && !p->HammerHitDisabled())
 			{
+				immediateHammer |= p->AvoidHammerReady() && std::min(dist, closing) <= 64.f;
 				if(priority < nearest)
 				{
 					second = nearest;
@@ -591,7 +600,7 @@ public:
 		// Require motion toward the actual hazard in the DDNet replay below.
 		const float externalX = k->m_Vel.x - m_Expected.x;
 		const bool observedPush = g_Config.m_ClAvoidAntiPush && next && m_ExpectedValid &&
-			!corrected && !ctx.pulls && ctx.hammer < 0 && std::abs(externalX) >= 0.6f;
+			!corrected && !ctx.pulls && !immediateHammer && std::abs(externalX) >= 0.6f;
 		if(!ctx.pulls) m_PullTicks = 0;
 		else if(next) m_PullTicks = std::min(100, m_PullTicks + 1);
 		else if(id != m_LastId || source.GameTick() != m_LastTick) m_PullTicks = 1;
@@ -603,7 +612,7 @@ public:
 		o.move = g_Config.m_ClAvoidAutoMove;
 		o.jump = g_Config.m_ClAvoidAutoJump;
 		o.brake = g_Config.m_ClAvoidAutoBrake;
-		if(!o.move || !o.brake || ctx.pulls || ctx.impact || observedPush || ctx.hammer>=0)
+		if(!o.move || !o.brake || ctx.pulls || ctx.impact || observedPush || immediateHammer)
 			m_EdgePushDir = 0;
 		if(m_EdgePushDir)
 		{
@@ -620,7 +629,7 @@ public:
 		// the strip; still verify the complete counter-pulse in Simulate.
 		// Finish at most one more verified tick of a two-tick pulse.
 		// If velocity reversed, or the player steers, relinquish it now.
-		if(m_ImpulseDir && next && !corrected && !manual.dir && !ctx.pulls && ctx.hammer<0 &&
+		if(m_ImpulseDir && next && !corrected && !manual.dir && !ctx.pulls && !immediateHammer &&
 			o.move && o.brake && g_Config.m_ClAvoidAntiPush && local->IsGrounded() &&
 			k->m_Vel.x*m_ImpulseDir<-.6f && lateral(-m_ImpulseDir,4.f))
 		{
@@ -802,7 +811,8 @@ public:
 			int deviation = 0;
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
-			vec2 expected = k->m_Vel;
+			vec2 expected = k->m_Vel, position = k->m_Pos;
+			bool valid = false;
 			Equivalent same;
 			Result hit{};
 			Path hitPath;
@@ -870,7 +880,12 @@ public:
 				passed += v.safe == horizon && !v.reasons;
 				total += v.safe;
 				// m_Base is committed only after all scenarios complete.
-				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
+				if(!i)
+				{
+					expected = m_Work.firstVelocity;
+					position = m_Work.firstPosition;
+					valid = m_Work.firstValid;
+				}
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
 					worst = v;
@@ -887,7 +902,11 @@ public:
 			worst.nominal = nominal;
 			worst.passed = passed;
 			worst.totalTicks = total;
+			// Rank and draw the worst case, but compare the next snapshot to
+			// a single, coherent first step without a hypothetical impact.
 			m_Worst.firstVelocity = expected;
+			m_Worst.firstPosition = position;
+			m_Worst.firstValid = valid;
 			if(!index)
 			{
 				m_Base = m_Worst;
@@ -1183,9 +1202,9 @@ public:
 		if(m_SteeringOnly) input.m_Direction = chosen.dir;
 		else if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		m_ExpectedValid = path.n > 1 && !path.gap[1];
+		m_ExpectedValid = path.n > 1 && path.firstValid;
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
-		if(m_ExpectedValid) m_ExpectedPos = path.points[1];
+		if(m_ExpectedValid) m_ExpectedPos = path.firstPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		if(bot) return applied;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";

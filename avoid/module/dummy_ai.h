@@ -14,7 +14,7 @@
 class CDummyAI
 {
 	using Clock=std::chrono::steady_clock;
-	struct Action { int dir=0,jump=0,hook=0; bool swing=false; vec2 aim=vec2(0,-1); };
+	struct Action { int dir=0,jump=0,hook=0; bool swing=false; vec2 aim=vec2(0,-1); bool cushion=false; };
 	struct Evaluation { float score=-1e30f; bool complete=false; };
 	struct CombatPlan
 	{
@@ -475,7 +475,7 @@ class CDummyAI
 				(OnFreeze(*world.Collision(),pos+vel) || OnFreeze(*world.Collision(),pos+vel*2.f)))
 				a.hook=0;
 		}
-		if(target && !guardian && a.hook && g_Config.m_ClAvoidDummyFreezeIntel &&
+		if(target && !guardian && a.hook && !a.cushion && g_Config.m_ClAvoidDummyFreezeIntel &&
 			dot(target->Core()->m_Vel,target->GetPos()-self.GetPos())>0.f &&
 			FreezeDistance(*world.Collision(),target->GetPos()+target->Core()->m_Vel*2.f)+3.f<FreezeDistance(*world.Collision(),target->GetPos()))
 			a.hook=0;
@@ -609,7 +609,11 @@ class CDummyAI
 				const float offset=side*(pos.x-dest.x);
 				const float progress=side*(dest.x-source.GetCharacterById(targetId)->GetPos().x);
 				score+=std::clamp(progress,-60.f,60.f)*6.f;
+				// Preserve the blocking side. A close hook from behind assists the runner.
+				if(offset<0.f && offset>-64.f && std::abs(pos.y-dest.y)<30.f)
+					score+=110.f;
 				if(hooked && offset>32.f)score+=std::min(80.f,offset)*1.5f;
+				if(offset<0.f && hooked && progress<0.f)score-=100.f;
 			}
 			const float dist=distance(pos,dest);
 			if(guardian && !rescue)
@@ -749,23 +753,53 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			}
 			const auto start=Clock::now();
 			const auto deadline=std::min(m_End,start+std::chrono::microseconds(budget));
-			const auto seedDeadline=start+(deadline-start)*45/100;
+			auto seedDeadline=start+(deadline-start)*45/100;
 			int horizon=dummy_ai::CombatHorizon(guardian?g_Config.m_ClAvoidDummyHorizon:g_Config.m_ClAvoidDummyCombatHorizon,power,busy,adaptive);
 			if(adaptive && !busy)horizon=std::min(horizon,frame>0.013f?32:24);
 			const int shortH=std::min(horizon,power==0?6:power==2 && !busy && !guardian?12:8);
 			const float gap=length(delta);
 			if(m_ProgressTarget!=targetId || m_ProgressTick<0 || tick<m_ProgressTick ||
-				gap<m_BestGap-12.f || hazard<m_BestHazard-8.f || task!=m_LastMode || rescue!=m_LastRescue)
+				task!=m_LastMode || rescue!=m_LastRescue)
 			{
 				m_ProgressTick=tick;
 				m_ProgressTarget=targetId;
 				m_BestGap=gap;m_BestHazard=hazard;
 			}
+			// Do not reset the other record when closing a gap or advancing the target.
+			if(gap<m_BestGap-12.f){m_BestGap=gap;m_ProgressTick=tick;}
+			if(hazard<m_BestHazard-8.f){m_BestHazard=hazard;m_ProgressTick=tick;}
 			const bool stalled=target && (rescue || !guardian) && tick-m_ProgressTick>=20 && g_Config.m_ClAvoidDummyNavigation;
 			const bool nav=target&&g_Config.m_ClAvoidDummyNavigation &&
 				((stalled && gap>96.f) || world.Collision()->IntersectLine(pos,target->GetPos(),nullptr,nullptr) ||
 				(length(delta)>0.01f && TileRisk(*world.Collision(),pos+normalize(delta)*48.f)));
 			vec2 waypoint=pos;
+			// Once the target is moving toward a strip, avoid canceling a good
+			// launch. Test a free coast, or a one-tick braking hook for overshoot.
+			if(pursue && g_Config.m_ClAvoidDummyCombo && !falling && !nav && !Frozen(*target) && hazard<128.f &&
+				(!threat || threat==target) && !target->AvoidInput().m_Direction &&
+				!target->AvoidInput().m_Hook && !target->AvoidInput().m_Jump &&
+				dot(nearest-target->GetPos(),target->Core()->m_Vel)>0.f &&
+				std::abs(target->Core()->m_Vel.x)>1.f)
+			{
+				const auto end=start+(deadline-start)/4;
+				const Action coast{0,0,0,false,delta};
+				for(int pull:{0,1})
+				{
+					if(pull && self.Core()->HookedPlayer()!=targetId && length(delta)>self.Core()->m_Tuning.m_HookFireSpeed+40.f)break;
+					CombatPlan finish{{0,0,pull,false,delta,true},coast,1,4};
+					const auto test=Trial(world,id,targetId,ownerId,task,false,finish.first,
+						std::min(24,g_Config.m_ClAvoidDummyCombatHorizon),m_Follow,previous.m_Fire,end,&finish);
+					if(!test.complete)break;
+					auto *victim=m_Sim.GetCharacterById(targetId);
+					if(test.score<2000.f || !victim || !Frozen(*victim) || !OnFreeze(*world.Collision(),victim->GetPos()) ||
+						NeedsReturn(*world.Collision(),*victim))continue;
+					m_Combat=finish;m_CombatTick=tick;m_CombatPower=power;
+					m_LastTarget=targetId;m_LastMode=task;m_LastRescue=false;m_LastThreat=threatId;m_LastDanger=danger;
+					m_ObservedKind=4;m_Status="ATTACK: settle";
+					return Input(world,self,target,finish.first,previous.m_Fire,false,ownerId);
+				}
+			}
+			if(!guardian)seedDeadline=std::min(start+(deadline-start)*65/100,Clock::now()+(deadline-start)*45/100);
 			// A clear map ray is insufficient when tees are packed together.
 			// Cross the lane in the air and strike from a clean angle. Recheck
 			// the exit and swing every tick; never hook through a bystander.
@@ -787,7 +821,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 						return Input(world,self,target,hit,previous.m_Fire,true,ownerId,true);
 					}
 				}
-				if((blocked || (lane.count && stalled && gap<64.f)) && std::abs(delta.y)<58.f &&
+				if((blocked || (stalled && gap<64.f && lane.Blocked(pos,target->GetPos(),48.f))) && std::abs(delta.y)<58.f &&
 					!world.Collision()->TestBox(pos-vec2(0,54),CCharacterCore::PhysicalSizeVec2()))
 				{
 					const int dir=delta.x>0?1:-1;
@@ -921,6 +955,28 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 			const vec2 route=nav?waypoint-pos:delta;
 			const int toward=route.x>4.f?1:route.x<-4.f?-1:0;
 			const int desired=guardian&&!rescue&&target&&!nav?dummy_ai::FollowDirection(delta.x,self.Core()->m_Vel.x,m_Follow):toward;
+			// Leave braking room when coasting beside a vertical hazard in the air.
+			// A later impulse may already exceed the available stopping distance.
+			if(!rescue && (guardian || !target || (threat && threat->Core()->HookedPlayer()==id)) &&
+				!falling && !self.IsGrounded() &&
+				g_Config.m_ClAvoidDummySelfDefense && std::abs(velocity.x)<5.f)
+			{
+				auto &map=*world.Collision();
+				for(int dir:{-1,1})
+				{
+					const vec2 edge=pos+vec2(dir*48.f,0.f);
+					if(TileRisk(map,pos-vec2(dir*48.f,0.f)))continue;
+					if(!TileRisk(map,edge) || map.IntersectLine(pos,edge,nullptr,nullptr))continue;
+					const Action reserve{-dir,0,0,false,route};
+					const auto probe=Trial(world,id,targetId,ownerId,task,false,reserve,8,m_Follow,previous.m_Fire,deadline);
+					if(probe.complete && probe.score>-10000.f)
+					{
+						m_CombatTick=-1;
+						m_Status="DEFEND: margin";
+						return Input(world,self,target,reserve,previous.m_Fire,true,ownerId,false);
+					}
+				}
+			}
 			const int brake=self.Core()->m_Vel.x>1.f?-1:self.Core()->m_Vel.x<-1.f?1:0;
 			const float hookSpeed=std::max(1.f,(float)self.Core()->m_Tuning.m_HookFireSpeed);
 			vec2 lead=delta;
@@ -1029,7 +1085,14 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 					add({run,0,1,false,lead},1);
 					add({run,1,1,false,lead},1);
 				}
-				else if(contact)add({brake,0,0,true,delta},2);
+				else
+				{
+					// Absorb an incoming run before spending the hammer cooldown.
+					add({side,0,0,false,delta},3);
+					add({side,0,0,true,delta},2);
+					add({side,1,0,false,delta},3);
+					if(contact)add({brake,0,0,true,delta},2);
+				}
 			}
 			if(front && !falling && !returning)
 			{
@@ -1345,7 +1408,7 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 		}
 		Action a=At(m_Combat,std::max(0,tick-m_CombatTick));
 		auto in=Input(world,self,target,a,previous.m_Fire,guardian,ownerId,rescue);
-		if(in.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
+		// Step commits the fire edge after all early returns and defensive overrides.
 		return in;
 	}
 public:
@@ -1611,6 +1674,7 @@ public:
 				else m_Defense.Reset();
 			}
 		}
+		if(out.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
 		if(watching && targetId<0 && !m_LastDanger)m_Status="VERIFY FREEZE";
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
 		return out;
