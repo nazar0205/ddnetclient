@@ -33,6 +33,24 @@ public:
 			actual.m_Fire==trial.m_Fire && actual.m_TargetX==trial.m_TargetX && actual.m_TargetY==trial.m_TargetY,
 			"first-tick hook release parity");
 		std::puts("PASS first-tick hook release parity");
+		// Learn timing from inputs only, then check an unseen turn and jump.
+		auto &profile=bot.m_Profiles[2];
+		for(int t=0;t<13;++t)
+		{
+			auto peer=manual;
+			peer.m_Direction=t<7?-1:1;
+			target->OnPredictedInput(&peer);
+			auto motion=target->GetCore();
+			motion.m_TriggeredEvents=(t==2 || t==8)?COREEVENT_GROUND_JUMP:0;
+			target->SetCore(motion);
+			profile.Update(*target,500+t);
+		}
+		Require(profile.Likely(512)==CDummyAI::Forecast,"learned movement rhythm");
+		bot.React(*target,*self,CDummyAI::Forecast,1);
+		Require(target->AvoidInput().m_Direction==-1 && target->AvoidInput().m_Jump,"predicted jump and turn");
+		profile.Update(*target,800);
+		Require(!profile.turnPeriod && !profile.period,"forget stale motion");
+		std::puts("PASS opponent motion forecast and reset");
 		bot.m_Allies[0]=true;
 		auto *nearby=Spawn(3,705,561,0,0);
 		auto *caster=Spawn(4,820,561,0,0);
@@ -868,10 +886,6 @@ template<class Bot> static void MovingBench(const char *version,bool mirrored=fa
 				self->OnPredictedInput(&input);
 				target->OnPredictedInput(&opponent);
 				f.w.Tick();
-				if(!mirrored && trial==16 && tick%5==4)
-					std::printf("TRACE style=%d t=%d self=%.0f,%.0f target=%.0f,%.0f vx=%.1f dir=%d hook=%d jump=%d fire=%d\n",
-						style,tick+1,self->GetPos().x,self->GetPos().y,target->GetPos().x,target->GetPos().y,
-						target->Core()->m_Vel.x,input.m_Direction,input.m_Hook,input.m_Jump,input.m_Fire);
 				if(first<0 && (self->Core()->HookedPlayer()==2 || f.w.m_AvoidHammerHit))first=tick+1;
 				if(!target->m_FreezeTime && !self->m_FreezeTime && !input.m_Direction && !input.m_Hook &&
 					!input.m_Jump && input.m_Fire==before.m_Fire && length(self->Core()->m_Vel)<0.25f)++idle;
