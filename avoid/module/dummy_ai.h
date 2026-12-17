@@ -1277,7 +1277,9 @@ CNetObj_PlayerInput CombatStep(CGameWorld &world,CCharacter &self,CCharacter *ta
 				{
 					// Prefer a grounded hammer exchange. Rank the original
 					// choices under a real counter instead of forcing a swing.
-					exposed=true;
+					// On a slow frame, replaying Counter during both seed
+					// ranking and verification starves the latter. Verify it once.
+					exposed=!busy;
 				}
 			}
 			if(falling && fast && velocity.y<-4.f && impact.y<pos.y-10.f &&

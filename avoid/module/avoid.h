@@ -34,12 +34,20 @@ class CAvoid
 		vec2 tip{}, firstVelocity{};
 		bool hook = false;
 	};
+	// Static game/front tiles only. One cache per Override, shared by
+	// all candidates. Dynamic switch activation remains in Simulate.
+	struct Neighborhood
+	{
+		int x=0, y=0, radius=0, count=0;
+		std::array<unsigned char,81> offsets{};
+	};
 	struct Context
 	{
 		int id, nearCount = 0, pulls = 0, hammer = -1, secondHammer = -1;
 		bool impact = false;
 		Clock::time_point deadline{};
 		int runs = 0, limit = 0, previews = 0, tails = 0;
+		std::array<Neighborhood,16> nearby{};
 	};
 	CGameWorld m_Sim;
 	Path m_Base{}, m_Selected{}, m_Work{}, m_Worst{};
@@ -131,19 +139,34 @@ class CAvoid
 		return r ? "freeze" : "-";
 	}
 	// Local clearance is only a ranking signal. Never override solely on proximity.
-	static int Risk(CCharacter &c, int margin, bool momentum)
+	static int Risk(CCharacter &c, int margin, bool momentum, Context &ctx)
 	{
 		auto *map = c.Collision();
 		const auto *k = c.Core();
 		const vec2 p = k->m_Pos;
 		const int cx = (int)(p.x / 32), cy = (int)(p.y / 32);
 		const int radius = std::clamp(1 + margin / 32, 1, 4);
-		int risk = 0;
-		for(int y = std::max(0, cy-radius); y <= std::min(map->GetHeight()-1, cy+radius); ++y)
-		for(int x = std::max(0, cx-radius); x <= std::min(map->GetWidth()-1, cx+radius); ++x)
+		const unsigned key=unsigned(cx)+5u*unsigned(cy)+7u*unsigned(radius);
+		auto &area=ctx.nearby[key%ctx.nearby.size()];
+		if(area.radius!=radius || area.x!=cx || area.y!=cy)
 		{
-			const int index = y * map->GetWidth() + x;
-			if(!Tile(map->GetTileIndex(index)) && !Tile(map->GetFrontTileIndex(index))) continue;
+			area.x=cx;
+			area.y=cy;
+			area.radius=radius;
+			area.count=0;
+			for(int y = std::max(0, cy-radius); y <= std::min(map->GetHeight()-1, cy+radius); ++y)
+			for(int x = std::max(0, cx-radius); x <= std::min(map->GetWidth()-1, cx+radius); ++x)
+			{
+				const int index = y * map->GetWidth() + x;
+				if(Tile(map->GetTileIndex(index)) || Tile(map->GetFrontTileIndex(index)))
+					area.offsets[area.count++]=static_cast<unsigned char>((y-cy+4)*9+x-cx+4);
+			}
+		}
+		int risk = 0;
+		for(int i=0;i<area.count;++i)
+		{
+			const int x=cx+area.offsets[i]%9-4;
+			const int y=cy+area.offsets[i]/9-4;
 			const vec2 center(x*32.f+16, y*32.f+16);
 			// Project onto the tile square. Tangential motion along an edge
 			// should not count as closing speed towards every tile center.
@@ -430,7 +453,7 @@ class CAvoid
 				}
 				if(t+1 == end)
 				{
-					const int risk = Risk(*p, margin, momentum);
+					const int risk = Risk(*p, margin, momentum, ctx);
 					terminal.future = risk/2 + (!p->IsGrounded() ? 6 : 0);
 					terminal.uncertain |= risk > 40;
 					return terminal;
@@ -441,13 +464,13 @@ class CAvoid
 				return {t, true, hazard | causes | (k->m_Vel.y > 0.5f ? Fall : Fly), peak, unknown};
 			if((t & 3) == 3 || t == horizon-1)
 			{
-				const int risk = Risk(*p, margin, momentum);
+				const int risk = Risk(*p, margin, momentum, ctx);
 				peak = std::max(peak, risk);
 				if(swingGuard && in.m_Hook && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0)
 				{
 					const vec2 rope = k->m_HookPos-k->m_Pos;
 					const float tangent = std::abs(rope.x*k->m_Vel.y-rope.y*k->m_Vel.x)/std::max(1.f,length(rope));
-					if(tangent > 2.f) swingRisk = std::max(swingRisk, Risk(*p, g_Config.m_ClAvoidHookSafetyMargin, true));
+					if(tangent > 2.f) swingRisk = std::max(swingRisk, Risk(*p, g_Config.m_ClAvoidHookSafetyMargin, true, ctx));
 				}
 				if(t == horizon-1)
 				{
@@ -667,7 +690,7 @@ public:
 			(k->m_HookState == HOOK_GRABBED && k->m_HookPos.y < k->m_Pos.y));
 		const bool busy = frame > 0.023f || m_P95 > 3800;
 		const int leadTicks = g_Config.m_ClAvoidPingCompensation ? std::clamp(lead, 0, 10) : 0;
-		const bool close = Risk(*local, g_Config.m_ClAvoidSafetyMargin, o.momentum) > 0;
+		const bool close = Risk(*local, g_Config.m_ClAvoidSafetyMargin, o.momentum, ctx) > 0;
 		const bool pressure = ctx.pulls || ctx.impact || close || ctx.nearCount;
 		const int budgets[] = {12, 28, 64, busy ? 14 : (pressure ? 52 : 24), 96};
 		const int times[] = {1400, 3200, 6800, busy ? 1600 : (pressure ? 5200 : 2400), 10000};

@@ -3,6 +3,7 @@
 static void TacticsLab()
 {
 #include "defaults.h"
+	AvoidFixture(16).VerifyRisk<CAvoid>();
 	// Compare thaw on dry ground and immediate re-freeze on a strip.
 	// Verify both the selection and the actual escape after thaw.
 	int anticipated=0,escaped=0,refreshed=0,accurate=0;

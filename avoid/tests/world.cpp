@@ -29,6 +29,71 @@ public:
 		else
 			return p.GetPos()+p.Core()->m_Vel*float(ticks);
 	}
+	// Independent reference kept from Build 97. Test the scoring function
+	// at borders, aliasing cache keys and all 81 occupied cells.
+	static int UncachedRisk(CCharacter &c, int margin, bool momentum)
+	{
+		auto *map = c.Collision();
+		const auto *k = c.Core();
+		const vec2 p = k->m_Pos;
+		const int cx = (int)(p.x / 32), cy = (int)(p.y / 32);
+		const int radius = std::clamp(1 + margin / 32, 1, 4);
+		int risk = 0;
+		for(int y = std::max(0, cy-radius); y <= std::min(map->GetHeight()-1, cy+radius); ++y)
+		for(int x = std::max(0, cx-radius); x <= std::min(map->GetWidth()-1, cx+radius); ++x)
+		{
+			const int index = y * map->GetWidth() + x;
+			if(!CAvoid::Tile(map->GetTileIndex(index)) && !CAvoid::Tile(map->GetFrontTileIndex(index))) continue;
+			const vec2 center(x*32.f+16, y*32.f+16);
+			// Project onto the tile square. Tangential motion along an edge
+			// should not count as closing speed towards every tile center.
+			const vec2 to = center - p;
+			const vec2 normal(to.x - std::clamp(to.x, -16.f, 16.f),
+				to.y - std::clamp(to.y, -16.f, 16.f));
+			const float dist = length(normal);
+			const float closing = std::max(0.f, dot(k->m_Vel, normal) / std::max(1.f, dist));
+			const float gap = std::max(0.f, dist - 4.f);
+			const float accel = std::max(0.1f, (float)k->m_Tuning.m_AirControlAccel);
+			const float stop = momentum ? closing*closing/(2*accel) : 0;
+			risk = std::max(risk, (int)std::clamp(3*(margin-gap) + std::max(0.f, closing*3 + stop - gap), 0.f, 500.f));
+		}
+		return risk;
+	}
+	template<class Bot>
+	void VerifyRisk()
+	{
+		auto *p=w.GetCharacterById(0);
+		int checks=0;
+		for(int layout=0;layout<3;++layout)
+		{
+			for(int i=0;i<W*H;++i)
+			{
+				tiles[i].m_Index=layout==0?TILE_FREEZE:(i%11==0?TILE_DEATH:0);
+				front[i].m_Index=layout==2 && (i%7)<2?TILE_LFREEZE:0;
+			}
+			typename Bot::Context ctx{0};
+			for(int step=0;step<256;++step)
+			{
+				auto core=p->GetCore();
+				core.m_Pos=vec2((step*53)%(W*32+80)-40,(step*71)%(H*32+80)-40);
+				p->SetCore(core);
+				for(int margin:{0,17,32,66,100,150})
+				for(int j=0;j<3;++j)
+				{
+					core.m_Vel=vec2(step%21-10+j*3,step%37-18-j);
+					p->SetCore(core);
+					const bool momentum=j>0;
+					const int expected=UncachedRisk(*p,margin,momentum);
+					if constexpr(requires { Bot::Risk(*p,margin,momentum,ctx); })
+						Require(Bot::Risk(*p,margin,momentum,ctx)==expected,"cached risk differs from original");
+					else
+						Require(Bot::Risk(*p,margin,momentum)==expected,"original risk parity");
+					++checks;
+				}
+			}
+		}
+		std::printf("TACTIC risk n=%d matched=%d\n",checks,checks);
+	}
 	void VerifyInput()
 	{
 		CDummyAI bot;
