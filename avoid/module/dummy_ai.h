@@ -181,7 +181,7 @@ class CDummyAI
 	}
 	// A hook button release is also the first step of a re-hook.
 	// Retain the last confirmed caster through a short reset window.
-	int m_PullTick=-1,m_Puller=-1;
+	int m_PullTick=-1,m_Puller=-1,m_HardPull=-1;
 	struct Pressure
 	{
 		int count=0,pulls=0,caster=-1,melee=-1,flank=-1;
@@ -241,7 +241,7 @@ class CDummyAI
 				closest=std::min(contact,d);
 				field.melee=i;
 			}
-			const float r=d-(attached?500.f:incoming?400.f:0.f)-(p->GetActiveWeapon()==WEAPON_HAMMER?40.f:0.f);
+			const float r=d-(attached?500.f:0.f)-(p->GetActiveWeapon()==WEAPON_HAMMER?40.f:0.f);
 			// Tracking a distant caster must not start a close-range duel.
 			if((d<=360.f || attached || incoming) && r<rank){rank=r;best=i;}
 		}
@@ -2682,14 +2682,14 @@ public:
 		if(m_Intercept.id==id)m_Intercept={};
 		if(m_Detour.target==id)m_Detour={};
 		if(m_Crossing.id==id || m_Crossing.target==id)m_Crossing={};
-		if(m_Puller==id)m_Puller=m_PullTick=-1;
+		if(m_Puller==id)m_Puller=m_PullTick=m_HardPull=-1;
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
 		if(m_LastTarget==id)m_LastTarget=-1;
 		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -2748,7 +2748,7 @@ public:
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}
@@ -2757,7 +2757,7 @@ public:
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
 			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
-			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
 		if(m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20)
@@ -2862,7 +2862,18 @@ public:
 		const bool protect=g_Config.m_ClAvoidDummySelfDefense;
 		const bool flank=protect && ((field.count>1 && (field.pulls || (!rescue && field.reset) || field.melee>=0)) ||
 			(rescue && (field.melee>=0 || field.pulls>1 || field.imminent)));
-		const bool guard=flank || (protect && rescue && defend);
+		// In close combat a single short pull is weaker than ground
+		// acceleration. Allow the existing counter-attack with Avoid.
+		auto *caster=world.GetCharacterById(field.caster);
+		const bool controlled=!rescue && field.pulls<=1 &&
+			(!caster || std::abs(caster->GetPos().x-self->GetPos().x)*1.5f*caster->Core()->m_Tuning.m_HookDragAccel <
+				self->Core()->m_Tuning.m_GroundControlAccel*caster->Core()->m_Tuning.m_HookLength);
+		// Avoid oscillating between fighting and retreat as hook length
+		// changes near the braking threshold or the caster releases.
+		if(m_CommandId!=selfId || tick<m_HardPull)m_HardPull=-1;
+		if(flank && !rescue && !controlled)m_HardPull=tick;
+		const bool recovering=m_HardPull>=0 && tick-m_HardPull<12;
+		const bool guard=(flank && (!controlled || recovering || field.count>2)) || (protect && rescue && defend);
 		if(defend || guard)
 		{
 			const auto now=Clock::now();
