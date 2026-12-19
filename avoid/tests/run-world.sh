@@ -10,6 +10,7 @@ export AVOID_LOCAL_TEST=1
 AVOID_LEGION_TEST=1 ./DDNet | tee -a ../results.txt
 AVOID_RESCUE_TEST=1 ./DDNet | tee -a ../results.txt
 AVOID_TACTICS_TEST=1 ./DDNet | tee -a ../results.txt
+AVOID_AWARE_TEST=1 ./DDNet | tee -a ../results.txt
 if [[ -x /usr/bin/time ]]; then
   /usr/bin/time -v ./DDNet | tee -a ../results.txt
 else

@@ -1407,12 +1407,14 @@ static void RescuePaths()
 #include "legion.inc"
 #include "tactics.inc"
 #include "validation.inc"
+#include "awareness.inc"
 
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	if(std::getenv("AVOID_AWARE_TEST")) { AwarenessLab(); return 0; }
 	if(std::getenv("AVOID_VALIDATION_TEST")) { ValidationLab(); return 0; }
 	if(std::getenv("AVOID_TACTICS_TEST")) { TacticsLab(); return 0; }
 	if(std::getenv("AVOID_LEGION_TEST")) { LegionLab(); return 0; }
