@@ -175,4 +175,62 @@ static void ValidationLab()
 			frame*1000,sum/600,time[569],time[593],time.back(),over,duplicate,unsafe,saved,active[0],active[1],active[2],active[3]);
 		Require(!duplicate,"duplicate assignment during squad validation");
 	}
+	// Disturb a captured height after the first plan. Use the same input
+	// ownership order as controls.cpp, including a manual hook cancellation.
+	for(int layout=0;layout<4;++layout)
+	{
+		unsigned rng=123007u*pass+887u*layout;
+		auto draw=[&](unsigned n){rng=rng*1664525u+1013904223u;return int((rng>>7)%n);};
+		int safe=0,near=0,xy=0,overrides=0,manual=0;
+		double loss=0;
+		for(int j=0;j<50;++j)
+		{
+			AvoidFixture f(16);
+			const int side=draw(2)?1:-1;
+			const int roof=4+draw(4);
+			f.Row(roof,TILE_SOLID);
+			if(layout==1)f.Column(12+side*2,TILE_SOLID);
+			if(layout==3)f.Column(12+side*3,TILE_FREEZE);
+			auto *p=f.w.GetCharacterById(0);
+			auto core=p->GetCore();
+			const vec2 goal(400.f,(roof+1)*32.f+(layout==2?24.f+draw(26):96.f+draw(87)));
+			core.m_Pos=goal;
+			core.m_Vel=vec2(draw(7)-3,draw(5)-2);
+			p->SetCore(core);
+			p->m_Pos=goal;
+			const int pulse=6+draw(7);
+			const vec2 impulse(side*(5+draw(6)),draw(11)-5);
+			CAvoid avoid;
+			CAirHold hold;
+			CAiBudget budget;
+			g_Config.m_ClAvoid=1;
+			for(int t=0;t<42;++t)
+			{
+				if(t==pulse)p->AddVelocity(impulse);
+				auto in=f.manual;
+				const bool applied=avoid.Override(f.w,0,in,0,0.016f,false,&budget);
+				overrides+=applied;
+				hold.Apply(f.w,0,in,true,!applied,0,&budget);
+				p->OnDirectInput(&in);
+				++f.w.m_GameTick;
+				p->OnPredictedInput(&in);
+				f.w.Tick();
+				if(p->m_FreezeTime)break;
+			}
+			const float drift=std::abs(p->GetPos().y-goal.y);
+			loss+=drift;
+			safe+=!p->m_FreezeTime;
+			near+=!p->m_FreezeTime && drift<=16.f;
+			xy+=!p->m_FreezeTime && distance(p->GetPos(),goal)<=16.f;
+			auto in=f.manual;
+			in.m_Hook=1;
+			in.m_TargetX=side*277;
+			const auto before=in;
+			hold.Apply(f.w,0,in,false,true,0,&budget);
+			manual+=std::memcmp(&before,&in,sizeof(in))==0;
+		}
+		std::printf("DISTURB layout=%d n=50 safe=%d y16=%d xy16=%d meanY=%.2f avoidTicks=%d manual=%d\n",
+			layout,safe,near,xy,loss/50,overrides,manual);
+		Require(manual==50,"disabled hold changed manual input");
+	}
 }

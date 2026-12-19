@@ -922,9 +922,30 @@ class CDummyAI
 	{
 		int id=-1,side=0,start=-1,last=-1;
 		float edge=0.f;
-		bool evade=false;
+		bool evade=false,low=false;
 	};
 	Intercept m_Intercept{};
+	// The close braking line assumes last tick's command reached the
+	// predicted world. Don't depend on it after an unacknowledged edge.
+	int m_CommandTick=-1,m_CommandId=-1,m_RecoveryUntil=-1;
+	CNetObj_PlayerInput m_Command{};
+	void ObserveControl(CCharacter &self,int tick)
+	{
+		if(m_CommandTick<0 || tick<m_CommandTick || tick-m_CommandTick>2 || m_CommandId!=self.GetCid())
+		{
+			m_CommandTick=m_RecoveryUntil=-1;
+			m_Intercept={};
+			return;
+		}
+		if(tick==m_CommandTick)return;
+		const auto actual=self.AvoidInput();
+		if(actual.m_Direction!=m_Command.m_Direction || actual.m_Hook!=m_Command.m_Hook ||
+			actual.m_Jump!=m_Command.m_Jump)
+		{
+			m_RecoveryUntil=tick+32;
+			m_Intercept={};
+		}
+	}
 	static Action InterceptMove(const Intercept &plan,CCharacter &self,CCharacter &peer,bool jumper,bool turned)
 	{
 		const auto pos=self.GetPos(),d=peer.GetPos()-pos;
@@ -942,14 +963,14 @@ class CDummyAI
 			lead>64.f:(lead>-100.f && lead<0.f && d.y>-25.f && (speed>=8.f || lead>-50.f || peer.AvoidInput().m_Hook)));
 		// Avoid pulling the runner vertically into our own path. Leave
 		// enough line for flight time and a possible direction change.
-		const float draw=t.m_HookLength*(turned?0.32f:jumper?0.63f:0.575f);
+		const float draw=t.m_HookLength*(turned?0.26f:jumper?(plan.low?0.52f:0.63f):0.575f);
 		const bool hook=!plan.evade && (lead>draw || k->HookedPlayer()==peer.GetCid() ||
 			k->m_HookState==HOOK_FLYING);
 		// Clear the line again on the return swing, especially under
 		// low ceilings where the first jump ends before the pull.
 		if(hook && k->HookedPlayer()==peer.GetCid() && lead>0.f && lead<220.f && d.y>-70.f &&
 			side*peer.Core()->m_Vel.x>3.f && k->m_Vel.y>=0.f &&
-			(self.IsGrounded() || (turned && lead<90.f && !(k->m_Jumped&2))))jump=true;
+			(self.IsGrounded() || (plan.low && jumper && lead<135.f && !(k->m_Jumped&2))))jump=true;
 		// Leave room for the landing. Two collidable bodies within a
 		// diameter can deflect one another after the freeze starts.
 		const float closing=side*peer.Core()->m_Vel.x;
@@ -960,7 +981,7 @@ class CDummyAI
 			dir=-side;
 			jump=false;
 		}
-		const bool strike=turned && lead<-12.f && length(d)<63.f;
+		const bool strike=turned && closing<2.f && lead<-12.f && length(d)<63.f;
 		return {dir,jump,hook && !strike,strike,d,true};
 	}
 	bool InterceptStep(CGameWorld &world,CCharacter &self,CCharacter &peer,int owner,
@@ -996,7 +1017,12 @@ class CDummyAI
 					if(!OnFreeze(*map,tile))continue;
 					const float edge=tile.x-16.f*side;
 					if(side*(edge-p.x)<20.f || (!evade && side*(edge-q.x)<12.f))break;
-					plan={id,side,tick,tick,edge,evade};
+					// Low headroom cuts the arc short. Start the pull
+					// sooner and keep the air jump for the return crossing.
+					const float impulse=self.Core()->m_Tuning.m_GroundJumpImpulse;
+					const float height=impulse*impulse/(2.f*std::max(0.1f,float(self.Core()->m_Tuning.m_Gravity)));
+					const bool low=map->IntersectLine(p,p-vec2(0,height),nullptr,nullptr)!=0;
+					plan={id,side,tick,tick,edge,evade,low};
 					break;
 				}
 				if(plan.id>=0)break;
@@ -1018,7 +1044,8 @@ class CDummyAI
 		// Once the direction changes, switch back to forecasting the
 		// reversal on a clear striking line, before the next reload.
 		if(turned && !plan.evade && plan.side*(plan.edge-p.x)>64.f && plan.side*(q.x-p.x)>0.f)return false;
-		const auto move=InterceptMove(plan,self,peer,jumper,turned);
+		auto move=InterceptMove(plan,self,peer,jumper,turned);
+		if(plan.evade && plan.start==tick)move.dir=0;
 		out=Input(world,self,&peer,move,fire,false,owner);
 		// The usual proximity penalty would reject a safe braking line.
 		// Replay the controller itself on the real tiles. Check both the
@@ -1261,7 +1288,7 @@ class CDummyAI
 				vec2 ray=delta;
 				const bool blocked=lane.Blocked(pos,target->GetPos(),32.f);
 				const auto v=self.Core()->m_Vel;
-				if(lane.count && gap<=64.f && RescueAim(world,self,*target,ray,ownerId))
+				if(gap<=64.f && RescueAim(world,self,*target,ray,ownerId))
 				{
 					const Action hit{v.x>1.f?-1:v.x<-1.f?1:0,0,0,true,ray};
 					auto test=Trial(world,id,targetId,ownerId,task,true,hit,8,m_Follow,previous.m_Fire,deadline);
@@ -2321,7 +2348,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_CommandTick=m_RecoveryUntil=-1;m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -2380,7 +2407,7 @@ public:
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}
@@ -2389,7 +2416,7 @@ public:
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
 			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
-			m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
 		if(m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20)
@@ -2495,6 +2522,13 @@ public:
 			const auto now=Clock::now();
 			if(now<end)m_End=now+(end-now)*7/10;
 		}
+		ObserveControl(*self,tick);
+		auto record=[&](CNetObj_PlayerInput command){
+			m_Command=command;
+			m_CommandTick=tick;
+			m_CommandId=selfId;
+			return command;
+		};
 		if(task==dummy_ai::Aggressive && m_Intercept.id>=0 && !m_Intercept.evade &&
 			tick>=m_Intercept.last && tick-m_Intercept.last<=1 && threat<0)
 		{
@@ -2515,11 +2549,11 @@ public:
 					m_Intercept.last=tick;
 					m_CombatTick=-1;
 					m_Status="ATTACK: clear landing";
-					return Input(world,*self,landed,leave,previous.m_Fire,false,ownerId);
+					return record(Input(world,*self,landed,leave,previous.m_Fire,false,ownerId));
 				}
 			}
 		}
-		if(task==dummy_ai::Aggressive && target && !Frozen(*target) && threat==targetId &&
+		if(tick>=m_RecoveryUntil && task==dummy_ai::Aggressive && target && !Frozen(*target) && threat==targetId &&
 			g_Config.m_ClAvoidDummyCombatPredict && g_Config.m_ClAvoidDummyCounter &&
 			g_Config.m_ClAvoidDummyLearning && g_Config.m_ClAvoidDummyFreezeIntel &&
 			g_Config.m_ClAvoidDummyCombo && g_Config.m_ClAvoidDummySelfDefense)
@@ -2530,7 +2564,7 @@ public:
 			CNetObj_PlayerInput action{};
 			if(InterceptStep(world,*self,*target,ownerId,previous.m_Fire,
 				std::min(end,Clock::now()+std::chrono::microseconds(350)),action))
-				return action;
+				return record(action);
 		}
 		else m_Intercept={};
 		auto out=CombatStep(world,*self,target,ownerId,previous,frame,task,rescue&&!verify,threat);
@@ -2567,6 +2601,6 @@ public:
 			}
 		}
 		if(verify && !m_LastDanger)m_Status="RETREAT: verify";
-		return out;
+		return record(out);
 	}
 };
