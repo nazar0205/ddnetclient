@@ -997,7 +997,7 @@ static void BotBench(const char *version)
 		double sum=0;
 		for(double us:samples)sum+=us;
 		const size_t n=samples.size();
-		std::printf("COST %s %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n",version,name,n,sum/n,samples[(n*95-1)/100],samples[(n*99-1)/100]);
+		std::printf("COST %s %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f max=%.2f\n",version,name,n,sum/n,samples[(n*95-1)/100],samples[(n*99-1)/100],samples.back());
 		samples.clear();
 	};
 	for(int mode:{dummy_ai::Guardian,dummy_ai::Aggressive})
@@ -1207,8 +1207,8 @@ static void CheckSquad()
 			}
 		}
 		std::sort(times.begin(),times.end());
-		std::printf("SQUAD frame_ms=%.0f active=%d,%d,%d,%d allyHooks=%d p95_us=%d over100us=%d/100\n",
-			frame*1000,acted[0],acted[1],acted[2],acted[3],bad,times[94],over);
+		std::printf("SQUAD frame_ms=%.0f active=%d,%d,%d,%d allyHooks=%d p95_us=%d p99_us=%d max_us=%d over100us=%d/100\n",
+			frame*1000,acted[0],acted[1],acted[2],acted[3],bad,times[94],times[98],times.back(),over);
 		for(int n:acted)Require(n>0,"no starved slot");
 		Require(!bad,"four-AI friendly hook");
 	}
@@ -1406,12 +1406,14 @@ static void RescuePaths()
 
 #include "legion.inc"
 #include "tactics.inc"
+#include "validation.inc"
 
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	if(std::getenv("AVOID_VALIDATION_TEST")) { ValidationLab(); return 0; }
 	if(std::getenv("AVOID_TACTICS_TEST")) { TacticsLab(); return 0; }
 	if(std::getenv("AVOID_LEGION_TEST")) { LegionLab(); return 0; }
 	if(std::getenv("AVOID_RESCUE_TEST"))
@@ -1669,8 +1671,8 @@ int AvoidBench()
 			std::sort(times->begin(), times->end());
 			double total = 0;
 			for(auto v : *times) total += v;
-			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
-				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100]);
+			std::printf("PERF %d %s n=%zu mean_us=%.2f p95=%.2f p99=%.2f max=%.2f\n", variant, times == &idle ? "safe" : "cases", times->size(),
+				total/times->size(), (*times)[(times->size()*95-1)/100], (*times)[(times->size()*99-1)/100],times->back());
 		}
 		if(variant == 2) Require(saves == 54 && threats == 54 && !lostWins && !regressions && !falseActions, "54/54 safety and zero regression gate");
 	}

@@ -25,6 +25,7 @@ assert len(defaults) >= 30
 (root / 'defaults.h').write_text(''.join(f'g_Config.m_{name} = {value};\n' for name, value in defaults))
 (root / 'bench.cpp').write_text((Path(__file__).parent / 'world.cpp').read_text())
 (root / 'legion.inc').write_text((Path(__file__).parent / 'legion.inc').read_text())
+(root / "validation.inc").write_text((Path(__file__).parent / "validation.inc").read_text())
 (root / "tactics.inc").write_text((Path(__file__).parent / "tactics.inc").read_text())
 with (root / 'CMakeLists.txt').open('a') as out:
     out.write('\ntarget_sources(game-client PRIVATE bench.cpp)\n')
