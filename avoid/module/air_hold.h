@@ -65,7 +65,7 @@ class CAirHold
 		in.m_TargetX=a.x;in.m_TargetY=a.y;
 	}
 	bool Trial(CGameWorld &world,int id,CNetObj_PlayerInput in,const avoid::Candidate &plan,
-		int horizon,Clock::time_point deadline,float &score)
+		int horizon,Clock::time_point deadline,float &score,float bound)
 	{
 		if(Clock::now()>=deadline)return false;
 		m_Sim.CopyWorldAvoid(&world);
@@ -108,7 +108,7 @@ class CAirHold
 			const float xerr=std::abs(k->m_Pos.x-desiredX);
 			const float vxerr=std::abs(k->m_Vel.x-(travel?m_ManualDir*speed:0.f));
 			const float tol=(float)g_Config.m_ClAvoidAirHoldTolerance;
-			total+=std::max(0.f,yerr-tol)*0.9f+xerr*0.35f+
+			total+=std::max(0.f,yerr-tol)*(travel?0.9f:2.f)+xerr*0.35f+
 				std::abs(k->m_Vel.y)*0.4f+vxerr*0.2f;
 			if(!travel)
 			{
@@ -119,6 +119,10 @@ class CAirHold
 			}
 			if(t==horizon-1)
 				total+=yerr*3.f+xerr*1.1f+std::abs(k->m_Vel.y)*2.f+vxerr;
+			// Every remaining contribution is non-negative. Only prune
+			// candidates which cannot beat a completed 14-tick trajectory.
+			if(total+hookEdges*2.f>=bound){score=1e20f;return true;}
+			if(!travel && t<7)total+=std::abs(k->m_Pos.y+k->m_Vel.y*2.f-m_Goal.y)*3.f;
 			if(travel && m_ClimbDir && k->m_Pos.y>m_Goal.y+tol)
 				total+=std::max(0.f,k->m_Vel.y)*1.5f;
 		}
@@ -215,7 +219,7 @@ public:
 		auto evaluate=[&](avoid::Candidate plan)
 		{
 			float score;
-			if(!Trial(world,id,in,plan,horizon,deadline,score))return false;
+			if(!Trial(world,id,in,plan,horizon,deadline,score,best))return false;
 			if(score<best){best=score;m_Action=avoid::At(plan,0);m_Valid=true;}
 			return true;
 		};
@@ -227,20 +231,66 @@ public:
 		const int brake=k->m_Vel.x>0.5f?-1:k->m_Vel.x<-0.5f?1:0;
 		if(steer)evaluate({{0,0,0,in.m_TargetX,in.m_TargetY}});
 		if(brake && brake!=steer)evaluate({{brake,0,0,in.m_TargetX,in.m_TargetY}});
+		// Compare a launch now and a deferred one on the same horizon.
+		// During a coast the next move can still brake a fall.
+		if(!manualDir && n && (k->m_HookState==HOOK_IDLE || g_Config.m_ClAvoidAirHoldRehook))
+		{
+			const int up=wall && n>1?1:0;
+			const auto aim=normalize(anchors[up])*400.f;
+			const float flight=std::max(1.f,float(k->m_Tuning.m_HookFireSpeed));
+			const int arrive=std::max(1,int(std::ceil((length(anchors[up])-42.f)/flight)));
+			for(int wait:{1,4})
+			for(int drag:{0,1,2})
+			{
+				avoid::Candidate delayed{base};
+				delayed.turn=1;
+				delayed.refire=wait;
+				delayed.aimX=(int)aim.x;
+				delayed.aimY=(int)aim.y;
+				delayed.detach=wait+arrive+drag;
+				if(!evaluate(delayed))break;
+			}
+		}
 		if(k->m_HookState==HOOK_FLYING)
-			evaluate({{steer,0,1,in.m_TargetX,in.m_TargetY}});
+		{
+			avoid::Candidate flight{{steer,0,1,in.m_TargetX,in.m_TargetY}};
+			evaluate(flight);
+			if(!manualDir)for(int drop:{1,2,3,4}){flight.drop=drop;flight.turn=1;evaluate(flight);}
+		}
 		if(m_ClimbDir)
 		{
 			avoid::Candidate jump{{steer,1,0,in.m_TargetX,in.m_TargetY}};
 			jump.release=1;
 			evaluate(jump);
 		}
+		// Only skip refinements after a complete rollout has bounded
+		// the tracking cost. Search every angle on drift or obstruction.
+		auto stable=[&]{
+			return !manualDir && m_Valid && best<230.f &&
+				std::abs(error)<14.f && std::abs(pos.y-m_Goal.y)<14.f &&
+				std::abs(k->m_Vel.x)<4.f && std::abs(k->m_Vel.y)<5.f;
+		};
 		for(int i=0;i<n && Clock::now()<deadline;++i)
 		{
+			if(i>=1 && stable())break;
 			if((wall && i>0) || k->m_HookState==HOOK_FLYING)break;
 			const auto aim=normalize(anchors[i])*400.f;
 			avoid::Candidate hold{{steer,0,1,(int)aim.x,(int)aim.y}};
+			if(!manualDir && (wall || i<3))
+			{
+				// Start the pulse at contact, including the hook launch offset.
+				const float flight=std::max(1.f,float(k->m_Tuning.m_HookFireSpeed));
+				const int arrive=wall?1:std::max(1,int(std::ceil((length(anchors[i])-42.f)/flight)));
+				for(int drag=0;drag<3;++drag)
+				{
+					auto pulse=hold;
+					pulse.drop=arrive+drag;
+					pulse.turn=1;
+					if(!evaluate(pulse))break;
+				}
+			}
 			if(!evaluate(hold))break;
+			if(stable())break;
 			if(!manualDir && (wall || i<3))
 			{
 				for(int duration:{1,3,5})
@@ -252,7 +302,7 @@ public:
 				}
 			}
 		}
-		for(int i=0;i<n && Clock::now()<deadline;++i)
+		for(int i=0;i<n && !stable() && Clock::now()<deadline;++i)
 		{
 			const auto aim=normalize(anchors[i])*400.f;
 			if(g_Config.m_ClAvoidAirHoldRehook && k->m_HookState!=HOOK_IDLE && (!wall || i>0))
