@@ -184,7 +184,7 @@ class CDummyAI
 	int m_PullTick=-1,m_Puller=-1;
 	struct Pressure
 	{
-		int count=0,pulls=0,caster=-1,melee=-1;
+		int count=0,pulls=0,caster=-1,melee=-1,flank=-1;
 		float drag=0.f;
 		bool imminent=false,reset=false;
 	};
@@ -222,6 +222,18 @@ class CDummyAI
 				if(rescue && !field.imminent && Vulnerability(world,self,*p).ticks)field.imminent=true;
 				if(std::abs(force)>strongest){strongest=std::abs(force);field.caster=i;}
 			}
+			// A jump to dodge a hammer gives up ground friction. Check
+			// whether an idle hook across the strip could exploit it.
+			if(!rescue && d<reach && std::abs(delta.x)>88.f && k->m_HookState==HOOK_IDLE &&
+				t.m_PlayerHooking && !k->m_HookHitDisabled && g_Config.m_ClAvoidDummyCombatPredict)
+			{
+				for(float x=24.f;x<std::min(152.f,std::abs(delta.x));x+=24.f)
+					if(TileRisk(*world.Collision(),self.GetPos()+vec2(delta.x>0?x:-x,0)))
+					{
+						field.flank=i;
+						break;
+					}
+			}
 			const float contact=distance(p->GetPos()+k->m_Vel*2.f,self.GetPos()+self.Core()->m_Vel*2.f);
 			if(p->AvoidHammerReady() && !p->HammerHitDisabled() && std::min(contact,d)<88.f &&
 				std::min(contact,d)<closest)
@@ -230,7 +242,8 @@ class CDummyAI
 				field.melee=i;
 			}
 			const float r=d-(attached?500.f:incoming?400.f:0.f)-(p->GetActiveWeapon()==WEAPON_HAMMER?40.f:0.f);
-			if(r<rank){rank=r;best=i;}
+			// Tracking a distant caster must not start a close-range duel.
+			if((d<=360.f || attached || incoming) && r<rank){rank=r;best=i;}
 		}
 		if(field.caster>=0)
 		{
@@ -247,6 +260,16 @@ class CDummyAI
 				field.reset=true;
 				field.caster=m_Puller;
 				field.drag=p->GetPos().x-self.GetPos().x;
+			}
+		}
+		if(field.caster<0 && field.flank>=0 && field.melee>=0 && field.melee!=field.flank)
+		{
+			const float dx=world.GetCharacterById(field.flank)->GetPos().x-self.GetPos().x;
+			if(dx*(world.GetCharacterById(field.melee)->GetPos().x-self.GetPos().x)<0.f)
+			{
+				field.reset=true;
+				field.caster=field.flank;
+				field.drag=dx;
 			}
 		}
 		return best;
@@ -1201,8 +1224,16 @@ class CDummyAI
 			}
 		}
 		if(!gap || edge>stop+36.f)return false;
-		const bool reachable=t.m_PlayerHooking && !self.Core()->m_HookHitDisabled &&
-			length(delta)<t.m_HookLength-12.f && !map.IntersectLineTeleHook(pos,target.GetPos(),nullptr,nullptr);
+		// Try a throw from the last braking position before committing
+		// to a crossing. Combat can still close this gap on solid ground.
+		const auto launch=pos+vec2(side*std::max(0.f,edge-stop),0);
+		const float flight=std::min(8.f,distance(launch,target.GetPos())/std::max(1.f,float(t.m_HookFireSpeed)));
+		const auto intercept=target.GetPos()+target.Core()->m_Vel*flight;
+		// DDNet checks the clipped final hook segment against the tee's
+		// radius. Leave half that radius for lateral motion and rounding.
+		const bool reachable=t.m_PlayerHooking && !self.Core()->m_HookHitDisabled && t.m_HookLength>0.f &&
+			self.CanCollide(target.GetCid()) && distance(launch,intercept)<t.m_HookLength+target.GetProximityRadius()*0.5f &&
+			!map.IntersectLineTeleHook(launch,intercept,nullptr,nullptr);
 		if(reachable || self.Core()->HookedPlayer()==target.GetCid())return false;
 		if(bank && speed>1.f)
 		{
