@@ -48,6 +48,14 @@ class CAvoid
 		Clock::time_point deadline{};
 		int runs = 0, limit = 0, previews = 0, tails = 0;
 		std::array<Neighborhood,16> nearby{};
+		struct Probe
+		{
+			vec2 pos{},vel{};
+			int margin=-1,risk=0;
+			bool momentum=false;
+			float accel=0.f;
+		};
+		std::array<Probe,32> probes{};
 	};
 	CGameWorld m_Sim;
 	Path m_Base{}, m_Selected{}, m_Work{}, m_Worst{};
@@ -146,6 +154,13 @@ class CAvoid
 		const vec2 p = k->m_Pos;
 		const int cx = (int)(p.x / 32), cy = (int)(p.y / 32);
 		const int radius = std::clamp(1 + margin / 32, 1, 4);
+		// Exact per-decision memoization. Only static geometry contributes
+		// to Risk. Switches, contacts and actual physics still run every tick.
+		const unsigned hash=unsigned(int(p.x))+13u*unsigned(int(p.y))+7u*unsigned(int(k->m_Vel.x*8));
+		auto &probe=ctx.probes[hash%ctx.probes.size()];
+		if(probe.margin==margin && probe.momentum==momentum && probe.pos==p && probe.vel==k->m_Vel &&
+			probe.accel==float(k->m_Tuning.m_AirControlAccel))
+			return probe.risk;
 		const unsigned key=unsigned(cx)+5u*unsigned(cy)+7u*unsigned(radius);
 		auto &area=ctx.nearby[key%ctx.nearby.size()];
 		if(area.radius!=radius || area.x!=cx || area.y!=cy)
@@ -180,6 +195,7 @@ class CAvoid
 			const float stop = momentum ? closing*closing/(2*accel) : 0;
 			risk = std::max(risk, (int)std::clamp(3*(margin-gap) + std::max(0.f, closing*3 + stop - gap), 0.f, 500.f));
 		}
+		probe={p,k->m_Vel,margin,risk,momentum,float(k->m_Tuning.m_AirControlAccel)};
 		return risk;
 	}
 	static void Anchors(CCharacter &c, avoid::Options &o, Clock::time_point deadline, unsigned cause)
@@ -573,7 +589,7 @@ public:
 			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !lateral(m_EdgePushDir,12.f))
 			m_EdgePushDir = 0;
 		Context ctx{id};
-		ctx.impact = next && distance(m_Expected, k->m_Vel) >
+		ctx.impact = next && m_ExpectedValid && !corrected && distance(m_Expected, k->m_Vel) >
 			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
 		float pullX = 0;
 		bool leftPull = false, rightPull = false;
