@@ -31,7 +31,7 @@ class CAvoid
 		std::array<vec2, 51> points{};
 		std::array<bool, 51> gap{};
 		int n = 0;
-		vec2 tip{}, firstVelocity{};
+		vec2 tip{}, firstVelocity{}, firstPosition{};
 		bool hook = false;
 	};
 	// Static game/front tiles only. One cache per Override, shared by
@@ -416,7 +416,7 @@ class CAvoid
 				return terminal;
 			}
 			k = p->Core();
-			if(!t) m_Work.firstVelocity = k->m_Vel;
+			if(!t){m_Work.firstVelocity=k->m_Vel;m_Work.firstPosition=k->m_Pos;}
 			uncertain |= m_Sim.m_AvoidTeleport || k->m_NewHook;
 			if(t < horizon)
 			{
@@ -534,10 +534,121 @@ class CAvoid
 	}
 
 public:
+	// Estimate external impulses only from consecutive snapshots that agree
+	// with a one-tick replay of the actual outgoing command.
+	struct Impulses
+	{
+		int id=-1,tick=-1,last=-1,period=0;
+		vec2 pos{},vel{},force{};
+		bool Observe(CCharacter &self,int now)
+		{
+			if(!g_Config.m_ClAvoidAntiPush || id!=self.GetCid() || tick+1!=now ||
+				distance(pos,self.GetPos())>2.f)
+			{
+				*this={};
+				return false;
+			}
+			const vec2 delta=self.Core()->m_Vel-vel;
+			if(length(delta)>2.f)
+			{
+				const int dt=now-last;
+				period=last>=0 && dt<=12 && dot(delta,force)>0.8f*length(delta)*length(force)?dt:0;
+				last=now;
+				force=delta;
+			}
+			if(period && now-last>=period)period=0;
+			return period>0;
+		}
+	};
+	static bool Brace(Impulses &history,CGameWorld &source,CGameWorld &sim,CCharacter &self,
+		CNetObj_PlayerInput &out,bool allowAim,Clock::time_point end,const Path *nominal=nullptr)
+	{
+		const int tick=source.GameTick(),id=self.GetCid();
+		const auto original=out;
+		const bool repeat=history.Observe(self,tick);
+		history.id=-1;
+		if(!g_Config.m_ClAvoidAntiPush || !g_Config.m_ClAvoidAutoMove || !g_Config.m_ClAvoidAutoBrake)return false;
+		// An upward launch may leave too little time to fire a ground
+		// anchor once the next pulse arrives. Check the actual arc first.
+		const bool launch=history.last>=0 && tick-history.last<8 && history.force.y<-3.f &&
+			self.Core()->m_Vel.y<-2.f && g_Config.m_ClAvoidAntiCeiling;
+		if(!repeat && !launch && nominal && nominal->n>1 && !nominal->gap[1])
+		{
+			history.pos=nominal->firstPosition;history.vel=nominal->firstVelocity;
+			history.tick=tick;history.id=id;
+			return false;
+		}
+		const int n=repeat?std::clamp(history.period*2+3,10,24):launch?20:1;
+		vec2 pos{},vel{};
+		auto run=[&](CNetObj_PlayerInput in,bool impulse,bool hook){
+			if(Clock::now()>=end)return -1;
+			sim.CopyWorldAvoid(&source);
+			sim.m_AvoidTargetId=sim.m_LocalClientId=id;
+			auto &cfg=sim.m_WorldConfig;
+			cfg.m_PredictEvents=false;
+			cfg.m_PredictTiles=cfg.m_PredictDDRace=true;
+			cfg.m_PredictFreeze=1;
+			for(int t=0;t<n;++t)
+			{
+				auto *actor=sim.GetCharacterById(id);
+				if(!actor || Clock::now()>=end)return -1;
+				if(t && impulse && (repeat ? (tick+t-history.last)%history.period==0 :
+					t==std::max(1,4-(tick-history.last))))actor->AddVelocity(history.force);
+				if(t && hook)in.m_Hook=1;
+				actor->OnDirectInput(&in);
+				++sim.m_GameTick;
+				actor->OnPredictedInput(&in);
+				sim.Tick();
+				actor=sim.GetCharacterById(id);
+				if(!actor || sim.m_AvoidTeleport || sim.m_AvoidAmbiguous ||
+					(hook && actor->Core()->HookedPlayer()>=0))return -1;
+				if(!t){pos=actor->GetPos();vel=actor->Core()->m_Vel;}
+				if(const auto danger=Hazard(*actor);danger && Enabled(danger|Push))return t;
+			}
+			return n;
+		};
+		const int base=run(original,repeat || launch,false);
+		if(base<0)return false;
+		history.pos=pos;history.vel=vel;history.tick=tick;history.id=id;
+		if(base==n)return false;
+		const int away=history.force.x>0?-1:1;
+		bool changed=false;
+		int best=base;
+		auto check=[&](CNetObj_PlayerInput in,bool hook){
+			const int safe=run(in,true,hook);
+			if(safe<=best || run(in,false,hook)!=n)return;
+			history.pos=pos;history.vel=vel;
+			out=in;best=safe;changed=true;
+		};
+		auto brake=original;
+		brake.m_Direction=away;
+		if(!launch)check(brake,false);
+		if(best<n && allowAim && self.Core()->HookedPlayer()<0 && g_Config.m_ClAvoidAutoHook &&
+			g_Config.m_ClAvoidSmartHook && g_Config.m_ClAvoidAutoAim && g_Config.m_ClAvoidSmartHookRelease)
+		{
+			for(int y:{1200,240,75,-200})
+			{
+				if(Clock::now()>=end || best==n)break;
+				auto anchor=brake;
+				anchor.m_TargetX=away*300;anchor.m_TargetY=y;
+				const auto *k=self.Core();
+				anchor.m_Hook=k->m_HookState==HOOK_IDLE || (k->m_HookState==HOOK_GRABBED &&
+					k->m_HookPos.y>k->m_Pos.y && history.force.y<0.f);
+				check(anchor,true);
+			}
+		}
+		if(launch && best<n)check(brake,false);
+		return changed;
+	}
+
+private:
+	Impulses m_Impulses;
+public:
 	const char *Status() const { return m_Status; }
 	const char *Performance() const { return m_Perf; }
 	void Reset()
 	{
+		m_Impulses={};
 		if(m_LastId < 0 && !m_Drawing) return;
 		m_Holding = m_HavePlan = m_Drawing = false;
 		m_ReturnUntil = -1;
@@ -584,7 +695,13 @@ public:
 				((tile & Deep) && g_Config.m_ClAvoidAntiDeepFreeze) ||
 				((tile & Live) && g_Config.m_ClAvoidAntiLiveFreeze);
 		};
-		if(corrected) m_HavePlan = false;
+		if(corrected)
+		{
+			m_HavePlan=false;
+			m_Holding=false;
+			m_ReturnUntil=m_ImpactUntil=-1;
+			m_PullTicks=0;
+		}
 		if(!g_Config.m_ClAvoidAntiPush || manual.dir != m_EdgePushDir || corrected ||
 			(!next && (id != m_LastId || source.GameTick() != m_LastTick)) || !lateral(m_EdgePushDir,12.f))
 			m_EdgePushDir = 0;
@@ -730,7 +847,7 @@ public:
 		// Releasing a rescue hook can look safe just because climbing reduces
 		// the next adaptive horizon. Verify free flight for a longer interval
 		// before relinquishing it. A safe baseline still returns immediately.
-		const bool releasing = next && m_HavePlan && m_Plan.action.hook && !manual.hook &&
+		const bool releasing = next && !corrected && (m_Manual.hook || (m_HavePlan && m_Plan.action.hook)) && !manual.hook &&
 			g_Config.m_ClAvoidSmartHookRelease && g_Config.m_ClAvoidAutoHook &&
 			k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0;
 		const int releaseGuard = releasing && g_Config.m_ClAvoidAutoPrediction ? 8 : 0;
@@ -841,7 +958,7 @@ public:
 			int deviation = 0;
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
-			vec2 expected = k->m_Vel;
+			vec2 expected = k->m_Vel, expectedPos=k->m_Pos;
 			Equivalent same;
 			Result hit{};
 			Path hitPath;
@@ -909,7 +1026,7 @@ public:
 				passed += v.safe == horizon && !v.reasons;
 				total += v.safe;
 				// m_Base is committed only after all scenarios complete.
-				if(!i && m_Work.n > 1) expected = m_Work.firstVelocity;
+				if(!i && m_Work.n > 1){expected=m_Work.firstVelocity;expectedPos=m_Work.firstPosition;}
 				if(i == 0 || v.safe < worst.safe || (v.safe == worst.safe && v.risk > worst.risk))
 				{
 					worst = v;
@@ -927,6 +1044,7 @@ public:
 			worst.passed = passed;
 			worst.totalTicks = total;
 			m_Worst.firstVelocity = expected;
+			m_Worst.firstPosition = expectedPos;
 			if(!index)
 			{
 				m_Base = m_Worst;
@@ -1215,7 +1333,7 @@ public:
 			m_EdgePushDir = manual.dir;
 		}
 		else m_EdgePushDir = 0;
-		const bool applied = m_HavePlan && !avoid::Same(chosen, manual);
+		bool applied = m_HavePlan && !avoid::Same(chosen, manual);
 		if(d.pushCounter && !manual.dir && observedPush && d.choice.turn>=2)
 			m_ImpulseDir = chosen.dir;
 		m_SteeringOnly = applied && d.pushCounter;
@@ -1224,9 +1342,16 @@ public:
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
 		m_ExpectedValid = path.n > 1 && !path.gap[1];
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
-		if(m_ExpectedValid) m_ExpectedPos = path.points[1];
+		if(m_ExpectedValid) m_ExpectedPos = path.firstPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		if(bot) return applied;
+		if(!ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
+			Brace(m_Impulses,source,m_Sim,*local,input,o.aim && !manual.hook,ctx.deadline,&path))
+		{
+			m_Expected=m_Impulses.vel;m_ExpectedPos=m_Impulses.pos;
+			m_HavePlan=m_Verified=m_SteeringOnly=m_Drawing=false;
+			applied=true;
+		}
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);

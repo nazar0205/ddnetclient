@@ -193,6 +193,12 @@ public:
 		w.InsertEntity(p);
 		return p;
 	}
+	bool Mismatch(CAvoid &a,CCharacter &p,int &checked)
+	{
+		if(!a.m_ExpectedValid)return false;
+		++checked;
+		return distance(a.m_ExpectedPos,p.Core()->m_Pos)>0.01f || distance(a.m_Expected,p.Core()->m_Vel)>0.01f;
+	}
 	explicit AvoidFixture(int which)
 	{
 		map.m_Width = W; map.m_Height = H;
@@ -1408,12 +1414,14 @@ static void RescuePaths()
 #include "tactics.inc"
 #include "validation.inc"
 #include "awareness.inc"
+#include "stability.inc"
 
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
 	g_Config.m_SvFreezeDelay = 3;
 	g_Config.m_SvTeam = 0;
+	if(std::getenv("STABILITY")) { StabilityLab(); return 0; }
 	if(std::getenv("AVOID_AWARE_TEST")) { AwarenessLab(); return 0; }
 	if(std::getenv("AVOID_VALIDATION_TEST")) { ValidationLab(); return 0; }
 	if(std::getenv("AVOID_TACTICS_TEST")) { TacticsLab(); return 0; }

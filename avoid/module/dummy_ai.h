@@ -1168,6 +1168,95 @@ class CDummyAI
 		m_CombatTick=tick;m_CombatPower=-1;
 		return true;
 	}
+	// RiskSoon is ballistic. A terrain hook changes both components of
+	// velocity, and re-firing requires a released input in between.
+	CAvoid::Impulses m_Shocks;
+	struct AirPlan
+	{
+		int tick=-1,id=-1;
+		std::array<vec2,32> pos{},velocity{};
+		std::array<int,32> hook{};
+		std::array<CNetObj_PlayerInput,32> input{};
+	} m_Air;
+	bool Flight(CGameWorld &world,CCharacter &self,CNetObj_PlayerInput &out,Clock::time_point end)
+	{
+		const auto original=out;
+		const int id=self.GetCid();
+		const auto k=self.Core();
+		const int along=k->m_Vel.x<0?-1:1;
+		const bool attached=k->m_HookState==HOOK_GRABBED;
+		const int age=world.GameTick()-m_Air.tick;
+		if(m_Air.id==id && age>0 && age<32 && distance(m_Air.pos[age],self.GetPos())<1.5f &&
+			distance(m_Air.velocity[age],k->m_Vel)<0.5f && m_Air.hook[age]==k->m_HookState)
+		{
+			const auto &in=m_Air.input[age];
+			out.m_Direction=in.m_Direction;out.m_Jump=in.m_Jump;out.m_Hook=in.m_Hook;
+			out.m_TargetX=in.m_TargetX;out.m_TargetY=in.m_TargetY;
+			return true;
+		}
+		m_Air.id=-1;
+		const int horizon=(k->m_Jumped&2)?32:24;
+		int best=-1;
+		auto replay=[&](CNetObj_PlayerInput in,int drop,int recast){
+			if(Clock::now()>=end)return false;
+			m_Sim.CopyWorldAvoid(&world);
+			m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=id;
+			auto &cfg=m_Sim.m_WorldConfig;
+			cfg.m_PredictEvents=false;
+			cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
+			cfg.m_PredictFreeze=1;
+			const auto first=in;
+			for(int t=0;t<horizon;++t)
+			{
+				auto *actor=m_Sim.GetCharacterById(id);
+				if(!actor || Clock::now()>=end)return false;
+				if(t==drop)in.m_Hook=0;
+				if(t==recast)in.m_Hook=1;
+				if(t)in.m_Jump=0;
+				m_Air.pos[t]=actor->GetPos();m_Air.input[t]=in;
+				m_Air.velocity[t]=actor->Core()->m_Vel;m_Air.hook[t]=actor->Core()->m_HookState;
+				actor->OnDirectInput(&in);
+				++m_Sim.m_GameTick;
+				actor->OnPredictedInput(&in);
+				m_Sim.Tick();
+				actor=m_Sim.GetCharacterById(id);
+				if(!actor || m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport ||
+					actor->Core()->HookedPlayer()>=0)return false;
+				if(Frozen(*actor) || actor->GameLayerClipped(actor->GetPos()))
+				{
+					if(t>best){best=t;out=first;}
+					return false;
+				}
+			}
+			if(best>=0 && horizon==32){m_Air.id=id;m_Air.tick=world.GameTick();}
+			best=horizon;out=first;
+			return true;
+		};
+		if(replay(original,-1,-1) || best<0)return false;
+		const int initial=best;
+		for(int dir:{along,-along,0})
+		{
+			if(Clock::now()>=end)break;
+			auto in=original;
+			in.m_Jump=0;
+			in.m_Direction=dir;
+			in.m_Hook=attached;
+			if(replay(in,-1,-1))break;
+			in.m_Hook=0;
+			if(replay(in,-1,-1))break;
+			if(attached && dir==along)
+			{
+				in.m_Hook=1;
+				if(replay(in,3,-1) || replay(in,6,-1) || replay(in,10,-1))break;
+			}
+			in.m_TargetX=dir*120;in.m_TargetY=k->m_Vel.y<0?300:-300;
+			in.m_Hook=k->m_HookState==HOOK_IDLE;
+			if(replay(in,-1,1))break;
+			in.m_TargetX=dir*315;
+			if(dir && replay(in,-1,1))break;
+		}
+		return best>initial;
+	}
 	struct Crossing
 	{
 		int tick=-1,id=-1,side=0,second=0;
@@ -2689,7 +2778,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -2748,7 +2837,7 @@ public:
 		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
 			m_Status="Waiting";
 			return neutral;
 		}
@@ -2757,7 +2846,7 @@ public:
 			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
 			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
-			m_CommandTick=m_RecoveryUntil=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
+			m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
 		if(m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20)
@@ -2874,10 +2963,27 @@ public:
 		if(flank && !rescue && !controlled)m_HardPull=tick;
 		const bool recovering=m_HardPull>=0 && tick-m_HardPull<12;
 		const bool guard=(flank && (!controlled || recovering || field.count>2)) || (protect && rescue && defend);
-		if(defend || guard)
+		const auto *core=self->Core();
+		bool lowRoof=false;
+		if(protect && !guard && !pressured && !rescue && !self->IsGrounded() &&
+			core->HookedPlayer()<0 && core->m_Vel.y<6.f && (core->m_HookState==HOOK_GRABBED || core->m_Vel.y<-4.f))
+		{
+			for(int up=16;up<=160;up+=24)
+			{
+				const vec2 at=self->GetPos()-vec2(0,up);
+				if(world.Collision()->CheckPoint(at))break;
+				if(TileRisk(*world.Collision(),at)){lowRoof=true;break;}
+			}
+		}
+		const bool flight=lowRoof || (protect && !guard && !self->IsGrounded() && core->HookedPlayer()<0 &&
+			(core->m_Jumped&2) && !pressured && !rescue && (core->m_Vel.y>=0 || m_Air.id==selfId) &&
+			(defend || RiskSoon(world,*self,24) || m_Air.id==selfId));
+		const bool impulse=protect && g_Config.m_ClAvoidAntiPush && m_Shocks.id==selfId &&
+			m_Shocks.tick+1==tick && (m_Shocks.period || m_Shocks.vel.y-core->m_Vel.y>3.f);
+		if(defend || guard || flight || impulse)
 		{
 			const auto now=Clock::now();
-			if(now<end)m_End=now+(end-now)*(guard && !rescue?4:7)/10;
+			if(now<end)m_End=now+(end-now)*(guard && !rescue?4:flight?3:impulse?5:7)/10;
 		}
 		ObserveControl(*self,tick);
 		const int priorFireTick=m_LastFireTick;
@@ -2891,6 +2997,18 @@ public:
 				m_Crossing={};
 				m_CombatTick=-1;
 				m_Status="DEFEND: flank";
+			}
+			if(!flight || command.m_Fire!=previous.m_Fire)m_Air.id=-1;
+			if(flight && command.m_Fire==previous.m_Fire && Flight(world,*self,command,end))
+			{
+				m_Intercept={};m_Crossing={};m_CombatTick=-1;
+				m_Status="DEFEND: flight";
+			}
+			if(protect && !guard && !field.pulls && field.melee<0 && command.m_Fire==previous.m_Fire &&
+				CAvoid::Brace(m_Shocks,world,m_Sim,*self,command,!rescue && !(command.m_Fire&1),end))
+			{
+				m_Air.id=-1;m_Intercept={};m_Crossing={};m_CombatTick=-1;
+				m_Status="DEFEND: impulse";
 			}
 			if(command.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
 			m_Command=command;
@@ -2950,13 +3068,13 @@ public:
 		}
 		else m_Intercept={};
 		auto out=CombatStep(world,*self,target,ownerId,previous,frame,task,rescue&&!verify,threat);
-		if(defend && !guard && Clock::now()<end)
+		if(defend && !guard && (!flight || lowRoof) && Clock::now()<end)
 		{
 			// Share the actual Avoid engine but never its manual player's
 			// history or budget. A changed aim cannot redirect a swing.
 			auto safe=out;
 			const bool firing=out.m_Fire!=previous.m_Fire;
-			if(m_Defense.Override(world,selfId,safe,0,frame,firing,nullptr,end))
+			if(m_Defense.Override(world,selfId,safe,0,frame,firing,nullptr,(impulse || lowRoof)?Clock::now()+(end-Clock::now())/2:end))
 			{
 				Action step{safe.m_Direction,safe.m_Jump,safe.m_Hook,false,vec2(safe.m_TargetX,safe.m_TargetY)};
 				if((!firing || (safe.m_TargetX==out.m_TargetX && safe.m_TargetY==out.m_TargetY)) &&

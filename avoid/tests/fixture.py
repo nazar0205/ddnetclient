@@ -27,6 +27,7 @@ assert len(defaults) >= 30
 (root / 'legion.inc').write_text((Path(__file__).parent / 'legion.inc').read_text())
 (root / "validation.inc").write_text((Path(__file__).parent / "validation.inc").read_text())
 (root / "awareness.inc").write_text((Path(__file__).parent / "awareness.inc").read_text())
+(root / "stability.inc").write_text((Path(__file__).parent / "stability.inc").read_text())
 (root / "tactics.inc").write_text((Path(__file__).parent / "tactics.inc").read_text())
 with (root / 'CMakeLists.txt').open('a') as out:
     out.write('\ntarget_sources(game-client PRIVATE bench.cpp)\n')
