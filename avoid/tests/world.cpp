@@ -507,6 +507,102 @@ static void CheckAntiPush()
 	}
 #include "defaults.h"
 }
+static void CheckJumpHook()
+{
+#include "defaults.h"
+	g_Config.m_ClAvoid=1;
+	int hazards=0, safe=0, forced=0;
+	for(int dx : {-1,0,1})
+	for(int dy : {-1,0,1})
+	{
+		if(!dx && !dy) continue;
+		for(int layout=0;layout<8;++layout)
+		for(int held : {0,1})
+		{
+			AvoidFixture f(16);
+			f.Row(7,TILE_SOLID);
+			const int side=dx ? dx : held ? 1 : -1;
+			if(layout==1) f.Row(14,TILE_FREEZE);
+			if(layout==2) f.Row(15,TILE_FREEZE);
+			if(layout==3)
+			{
+				f.Row(16,TILE_FREEZE);
+				f.Column(10+side,TILE_FREEZE);
+			}
+			if(layout==4)
+			{
+				f.Column(9,TILE_SOLID);
+				f.Column(11,TILE_SOLID);
+				f.Row(14,TILE_FREEZE);
+			}
+			if(layout>=5)
+				for(int x=1;x<AvoidFixture::W-1;++x)
+					f.front[14*AvoidFixture::W+x].m_Index=TILE_FREEZE;
+			auto *p=f.w.GetCharacterById(0);
+			if(layout==6)
+			{
+				auto core=p->GetCore();
+				core.m_HookState=HOOK_GRABBED;
+				core.m_HookPos=vec2(336+side*64,256);
+				p->SetCore(core);
+			}
+			CAvoid planner;
+			bool unavoidable=false;
+			for(int t=0;t<36;++t)
+			{
+				auto input=f.manual;
+				input.m_TargetX=dx*300;
+				input.m_TargetY=dy*300;
+				input.m_Direction=layout==3 ? side : 0;
+				input.m_Jump=held || !t;
+				input.m_Hook=1;
+				if(((layout==5 || layout==7) && t==1) || (layout==5 && t==7))
+					p->AddVelocity(vec2(side*3,-4));
+				if(layout==5 && t==1 && !p->IsGrounded() && (p->Core()->m_Jumped&1))
+				{
+					// The first impulse was not observable at takeoff. Bound
+					// the best possible braking in this empty, full-width shaft:
+					// even grant a fresh jump every tick after releasing, a
+					// vertical floor hook and favorable position rounding.
+					const auto &tune=p->Core()->m_Tuning;
+					float y=p->GetPos().y, vy=p->Core()->m_Vel.y;
+					for(int step=1;step<=12 && vy<0.f;++step)
+					{
+						if(step==7) vy-=4.f;
+						vy+=tune.m_Gravity;
+						if(step>1) vy=std::max(vy,-(float)tune.m_AirJumpImpulse);
+						vy+=0.3f*tune.m_HookDragAccel+0.01f;
+						y+=std::ceil(vy);
+						if(y<15*32-1) unavoidable=true;
+					}
+				}
+				const bool changed=planner.Override(f.w,0,input);
+				if(!layout)
+				{
+					Require(!changed && input.m_Jump==(held || !t) && input.m_Hook &&
+						input.m_TargetX==dx*300 && input.m_TargetY==dy*300 && !input.m_Direction,
+						"safe jump and hook changed");
+					++safe;
+				}
+				p->OnDirectInput(&input);
+				++f.w.m_GameTick;
+				p->OnPredictedInput(&input);
+				f.w.Tick();
+				if(f.Lost() && unavoidable && t>=7)
+				{
+					++forced;
+					break;
+				}
+				if(f.Lost())
+					std::fprintf(stderr,"jump-hook aim=%d,%d layout=%d held=%d tick=%d %s\n",dx,dy,layout,held,t,planner.Status());
+				Require(!f.Lost(),"jump and hook trajectory");
+			}
+			if(layout && !f.Lost()) ++hazards;
+		}
+	}
+	std::printf("PASS jump-hook survived=%d forced-after-push=%d unchanged=%d\n",hazards,forced,safe);
+#include "defaults.h"
+}
 static void CheckControls()
 {
 #include "defaults.h"
@@ -1436,6 +1532,7 @@ int AvoidBench()
 	}
 	CheckSwitchFreezeHorizon();
 	CheckAntiPush();
+	CheckJumpHook();
 	CheckControls();
 	CheckHammer();
 	CheckHookAim();

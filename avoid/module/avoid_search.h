@@ -110,6 +110,7 @@ struct Options
 	int anchorWeight = 0, directionWeight = 0, exitDir = 0;
 	bool combo = false, bounce = false;
 	int pushDir = 0;
+	bool jointLaunch = false, releaseBrake = false, airBrake = false;
 	bool ceilingBrake = false, hardBrake = false, urgentPush = false;
 	bool damp = false, repeat = false, steerOnly = false, pushEdge = false, pushLatched = false, pushStop = false;
 	bool microCounter = true, opposed = false;
@@ -172,6 +173,52 @@ inline CandidateList Generate(Action a, const Options &o)
 		if(!o.manualHookPriority || KeepsManualHook(p, a)) list.add(p, o.horizon);
 	};
 	add({a});
+	if(o.airBrake && o.jump)
+	{
+		// With excess upward speed, an air jump caps velocity. A held
+		// button must first be released for DDNet to accept a new edge.
+		Candidate brake{a};
+		brake.action.jump = !a.jump;
+		brake.release = a.jump ? 2 : 1;
+		add(brake);
+	}
+	// A delayed jump still launches one tick later. Try true cancellations
+	// before short previews consume the remaining simulation budget.
+	const bool corner = o.ceilingBrake || o.releaseBrake;
+	if(o.jointLaunch || (corner && a.hook && o.release && o.hook))
+	{
+		auto cancel = [&](int dir) {
+			Action b = a;
+			b.dir = dir;
+			if(o.jump && a.jump)
+			{
+				b.jump = 0;
+				if(o.release && o.hook)
+				{
+					b.hook = 0;
+					add({b});
+					b.hook = 1;
+				}
+				add({b});
+			}
+			if(o.release && o.hook)
+			{
+				b.jump = a.jump;
+				b.hook = 0;
+				add({b});
+			}
+		};
+		// At a corner, dropping lift while still walking into the wall
+		// is not a stop. Reserve a direct rollout for a neutral brake.
+		if(a.dir && corner && o.move && o.brake)
+			cancel(0);
+		cancel(a.dir);
+		if(o.move && o.brake)
+		{
+			if(a.dir && !corner) cancel(0);
+			if(o.brakeDir && o.brakeDir != a.dir) cancel(o.brakeDir);
+		}
+	}
 	if(o.reuse) add(o.prior);
 	// General ceiling protection, after steering-only pulses have
 	// failed. A delayed jump still hits a low ceiling.
@@ -659,6 +706,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	// Always try immediate responses before spending time on short previews.
 	const int direct = std::min(seed, 4);
 	for(int i = 1; i < direct && room(); ++i) run(i);
+	// A fully replayed cancellation that keeps the requested direction
+	// needs no beam refinement in the absence of external pressure.
+	if(o.jointLaunch && !o.combo && !o.strike && !o.dragging && r.index &&
+		r.best.safe == o.horizon && !r.best.reasons && !r.best.uncertain &&
+		r.best.future < 6000 && r.choice.action.dir == manual.dir)
+		return r;
 	if(room() && o.pilots && original > direct)
 	{
 		std::array<int, 192> rank{};

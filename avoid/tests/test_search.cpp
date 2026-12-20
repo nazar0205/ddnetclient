@@ -98,6 +98,26 @@ int main(){
   assert(!decision.pushCounter && At(decision.choice,0).jump);
   std::cout<<"PASS unified Anti-Push pulse, return, latch, safe input, manual actions and disabled steering\n";
  }
+ {
+  const Action launch{0,1,1,0,-300};
+  Options opts;
+  opts.jointLaunch=true;
+  opts.cap=4;
+  for(const int mask : {0,1,2}) {
+   auto selected=Search(launch,opts,[&](Candidate p,int,int horizon) {
+    for(int t=0;t<horizon;++t) {
+     const Action step=At(p,t);
+     if((step.jump | (step.hook<<1))!=mask) return Outcome{t,true,1};
+    }
+    return Outcome{horizon,true,0};
+   });
+   assert(selected.index && selected.best.safe==opts.horizon && selected.simulations<=opts.cap);
+  }
+  opts.manualHookPriority=true;
+  auto list=Generate(launch,opts);
+  for(int i=0;i<list.size;++i) assert(KeepsManualHook(list.data[i],launch));
+  std::cout<<"PASS joint launch cancellation, independent inputs and protected hook\n";
+ }
  const Action manual{1,0,0,100,0}; Options o{20,2,true,true,true,true};
  o.anchors[0]={0,0,1,0,-200};o.count=1;
  auto d=Search(manual,o,[](Candidate,int,int h){return Outcome{h,true,0};});assert(d.index==0&&d.simulations==1);std::cout<<"PASS safe manual input is untouched\n";

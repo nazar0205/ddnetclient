@@ -821,6 +821,10 @@ public:
 			o.counter = pullX > 0 ? -1 : 1;
 		o.lifting = manual.hook && (k->m_Vel.y < -0.5f ||
 			(k->m_HookState == HOOK_GRABBED && k->m_HookPos.y < k->m_Pos.y));
+		// Once the jump edge has fired, releasing the hook cannot undo
+		// the impulse. Include the ascent even when starting from rest.
+		o.jointLaunch = !bot && manual.jump && manual.hook && !(k->m_Jumped & 1) &&
+			(local->IsGrounded() || !(k->m_Jumped & 2));
 		const bool busy = frame > 0.023f || m_P95 > 3800;
 		const int leadTicks = g_Config.m_ClAvoidPingCompensation ? std::clamp(lead, 0, 10) : 0;
 		const bool close = Risk(*local, g_Config.m_ClAvoidSafetyMargin, o.momentum, ctx) > 0;
@@ -843,6 +847,12 @@ public:
 				(k->m_HookState > HOOK_IDLE ? 3 : 0) + ((k->m_Jumped & 2) ? 2 : 0) +
 				(k->m_Vel.y > 2 ? 2 : 0) + leadTicks - (busy ? 4 : 0);
 			o.horizon = std::clamp(depth[o.mode] + extra, 5, 50);
+			if(o.jointLaunch)
+			{
+				const float impulse = local->IsGrounded() ? k->m_Tuning.m_GroundJumpImpulse : k->m_Tuning.m_AirJumpImpulse;
+				const int ascent = (int)std::ceil(impulse / std::max(0.1f, (float)k->m_Tuning.m_Gravity));
+				o.horizon = std::max(o.horizon, std::clamp(ascent + 2, 1, 50));
+			}
 		}
 		// Releasing a rescue hook can look safe just because climbing reduces
 		// the next adaptive horizon. Verify free flight for a longer interval
@@ -922,6 +932,13 @@ public:
 			include(Scenario::FastHit);
 			if(o.horizon >= 6) include(Scenario::LateHit);
 		}
+		// If a frame expires between a confirmed threat and the first
+		// alternative, retain only the next tick of a verified ground stop.
+		const bool stopped = o.jointLaunch && o.reuse && m_Verified && m_ExpectedValid &&
+			m_Selected.n > 2 && !m_Selected.gap[2] && !ctx.pulls && !ctx.nearCount &&
+			k->m_HookState == HOOK_IDLE && local->IsGrounded() &&
+			distance(k->m_Pos,m_ExpectedPos) < 0.1f && distance(k->m_Vel,m_Expected) < 0.1f &&
+			!o.prior.action.jump && !o.prior.action.hook && !o.prior.action.dir;
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
 		int tth = -1;
@@ -1060,7 +1077,7 @@ public:
 				const bool overhead = g_Config.m_ClAvoidAntiCeiling && (cause & Fly) && k->m_Vel.y < -0.5f;
 				const bool risingHook = g_Config.m_ClAvoidAntiCeilingHook && manual.hook && o.lifting;
 				const int bonus = (overhead ? 3 : 0) + (risingHook || o.swing ? 1 + o.releaseBias/15 : 0);
-				if(!Enabled(cause) || tth > window + bonus) worst.reasons = 0;
+				if(!Enabled(cause) || (tth > window + bonus && !(o.jointLaunch && (cause & Fly)))) worst.reasons = 0;
 			}
 			return worst;
 		};
@@ -1098,8 +1115,14 @@ public:
 					}
 				}
 			}
+			// A nearby wall does not imply steering alone can save a jump.
+			// Keep the verified steering pulses first, then permit cancellation.
+			options.airBrake = !bot && manual.hook && (cause & Fly) && !local->IsGrounded() &&
+				!(k->m_Jumped & 2) && k->m_Vel.y < -(float)k->m_Tuning.m_AirJumpImpulse &&
+				g_Config.m_ClAvoidAntiCeiling && options.twice;
 			options.ceilingBrake = overhead;
-			if(!overhead && options.pushEdge)
+			const bool allowCancel = overhead || options.jointLaunch || options.airBrake;
+			if(!allowCancel && options.pushEdge)
 				options.steerOnly = manual.jump || manual.hook || !local->IsGrounded();
 			if(g_Config.m_ClAvoidAntiPush && options.move && options.brake &&
 				(cause & (Freeze | Deep | Live)) && !(cause & (Pull | Hammer | Speedup | Death)) &&
@@ -1135,7 +1158,7 @@ public:
 				if((manual.jump || manual.hook || !local->IsGrounded()) && manual.dir && !ctx.nearCount && !ctx.impact &&
 					lateral(travelX>0.f?1:-1,24.f) && std::abs(travelX)>0.1f)
 				{
-					options.steerOnly = !overhead;
+					options.steerOnly = !allowCancel;
 					if(!options.pushDir && lateral(manual.dir,6.f))
 					{
 						options.pushDir = -manual.dir;
@@ -1143,6 +1166,15 @@ public:
 						options.pushStop = k->m_Vel.x*manual.dir<=0.f;
 					}
 				}
+			}
+			// A terrain anchor can overpower counter-steering at a side
+			// strip. Permit a release only after the steering pulses fail.
+			if(!bot && options.steerOnly && manual.hook && options.attached &&
+				options.hook && options.release && m_Base.n > 1 &&
+				(k->m_HookPos.x-k->m_Pos.x)*(m_Base.points[m_Base.n-1].x-k->m_Pos.x)>0.f)
+			{
+				options.steerOnly = false;
+				options.releaseBrake = true;
 			}
 			const bool precision = g_Config.m_ClAvoidPrecisionEdge && options.horizon >= 6 &&
 				!(cause & (Hammer | Speedup)) && ctx.hammer < 0;
@@ -1275,6 +1307,12 @@ public:
 		};
 		auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; }, preview, available);
 		d.aborted |= deadlineReached;
+		const bool keepStop = stopped && d.aborted && d.baseline.reasons && !d.index;
+		if(keepStop)
+		{
+			d.choice = o.prior;
+			d.index = 1;
+		}
 		// A partial best effort must not displace a validated combat action.
 		if(bot && (!d.index || !d.best.complete || d.best.safe<o.horizon || d.best.reasons ||
 			d.best.future>=6000 || !d.baseline.reasons || d.baseline.safe>=o.horizon))
@@ -1353,7 +1391,7 @@ public:
 		if(m_ExpectedValid) m_ExpectedPos = path.firstPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		if(bot) return applied;
-		if(!ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
+		if(!keepStop && !ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
 			Brace(m_Impulses,source,m_Sim,*local,input,o.aim && !manual.hook,ctx.deadline,&path))
 		{
 			m_Expected=m_Impulses.vel;m_ExpectedPos=m_Impulses.pos;
