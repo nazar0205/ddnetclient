@@ -932,13 +932,6 @@ public:
 			include(Scenario::FastHit);
 			if(o.horizon >= 6) include(Scenario::LateHit);
 		}
-		// If a frame expires between a confirmed threat and the first
-		// alternative, retain only the next tick of a verified ground stop.
-		const bool stopped = o.jointLaunch && o.reuse && m_Verified && m_ExpectedValid &&
-			m_Selected.n > 2 && !m_Selected.gap[2] && !ctx.pulls && !ctx.nearCount &&
-			k->m_HookState == HOOK_IDLE && local->IsGrounded() &&
-			distance(k->m_Pos,m_ExpectedPos) < 0.1f && distance(k->m_Vel,m_Expected) < 0.1f &&
-			!o.prior.action.jump && !o.prior.action.hook && !o.prior.action.dir;
 		m_Base.n = m_Selected.n = 0;
 		m_Danger = m_Verified = false;
 		int tth = -1;
@@ -1169,9 +1162,11 @@ public:
 			}
 			// A terrain anchor can overpower counter-steering at a side
 			// strip. Permit a release only after the steering pulses fail.
-			if(!bot && options.steerOnly && manual.hook && options.attached &&
+			const float hookX = options.attached ? k->m_HookPos.x-k->m_Pos.x :
+				k->m_HookState == HOOK_FLYING ? k->m_HookDir.x : (float)manual.x;
+			if(!bot && options.steerOnly && manual.hook && k->HookedPlayer()<0 &&
 				options.hook && options.release && m_Base.n > 1 &&
-				(k->m_HookPos.x-k->m_Pos.x)*(m_Base.points[m_Base.n-1].x-k->m_Pos.x)>0.f)
+				hookX*(m_Base.points[m_Base.n-1].x-k->m_Pos.x)>0.f)
 			{
 				options.steerOnly = false;
 				options.releaseBrake = true;
@@ -1307,11 +1302,29 @@ public:
 		};
 		auto d = avoid::Search(manual, o, eval, prepare, [&] { m_Selected = m_Worst; }, preview, available);
 		d.aborted |= deadlineReached;
-		const bool keepStop = stopped && d.aborted && d.baseline.reasons && !d.index;
-		if(keepStop)
+		// If time expired AFTER a complete manual replay proved danger,
+		// do not issue an irreversible launch just because refinement ran
+		// out of time. This fallback never runs on a safe or unknown path.
+		const bool interrupted = !bot && d.aborted && !d.index && d.baseline.complete &&
+			d.baseline.reasons && manual.hook && !o.manualHookPriority;
+		if(interrupted)
 		{
-			d.choice = o.prior;
-			d.index = 1;
+			if(o.jointLaunch && o.jump && local->IsGrounded() && (cause & Fly))
+				d.choice.action.jump = 0;
+			// A held jump cannot fire twice without a release. Unlatch
+			// without changing the current impulse to allow an air brake.
+			if(manual.jump && o.jump && o.twice && g_Config.m_ClAvoidAntiCeiling &&
+				(cause & Fly) && (k->m_Jumped & 3)==1 && !local->IsGrounded() &&
+				k->m_Vel.y < -(float)k->m_Tuning.m_AirJumpImpulse)
+				d.choice.action.jump = 0;
+			if(local->IsGrounded() && !ctx.pulls && ctx.hammer<0 && k->HookedPlayer()<0 &&
+				(o.jointLaunch || lateral(manual.dir,24.f)))
+			{
+				if(o.release && o.hook) d.choice.action.hook = 0;
+				if(o.move && o.brake && lateral(manual.dir,24.f))
+					d.choice.action.dir = k->m_Vel.x*manual.dir>1.f ? -manual.dir : 0;
+			}
+			d.index = !avoid::Same(d.choice.action,manual);
 		}
 		// A partial best effort must not displace a validated combat action.
 		if(bot && (!d.index || !d.best.complete || d.best.safe<o.horizon || d.best.reasons ||
@@ -1390,8 +1403,9 @@ public:
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
 		if(m_ExpectedValid) m_ExpectedPos = path.firstPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
+		if(interrupted) m_HavePlan = false; // A one-tick fallback is not a replayed plan.
 		if(bot) return applied;
-		if(!keepStop && !ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
+		if(!interrupted && !ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
 			Brace(m_Impulses,source,m_Sim,*local,input,o.aim && !manual.hook,ctx.deadline,&path))
 		{
 			m_Expected=m_Impulses.vel;m_ExpectedPos=m_Impulses.pos;

@@ -706,11 +706,12 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	// Always try immediate responses before spending time on short previews.
 	const int direct = std::min(seed, 4);
 	for(int i = 1; i < direct && room(); ++i) run(i);
-	// A fully replayed cancellation that keeps the requested direction
+	// A fully replayed cancellation or settled stop at a corner
 	// needs no beam refinement in the absence of external pressure.
-	if(o.jointLaunch && !o.combo && !o.strike && !o.dragging && r.index &&
+	const bool cornerStop = (o.releaseBrake || o.ceilingBrake) && !r.choice.action.dir;
+	if((o.jointLaunch || o.releaseBrake) && !o.combo && !o.strike && !o.dragging && r.index &&
 		r.best.safe == o.horizon && !r.best.reasons && !r.best.uncertain &&
-		r.best.future < 6000 && r.choice.action.dir == manual.dir)
+		r.best.future < 6000 && (r.choice.action.dir == manual.dir || (cornerStop && r.best.settled)))
 		return r;
 	if(room() && o.pilots && original > direct)
 	{
