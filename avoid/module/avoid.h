@@ -1038,6 +1038,10 @@ public:
 			worst.settled = allSettled;
 			worst.future = future;
 			worst.deviation = deviation;
+			// Penalize reinforcing the drag after a launch, even if the
+			// predicted release makes the nominal stopping point look safe.
+			if(ctx.pulls && ctx.impact && neutral && ctx.hammer>=0 && plan.action.dir*pullX>0.f)
+				worst.risk+=1500;
 			if(count > 1 && worst.safe == horizon && !fullOnly)
 				worst.risk += combinedRisk / (4*count);
 			worst.nominal = nominal;
@@ -1197,6 +1201,10 @@ public:
 						if(other*delta.x<0.f)options.exitDir=k->m_Vel.x>0.f?1:-1;
 					}
 				}
+				// Do not accelerate with the pull after a hammer impact.
+				// A neutral floor anchor still permits braking in the next frame.
+				if(ctx.pulls && ctx.impact && neutral)
+					options.exitDir=0;
 				options.anchorWeight = 1000;
 				options.directionWeight = 250;
 			}
