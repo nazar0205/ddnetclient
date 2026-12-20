@@ -620,6 +620,8 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			if(SingleButton(102,s_SquadTuning?Tr("Hide shared tuning","Скрыть общие настройки"):Tr("Shared AI tuning","Общие настройки ИИ"),s_SquadTuning))s_SquadTuning=!s_SquadTuning;
 			if(s_SquadTuning)
 			{
+				Line("Aggressive");
+				DrawOption(&g_Config.m_ClAvoidMultiThreat);
 				for(int *p:{&g_Config.m_ClAvoidDummyPower,&g_Config.m_ClAvoidDummyAggression,&g_Config.m_ClAvoidDummyRange,&g_Config.m_ClAvoidDummyHorizon,&g_Config.m_ClAvoidDummyCombatHorizon,&g_Config.m_ClAvoidDummyBudget,&g_Config.m_ClAvoidDummyAutoRescue,&g_Config.m_ClAvoidDummyPredictRescue})DrawOption(p);
 				Line(GameClient()->m_Controls.m_AiBudget.Line());
 			}

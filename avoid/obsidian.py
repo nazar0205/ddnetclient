@@ -90,6 +90,7 @@ DETAIL = {
 'DummyHorizon': ('Requested Guardian prediction depth, capped by power and CPU budget.', 'Запрошенная глубина Guardian, ограниченная мощностью и бюджетом.'),
 'DummyBudget': ('Requested dummy planning time; shared and adaptive caps still apply.', 'Запрошенное время расчёта dummy; действуют общие и адаптивные лимиты.'),
 'DummyPower': ('Normal / Strong / Extreme search presets, not guaranteed compute depth.', 'Профили поиска Normal / Strong / Extreme, без гарантии глубины.'),
+'MultiThreat': ('Aggressive: rank simultaneous threats and anticipate crossfire for all slots.', 'Aggressive: учитывать одновременные атаки с разных сторон для всех слотов.'),
 'DummyAggression': ('Weight of progress toward the combat objective in training.', 'Вес прогресса к боевой цели в тренировке.'),
 'DummyCombatHorizon': ('Requested combat prediction depth; actual depth can be lower.', 'Запрошенная глубина боевого прогноза; фактическая может быть меньше.'),
 'DummyCombatPredict': ('Evaluates alternative opponent responses in isolated physics.', 'Проверяет альтернативные реакции противника в копии физики.'),
@@ -122,7 +123,7 @@ def page(name):
         return 11
     if name in ('MainMode','FollowMain','FormationSpacing','DummyMode','DummyFollow','DummyRange',
                 'DummyHorizon','DummyBudget','DummyPower','DummyAggression','DummyCombatHorizon',
-                'DummyAutoRescue','DummyPredictRescue'):
+                'MultiThreat','DummyAutoRescue','DummyPredictRescue'):
         return 12
     if name.startswith('AirHold'): return 8
     if name=='HookAimPredict': return 1
@@ -181,7 +182,7 @@ def install_menu(replace,changes,mc,options,label):
     rows=[]
     for n,d,lo,hi,t in options:
         en,ru=DETAIL[n]
-        title='Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
+        title='Multi-Threat AI' if n=='MultiThreat' else 'Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
         rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing') else 'true'])+'}')
     for slot,key,cmd,d,lo,hi,en,ru in legion_options():
         rows.append('{'+', '.join([q(f'Slot {slot} {key}'),q(f'cl_legion_{cmd}_{slot}'),q(en),q(ru),f'&g_Config.m_ClLegion{key}{slot}',str(d),str(lo),str(hi),'12','false'])+'}')
