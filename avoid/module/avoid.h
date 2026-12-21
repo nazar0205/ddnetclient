@@ -1425,14 +1425,13 @@ public:
 			m_HavePlan=m_Verified=m_SteeringOnly=m_Drawing=false;
 			applied=true;
 		}
-		if(!g_Config.m_ClAvoidPerformanceHud && !g_Config.m_ClAvoidDrawPrediction)return applied;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
 		const char *level = !d.baseline.complete ? "unknown" : tth < 0 ? (m_Verified ? "low" : "uncertain") : tth < 6 ? "high" : "medium";
 		std::snprintf(m_Status, sizeof(m_Status), "%s | %s | %s | hit %s / %d ticks%s%s", state, level,
 			returning ? "return" : d.pushCounter ? "anti-push" : Reason(cause), ticks, o.horizon, ctx.impact ? " | delta-v" : o.dragging ? " | drag" : "", d.aborted ? " | budget" : "");
-		Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs, ctx.previews, ctx.tails);
+		if(g_Config.m_ClAvoidPerformanceHud)Sample(std::chrono::duration<float, std::micro>(Clock::now()-start).count(), frame, ctx.runs, ctx.previews, ctx.tails);
 		return applied;
 	}
 

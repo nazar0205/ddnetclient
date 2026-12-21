@@ -100,6 +100,7 @@ DETAIL = {
 'DummyNavigation': ('Uses local geometric waypoints, not global pathfinding.', 'Использует локальные путевые точки, не глобальный поиск пути.'),
 'DummyLearning': ('Adapts session heuristics from observed outcomes; resets with session.', 'Адаптирует эвристики по результатам сессии; сбрасывается с сессией.'),
 'DummyAdaptive': ('Adjusts planning time and depth to frame load.', 'Подбирает время и глубину расчёта по нагрузке кадра.'),
+'PrecisionBalance': ('Balance above a frozen tee with steering and verified terrain hooks. Manual controls take priority.', 'Баланс на голове замороженного игрока с проверкой движения и зацепов за карту. Ручной ввод в приоритете.'),
 'AirHold': ('Remembers height and uses terrain hooks for glide. Requires a usable anchor.', 'Запоминает высоту и использует крюки за поверхности. Нужен доступный зацеп.'),
 'AirHoldTolerance': ('Allowed height/position error used in plan scoring.', 'Допустимая ошибка высоты и позиции при оценке плана.'),
 'AirHoldRehook': ('Allows terrain hook rethrow during Hold.', 'Разрешает повторный бросок крюка при HOLD.'),
@@ -125,7 +126,7 @@ def page(name):
                 'DummyHorizon','DummyBudget','DummyPower','DummyAggression','DummyCombatHorizon',
                 'MultiThreat','DummyAutoRescue','DummyPredictRescue'):
         return 12
-    if name.startswith('AirHold'): return 8
+    if name.startswith('AirHold') or name=='PrecisionBalance': return 8
     if name=='HookAimPredict': return 1
     if name.startswith('HookAim') or name in ('AutoHammer','IgnoreFrozen'): return 5
     return 1

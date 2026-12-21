@@ -46,6 +46,7 @@ def install(replace, changes, mc):
             options.append((name, int(name not in FLAGS[2] and name != 'ManualHookPriority'), 0, 1,
                             'Preserve manual hook attached to another player only' if name == 'ManualHookPriority' else label(name)))
     options += [('MainMode', 0, 0, 2, 'Main AI Off Aggressive Hybrid'), ('FollowMain', 0, 0, 1, 'Follow main character')]
+    options.append(('PrecisionBalance', 0, 0, 1, 'Precision Balance'))
     options.append(('MultiThreat', 0, 0, 1, 'Multi-Threat AI'))
     config = []
     for slot in range(4):

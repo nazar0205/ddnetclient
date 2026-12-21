@@ -17,6 +17,8 @@ class CAirHold
 	float m_ClimbUntilX=0.f;
 	avoid::Action m_Action{};
 	bool m_Active=false,m_Valid=false;
+	vec2 m_SourcePos{},m_SourceVel{};
+	int m_SourceHook=-1;
 	const char *m_Status="HOLD OFF";
 	static bool Hazard(CCollision &map,vec2 pos)
 	{
@@ -130,6 +132,92 @@ class CAirHold
 		return true;
 	}
 public:
+	// Keep the tee above a collidable frozen support. Each candidate uses
+	// the same detached world, including the support's recoil and gravity.
+	bool Balance(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool enabled,
+		CAiBudget *budget=nullptr,float frame=.016f)
+	{
+		if(!enabled || in.m_Direction || in.m_Jump || in.m_Hook || (in.m_Fire&1))return false;
+		auto *self=world.GetCharacterById(id);
+		if(!self || !world.Collision() || Unsafe(*self) || self->IsGrounded() || self->Core()->HookedPlayer()>=0)return false;
+		const float size=CCharacterCore::PhysicalSize();
+		int support=-1;
+		float closest=size;
+		for(int j=0;j<MAX_CLIENTS;++j)
+		{
+			auto *p=world.GetCharacterById(j);
+			if(!p || j==id || !self->CanCollide(j) || (!p->m_FreezeTime && !p->Core()->m_DeepFrozen))continue;
+			const auto d=p->GetPos()-self->GetPos();
+			const float error=length(d-vec2(0,size));
+			if(d.y>size*.6f && std::abs(d.x)<size*.8f && error<closest)
+			{support=j;closest=error;}
+		}
+		if(support<0)return false;
+		CAiBudget::Scope scope(budget,CAiBudget::Hold,world.GameTick(),frame);
+		const auto end=std::min(scope.Deadline(),Clock::now()+std::chrono::microseconds(frame>.019f?320:600));
+		const auto d=world.GetCharacterById(support)->GetPos()-self->GetPos();
+		const float drift=d.x-2.f*self->Core()->m_Vel.x;
+		const int side=drift<0?-1:1;
+		float best=1e20f;
+		auto selected=in;
+		auto test=[&](int dir,int hookTicks,int aim){
+			if(Clock::now()>=end)return;
+			m_Sim.CopyWorldAvoid(&world);
+			m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=id;
+			m_Sim.m_WorldConfig.m_PredictEvents=false;
+			m_Sim.m_WorldConfig.m_PredictTiles=m_Sim.m_WorldConfig.m_PredictDDRace=true;
+			m_Sim.m_WorldConfig.m_PredictFreeze=1;
+			auto step=in;
+			if(hookTicks){step.m_TargetX=aim;step.m_TargetY=-400;}
+			step.m_Hook=hookTicks>0;
+			step.m_Direction=dir;
+			const auto first=step;
+			float cost=hookTicks*.25f;
+			for(int t=0;t<10;++t)
+			{
+				if(Clock::now()>=end)return;
+				auto *actor=m_Sim.GetCharacterById(id);
+				if(!actor)return;
+				if(t)step.m_Direction=0;
+				if(t>=hookTicks)step.m_Hook=0;
+				actor->OnDirectInput(&step);
+				++m_Sim.m_GameTick;
+				actor->OnPredictedInput(&step);
+				m_Sim.Tick();
+				actor=m_Sim.GetCharacterById(id);
+				auto *base=m_Sim.GetCharacterById(support);
+				if(!actor || !base || Unsafe(*actor) || actor->Core()->HookedPlayer()>=0 ||
+					(!base->m_FreezeTime && !base->Core()->m_DeepFrozen) ||
+					m_Sim.m_AvoidTeleport || m_Sim.m_AvoidAmbiguous)return;
+				const auto offset=base->GetPos()-actor->GetPos();
+				if(offset.y<size*.55f || std::abs(offset.x)>=size)return;
+				cost+=std::abs(offset.x)+std::abs(offset.y-size)*.6f+
+					length(actor->Core()->m_Vel-base->Core()->m_Vel);
+				if(cost>=best)return;
+			}
+			best=cost;
+			selected=first;
+		};
+		test(0,0,0);
+		test(side,0,0);
+		test(-side,0,0);
+		if(g_Config.m_ClAvoidAutoHook && g_Config.m_ClAvoidAutoAim)
+		{
+			for(int aim:{0,side*240,-side*240})
+			{
+				const vec2 ray=normalize(vec2(aim,-400));
+				const auto pos=self->GetPos();
+				const float reach=self->Core()->m_Tuning.m_HookLength;
+				if(reach<=42.f || world.Collision()->IntersectLineTeleHook(pos+ray*42.f,pos+ray*reach,nullptr,nullptr)!=TILE_SOLID)continue;
+				const int arrival=std::max(1,int(std::ceil((reach-42.f)/std::max(1.f,float(self->Core()->m_Tuning.m_HookFireSpeed)))));
+				test(0,arrival,aim);
+				test(side,arrival+1,aim);
+			}
+		}
+		if(best>=1e20f)return false;
+		in=selected;
+		return true;
+	}
 	void Reset(){m_Sim.Clear();m_Active=m_Valid=false;m_Id=m_Tick=-1;m_ManualDir=m_ClimbDir=0;m_ClimbUntilX=0.f;m_Status="HOLD OFF";}
 	const char *Status()const{return m_Status;}
 	vec2 Goal()const{return m_Goal;}
@@ -155,12 +243,14 @@ public:
 			m_Goal.y=k->m_Pos.y;
 			m_Tick=-1;
 		}
-		if(tick==m_Tick && manualDir==m_ManualDir)
+		if(tick==m_Tick && manualDir==m_ManualDir && m_SourcePos==k->m_Pos &&
+			m_SourceVel==k->m_Vel && m_SourceHook==k->m_HookState)
 		{
 			if(m_Valid)Write(in,m_Action);
 			return m_Valid;
 		}
 		const auto pos=k->m_Pos;
+		m_SourcePos=k->m_Pos;m_SourceVel=k->m_Vel;m_SourceHook=k->m_HookState;
 		const int previousDir=m_ManualDir;
 		m_ManualDir=manualDir;
 		m_Tick=tick;m_Valid=false;
@@ -216,10 +306,22 @@ public:
 		if(!n && !m_ClimbDir && k->m_HookState!=HOOK_FLYING){m_Status="HOLD: no anchor";return false;}
 		float best=1e20f;
 		constexpr int horizon=14;
+		// Only skip an identical input stream on this snapshot. Compare
+		// the complete horizon, including release and re-fire frames.
+		std::array<avoid::Candidate,12> seen;
+		int recorded=0;
 		auto evaluate=[&](avoid::Candidate plan)
 		{
+			for(int i=0;i<recorded;++i)
+			{
+				if(!avoid::Same(plan.action,seen[i].action))continue;
+				int t=0;
+				while(t<horizon && avoid::Same(avoid::At(plan,t),avoid::At(seen[i],t)))++t;
+				if(t==horizon)return true;
+			}
 			float score;
 			if(!Trial(world,id,in,plan,horizon,deadline,score,best))return false;
+			if(recorded<int(seen.size()))seen[recorded++]=plan;
 			if(score<best){best=score;m_Action=avoid::At(plan,0);m_Valid=true;}
 			return true;
 		};

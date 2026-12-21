@@ -4,18 +4,24 @@ def install(replace):
     replace(ch,'#include <game/client/avoid/dummy_ai.h>','#include <game/client/avoid/dummy_ai.h>\n#include <game/client/avoid/air_hold.h>')
     replace(ch,'\tCAvoid m_Avoid;','\tCAvoid m_Avoid;\n\tCAirHold m_AirHold;')
     cc='src/game/client/components/controls.cpp'
-    anchor='\tApplied = Applied || Aim;'
-    replace(cc,anchor,'''	// Horizontal movement guides HOLD; manual jump/hook/fire cancels it.
-	// Avoid safety corrections take precedence without changing the saved goal.
-	const auto &Manual = m_aInputData[Dummy];
-	if(!Playing || Manual.m_Jump || Manual.m_Hook ||
-		(Manual.m_Fire & 1) || ManualWeapon)
-		g_Config.m_ClAvoidAirHold=0;
-	const bool Air = m_AirHold.Apply(GameClient()->m_PredictedWorld,
+    anchor='\tif(g_Config.m_ClAvoid && Playing)'
+    replace(cc,anchor,'''	// Only the selected manual connection owns the HOLD target. Replay the
+	// effective command through Avoid, including an automatic terrain hook.
+	const bool LocalView=GameClient()->m_LegionView<2;
+	const auto &Manual=m_aInputData[Dummy];
+	const bool HandsFree=Playing && !Manual.m_Jump && !Manual.m_Hook &&
+		!(Manual.m_Fire&1) && !ManualWeapon && Manual.m_Fire==Last.m_Fire;
+	if(LocalView && !HandsFree)g_Config.m_ClAvoidAirHold=0;
+	const bool Balance=LocalView && HandsFree && m_AirHold.Balance(GameClient()->m_PredictedWorld,
+		GameClient()->m_Snap.m_LocalClientId,EffectiveInput,g_Config.m_ClAvoidPrecisionBalance,
+		&m_AiBudget,Client()->FrameTimeAverage());
+	const bool Air=Balance || (LocalView && m_AirHold.Apply(GameClient()->m_PredictedWorld,
 		GameClient()->m_Snap.m_LocalClientId, EffectiveInput,
-		g_Config.m_ClAvoidAirHold, Playing && !Applied, Manual.m_Direction, &m_AiBudget, Client()->FrameTimeAverage());
-	Applied = Applied || Air;
-''' + anchor)
+		g_Config.m_ClAvoidAirHold, HandsFree, Manual.m_Direction, &m_AiBudget, Client()->FrameTimeAverage()));
+	if(g_Config.m_ClAvoid && Playing && LocalView)''')
+    replace(cc,'\telse\n\t\tm_Avoid.Reset();\n\n\tApplied = Applied || Aim;', '''	else if(LocalView)
+		m_Avoid.Reset();
+	Applied = Applied || Air || Aim;''')
     replace(cc,'void CControls::OnReset()\n{\n\tm_Avoid.Reset();','void CControls::OnReset()\n{\n\tm_Avoid.Reset();\n\tm_AirHold.Reset();\n\tg_Config.m_ClAvoidAirHold=0;')
     replace(cc,'void CControls::OnPlayerDeath()\n{\n\tm_Avoid.Reset();','void CControls::OnPlayerDeath()\n{\n\tm_Avoid.Reset();\n\tm_AirHold.Reset();\n\tg_Config.m_ClAvoidAirHold=0;')
     gc='src/game/client/gameclient.cpp'

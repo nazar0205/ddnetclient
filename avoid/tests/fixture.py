@@ -28,6 +28,7 @@ assert len(defaults) >= 30
 (root / "validation.inc").write_text((Path(__file__).parent / "validation.inc").read_text())
 (root / "awareness.inc").write_text((Path(__file__).parent / "awareness.inc").read_text())
 (root / "stability.inc").write_text((Path(__file__).parent / "stability.inc").read_text())
+(root / "legion5.inc").write_text((Path(__file__).parent / "legion5.inc").read_text())
 (root / "aggressive.inc").write_text((Path(__file__).parent / "aggressive.inc").read_text())
 (root / "tactics.inc").write_text((Path(__file__).parent / "tactics.inc").read_text())
 with (root / 'CMakeLists.txt').open('a') as out:

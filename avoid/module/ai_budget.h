@@ -9,17 +9,30 @@
 class CAiBudget
 {
 	using Clock=std::chrono::steady_clock;
-	int m_Tick=-1,m_Limit=3400;
+	int m_Tick=-1,m_Limit=3400,m_Decided=0;
+	unsigned m_Slots=0;
 	std::array<int,3> m_Used{};
 	char m_Line[160]{};
 	int Total() const {return m_Used[0]+m_Used[1]+m_Used[2];}
 public:
 	enum Part { Avoid, Dummy, Hold };
 	int Remaining() const {return std::max(0,m_Limit-Total());}
+	// Keep a fair share for the remaining connections. Earlier actors
+	// can spend less and donate unused time to later ones on this tick.
+	int Slice(int tick,float frame,int active,int slot,bool manual)
+	{
+		Begin(tick,frame);
+		const unsigned bit=1u<<std::clamp(slot,0,3);
+		const int waiting=std::max(1,active-m_Decided);
+		if(!(m_Slots&bit)){m_Slots|=bit;++m_Decided;}
+		const int reserve=manual && !m_Used[Avoid]?m_Limit/(active+1):0;
+		return std::max(1,(Remaining()-reserve)/waiting);
+	}
 	void Begin(int tick,float frame)
 	{
 		if(tick==m_Tick)return;
 		m_Tick=tick;
+		m_Decided=0;m_Slots=0;
 		m_Used.fill(0);
 		m_Limit=frame>0.019f?2300:frame>0.f && frame<0.011f?2600:3400;
 	}

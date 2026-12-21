@@ -960,7 +960,7 @@ class CDummyAI
 			m_Sim.Tick();
 			self=m_Sim.GetCharacterById(selfId);
 			target=m_Sim.GetCharacterById(targetId);
-			if(!self || m_Sim.m_AvoidAmbiguous || (guardian && rescue && !target))return {-20000.f,true};
+			if(!self || (guardian && rescue && !target))return {-20000.f,true};
 			const int held=self->Core()->HookedPlayer();
 			if(held>=0 && ((guardian && (!rescue || held!=targetId)) ||
 				dummy_ai::ProtectedHook(held,targetId,rescue,Allied(held))))
@@ -1155,10 +1155,15 @@ class CDummyAI
 		// A low terrain anchor lets the runner accelerate even in the air.
 		// Build ground speed before takeoff and tension the line earlier.
 		if(plan.anchor && !plan.evade && lead<0.f && d.y>-35.f && self.IsGrounded())
-			jump=lead>-std::max(52.f,3.f*(speed-side*peer.Core()->m_Vel.x)+15.f);
+		{
+			const float jumpTicks=std::ceil((peer.GetProximityRadius()+std::abs(d.y))/
+				std::max(1.f,float(t.m_GroundJumpImpulse)));
+			const float relative=std::max(0.f,speed-side*peer.Core()->m_Vel.x);
+			jump=-lead<(relative+t.m_HookDragAccel)*jumpTicks+peer.GetProximityRadius()*1.5f;
+		}
 		// A shallow floor hook after passing the opponent lets us build
 		// horizontal speed before we need the hook for the return pull.
-		if(plan.boost && !plan.evade && !turned && lead>10.f && lead<145.f && speed<10.f &&
+		if((plan.boost || (plan.anchor && !jumper)) && !plan.evade && !turned && lead>10.f && lead<145.f && speed<10.f &&
 			rem>stop+92.f && plan.ground-pos.y>22.f && k->HookedPlayer()<0 &&
 			(k->m_HookState!=HOOK_GRABBED || side*(k->m_HookPos.x-pos.x)>48.f))
 		{
@@ -1167,7 +1172,7 @@ class CDummyAI
 			if(self.Collision()->IntersectLineTeleHook(pos+normalize(ray)*42.f,pos+ray,&anchor,nullptr)==TILE_SOLID)
 				return {side,0,1,false,ray,true};
 		}
-		const float draw=t.m_HookLength*(turned?0.26f:plan.draw>0.f?plan.draw:jumper?(plan.low?0.44f:0.63f):0.575f);
+		const float draw=t.m_HookLength*(turned?0.26f:plan.draw>0.f?plan.draw:plan.anchor?.32f:jumper?(plan.low?0.44f:0.63f):0.575f);
 		const bool hook=!plan.evade && (lead>draw || k->HookedPlayer()==peer.GetCid() ||
 			k->m_HookState==HOOK_FLYING);
 		// Clear the line again on the return swing, especially under
@@ -1197,7 +1202,7 @@ class CDummyAI
 		auto *map=world.Collision();
 		const auto input=peer.AvoidInput();
 		if(plan.id!=id || tick<plan.last || tick-plan.last>1 || tick-plan.start>72 ||
-			(!plan.evade && !input.m_Direction))plan={};
+			(!plan.evade && !input.m_Direction && !plan.anchor))plan={};
 		if(plan.id<0)
 		{
 			if(!self.IsGrounded() || std::abs(delta.y)>38.f || std::abs(delta.x)<20.f ||
@@ -1255,7 +1260,10 @@ class CDummyAI
 		// Reserve time for the independent short safety check below.
 		if(!plan.evade && !turned && !plan.planned && plan.side*delta.x<0.f && !plan.anchor && !jumper)
 		{
-			const auto limit=deadline-std::chrono::microseconds(80);
+			// Do not re-spend the same budget on a failed long expansion.
+			// Until it completes, retain the independently checked controller.
+			plan.planned=true;
+			const auto limit=deadline-std::chrono::microseconds(100);
 			const int depth=std::clamp(int(std::abs(plan.edge-p.x)/6.f)+20,28,58);
 			float best=-1e30f;
 			for(int variant=0;variant<6 && Clock::now()<limit;++variant)
@@ -1285,7 +1293,7 @@ class CDummyAI
 					{
 						const float score=caught?1000.f-j+(NeedsReturn(*map,*b)?0.f:200.f):
 							-std::abs(plan.edge-b->GetPos().x)+plan.side*b->Core()->m_Vel.x*3.f;
-						if(score>best){best=score;plan=route;plan.planned=true;}
+						if(score>best){best=score;plan=route;}
 						break;
 					}
 				}
@@ -1426,6 +1434,87 @@ class CDummyAI
 		}
 		return best>initial;
 	}
+	// Local kinodynamic search. The map suggests a corridor, but only
+	// movements reached by complete DDNet replays compete for selection.
+	struct RouteMemory
+	{
+		int id=-1,tick=-1,since=-1,failed=0,until=-1;
+		vec2 origin{},goal{};
+	} m_Travel;
+	bool Traverse(CGameWorld &world,CCharacter &self,vec2 goal,int owner,int fire,
+		Clock::time_point end,CNetObj_PlayerInput &out)
+	{
+		const auto pos=self.GetPos();
+		const int tick=world.GameTick(),id=self.GetCid();
+		auto &map=*world.Collision();
+		auto &state=m_Travel;
+		if(Clock::now()>=end || distance(goal,pos)<28.f)return false;
+		if(state.id!=id || tick<state.tick || tick-state.tick>5 || distance(state.goal,goal)>96.f)
+			state={id,tick,tick,0,-1,pos,goal};
+		state.tick=tick;
+		state.goal=goal;
+		if(distance(pos,state.origin)>24.f){state.origin=pos;state.since=tick;}
+		else if(tick-state.since>=12)
+		{
+			state.failed=m_Command.m_Direction;
+			state.until=tick+16;
+			state.since=tick;
+		}
+		const bool wall=map.IntersectLine(pos,goal,nullptr,nullptr)!=0;
+		const vec2 corner=wall?Navigation(map,pos,goal):goal;
+		const int toward=goal.x<pos.x?-1:1;
+		const int dir=std::abs(corner.x-pos.x)>8.f?(corner.x<pos.x?-1:1):toward;
+		const auto *k=self.Core();
+		const bool rise=corner.y<pos.y-18.f || goal.y<pos.y-64.f ||
+			map.CheckPoint(pos+vec2(dir*56,0));
+		const int depth=std::clamp(int(4+distance(pos,goal)/24.f),10,20);
+		const int brake=std::abs(k->m_Vel.x)<1.f?0:k->m_Vel.x>0?-1:1;
+		float best=-1e30f;
+		auto search=[&](int side,bool jump,bool hook,int aim,int release){
+			if(Clock::now()>=end)return;
+			const vec2 ray(aim,-256);
+			if(hook && k->m_HookState==HOOK_IDLE)
+			{
+				const vec2 unit=normalize(ray);
+				if(map.IntersectLineTeleHook(pos+unit*42.f,pos+unit*float(k->m_Tuning.m_HookLength),
+					nullptr,nullptr)!=TILE_SOLID)return;
+			}
+			const Action first{side,jump,hook,false,ray};
+			const CombatPlan plan{first,{side,0,0,false,ray},release,0};
+			const auto replay=Trial(world,id,-1,owner,dummy_ai::Guardian,false,first,
+				depth,m_Follow,fire,end,&plan,Observed,corner,true);
+			if(!replay.complete || replay.score<=-10000.f)return;
+			auto *next=m_Sim.GetCharacterById(id);
+			if(!next || m_Sim.m_AvoidTeleport || RiskSoon(m_Sim,*next,4))return;
+			const auto at=next->GetPos();
+			const float progress=distance(pos,goal)-distance(at,goal);
+			const float approach=distance(pos,corner)-distance(at,corner);
+			const bool clear=!map.IntersectLine(at,goal,nullptr,nullptr);
+			const float height=rise?std::min(pos.y-at.y,std::max(32.f,pos.y-goal.y)):0.f;
+			float score=progress+(wall?approach*.55f:0.f)+height*.6f;
+			if(wall && clear)score+=128.f;
+			if(wall && distance(pos,at)<10.f)score-=64.f;
+			if(state.until>=tick && state.failed==side && !clear)score-=96.f;
+			if(score<=best)return;
+			const auto packet=Input(world,self,nullptr,first,fire,true,owner);
+			if(hook && !packet.m_Hook)return;
+			out=packet;
+			best=score;
+		};
+		const bool jump=rise && !(k->m_Jumped&1) && (self.IsGrounded() || k->m_Vel.y>=0.f);
+		const int forward=state.until>=tick && state.failed==dir?-dir:dir;
+		search(forward,jump,false,0,1);
+		if(rise)
+		{
+			search(dir,jump,true,0,depth/2);
+			search(dir,jump,true,dir*160,depth-1);
+			search(-dir,jump,false,0,1);
+		}
+		search(dir,false,false,0,1);
+		search(brake,false,false,0,1);
+		return best>-1e29f;
+	}
+
 	struct Crossing
 	{
 		int tick=-1,id=-1,side=0,second=0;
@@ -1442,7 +1531,7 @@ class CDummyAI
 	{
 		const auto pos=self.GetPos(),delta=target.GetPos()-pos;
 		const int tick=world.GameTick(),id=self.GetCid(),side=delta.x>0?1:-1;
-		const auto &t=self.Core()->m_Tuning;
+		const auto &t=*world.GetTuning(self.GetOverriddenTuneZone());
 		auto &map=*world.Collision();
 		auto move=[&](int dir,int jump){
 			const int phase=tick-m_Crossing.tick;
@@ -1489,6 +1578,26 @@ class CDummyAI
 			}
 		}
 		if(!gap || edge>stop+36.f)return false;
+		// If there is no headroom, build horizontal momentum on the
+		// approach using a shallow line into the near bank. Only accelerate
+		// while a failed crossing can still be stopped on this platform.
+		if(bank && std::abs(bank-pos.x)>t.m_HookLength && map.CheckPoint(pos-vec2(0,32)) &&
+			edge>stop+8.f && edge>60.f && speed<t.m_HookDragSpeed &&
+			self.Core()->m_HookState==HOOK_IDLE)
+		{
+			const vec2 ray(side*(edge-20.f),20.f);
+			if(map.IntersectLineTeleHook(pos+normalize(ray)*42.f,pos+ray,nullptr,nullptr)==TILE_SOLID)
+			{
+				const Action dash{side,0,1,false,ray};
+				const CombatPlan pulse{dash,{-side,0,0,false,ray},1,0};
+				const auto trial=Trial(world,id,-1,ownerId,dummy_ai::Guardian,false,dash,14,m_Follow,fire,end,&pulse);
+				if(trial.complete && trial.score>-10000.f && m_Sim.GetCharacterById(id) && m_Sim.GetCharacterById(id)->IsGrounded())
+				{
+					out=Input(world,self,nullptr,dash,fire,true,ownerId);
+					return true;
+				}
+			}
+		}
 		// Try a throw from the last braking position before committing
 		// to a crossing. Combat can still close this gap on solid ground.
 		const auto launch=pos+vec2(side*std::max(0.f,edge-stop),0);
@@ -1525,7 +1634,7 @@ class CDummyAI
 				const bool coast=sprint && attempt<6;
 				const int index=coast?attempt:attempt-(sprint?6:0);
 				const int launch=coast?(low?steps:-1):0;
-				const int second=coast?steps+fall+(low?3: -3)+(index%3==1?2:index%3==2?-2:0):jumps[index%4];
+				const int second=coast?steps+fall+(low?3:-3)+(index%3==1?2:index%3==2?-2:0):jumps[index%4];
 				const bool cast=draw && index<(coast?3:4);
 				int start=-1,release=-1;
 				m_Sim.CopyWorldAvoid(&world);
@@ -1548,10 +1657,11 @@ class CDummyAI
 						if(!peer)break;
 						const vec2 ray=peer->GetPos()-actor->GetPos();
 						m_CrossingPeer[j]=peer->GetPos();
-						const float lead=coast?run*std::ceil(t.m_HookLength/std::max(1.f,float(t.m_HookFireSpeed)))+peer->GetProximityRadius()*.5f:0.f;
+						const float flightTicks=std::floor((t.m_HookLength-self.GetProximityRadius()*1.5f)/std::max(1.f,float(t.m_HookFireSpeed)));
+						const float lead=coast?run*flightTicks+peer->GetProximityRadius()*.8f:0.f;
 						if(start<0 && length(ray)<t.m_HookLength+lead)start=j;
 						if(start>=0 && release<0 && (side*(peer->GetPos().x-bank)<-35.f ||
-							side*peer->Core()->m_Vel.x<-13.f))release=j;
+							(!coast && side*peer->Core()->m_Vel.x<-13.f)))release=j;
 						const bool hook=start>=0 && release<0;
 						in=Input(m_Sim,*actor,peer,{side,in.m_Jump,hook,false,ray,true},
 							actor->AvoidFire(),false,ownerId);
@@ -1566,7 +1676,7 @@ class CDummyAI
 						m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport || actor->GameLayerClipped(actor->GetPos()))break;
 					if(j>1 && actor->IsGrounded() && (!coast || j>steps+1))
 					{
-						if(side*(actor->GetPos().x-bank)<(coast?-16.f:0.f) || RiskSoon(m_Sim,*actor,5))break;
+						if(side*(actor->GetPos().x-bank)<(coast?-28.f:0.f) || RiskSoon(m_Sim,*actor,5))break;
 						if(cast && (start<0 || (release<0 && (!coast || actor->Core()->HookedPlayer()!=target.GetCid()))))break;
 						if(cast && release<0)release=j+1;
 						m_Crossing={tick,id,side,second,bank,target.GetCid(),j+1,start,release,launch};
@@ -2062,6 +2172,16 @@ class CDummyAI
 				const auto corner=route.waiting?pos:route.corner;
 				const auto v=self.Core()->m_Vel;
 				const int brake=v.x>1.f?-1:v.x<-1.f?1:0;
+				if((!route.waiting && (route.alternate || goal.y<pos.y-128.f)) && Clock::now()<deadline)
+				{
+					CNetObj_PlayerInput movement{};
+					if(Traverse(world,self,goal,ownerId,previous.m_Fire,deadline,movement))
+					{
+						m_CombatTick=-1;
+						m_Status="RESCUE: traverse";
+						return movement;
+					}
+				}
 				if(corner==pos && length(v)<1.f && !RiskSoon(world,self,12))
 				{
 					m_CombatTick=-1;
@@ -3064,7 +3184,7 @@ public:
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Shared=nullptr;m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+	void Reset(){m_Travel={};m_Shared=nullptr;m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -3120,7 +3240,12 @@ public:
 		neutral.m_NextWeapon=m_NextWeapon;neutral.m_PrevWeapon=m_PrevWeapon;
 		neutral.m_Fire=dummy_ai::Fire(previous.m_Fire,false,INPUT_STATE_MASK);
 		auto *self=world.GetCharacterById(selfId);
-		if(!self || !world.GetCharacterById(ownerId) || !world.Collision() || mode==dummy_ai::Off)
+		auto *owner=world.GetCharacterById(ownerId);
+		const bool recover=!owner && self && mode!=dummy_ai::Off && ownerId==m_Owner &&
+			(followMain || mode==dummy_ai::Guardian || mode==dummy_ai::Hybrid) &&
+			g_Config.m_ClAvoidDummyNavigation && m_TrailSize && world.GameTick()>=m_TrailTick &&
+			world.GameTick()-m_TrailTick<=world.GameTickSpeed() && selfId==m_CommandId;
+		if(!self || (!owner && !recover) || !world.Collision() || mode==dummy_ai::Off)
 		{
 			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
 			m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
@@ -3135,14 +3260,13 @@ public:
 			m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
 			return neutral;
 		}
-		if(m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20)
+		if(!recover && (m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20))
 		{
 			m_TrailSize=m_TrailHead=0;
 			m_TrailTick=m_RouteTick=-1;
 			m_Owner=ownerId;
 		}
-		auto *owner=world.GetCharacterById(ownerId);
-		if(g_Config.m_ClAvoidDummyNavigation && !Frozen(*owner) && !TileRisk(*world.Collision(),owner->GetPos()) &&
+		if(owner && g_Config.m_ClAvoidDummyNavigation && !Frozen(*owner) && !TileRisk(*world.Collision(),owner->GetPos()) &&
 			(m_TrailTick<0 || world.GameTick()-m_TrailTick>=3))
 		{
 			if(m_TrailSize && distance(m_Trail[(m_TrailHead+63)%64],owner->GetPos())>256.f)m_TrailSize=0;
@@ -3230,6 +3354,7 @@ public:
 				m_Learned[i][watch.kind]=dummy_ai::Learn(m_Learned[i][watch.kind],100.f);
 			watching|=watch.ticks>0 && watch.ticks<180;
 		}
+		if(recover && !rescue)task=dummy_ai::Guardian;
 		int targetId=rescue?rescueId:task==dummy_ai::Guardian?ownerId:
 			Select(world,selfId,ownerId,dummy_ai::Aggressive,allowed,range,m_LastMode==task?m_LastTarget:-1,retry);
 		if(group && task==dummy_ai::Aggressive)
@@ -3240,7 +3365,7 @@ public:
 			if(urgent.score>0.f && !Frozen(*focus) && distance(self->GetPos(),focus->GetPos())<=range)
 				targetId=threat;
 		}
-		if(!rescue && ownerId!=selfId && followMain && (targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
+		if(!recover && !rescue && ownerId!=selfId && followMain && (targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
 		{task=dummy_ai::Guardian;targetId=ownerId;}
 		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
 		// Keep all attackers for defensive replays without changing the rescue objective.
@@ -3304,7 +3429,7 @@ public:
 		ObserveControl(*self,tick);
 		m_LandingVerified=false;
 		const int priorFireTick=m_LastFireTick;
-		auto record=[&](CNetObj_PlayerInput command){
+		auto record=[&](CNetObj_PlayerInput command,bool checked=false){
 			m_LastFireTick=priorFireTick;
 			m_End=end;
 			// Include fast paths and same-tick rescue commands in the final check.
@@ -3333,7 +3458,7 @@ public:
 			// A constant-input replay would cancel a scheduled second jump.
 			// An exact remaining landing trajectory is stronger evidence.
 			const bool landing=m_LandingVerified && m_Crossing.tick>=0 && !pressured && !field.pulls;
-			if(defend && !landing && Clock::now()<end)
+			if(defend && !landing && (!checked || guard || flight || impulse || field.count>1) && Clock::now()<end)
 			{
 				// Share the actual Avoid engine but never its manual player's
 				// history or budget. A changed aim cannot redirect a swing.
@@ -3383,6 +3508,16 @@ public:
 			m_CommandId=selfId;
 			return command;
 		};
+		if(recover && !rescue)
+		{
+			auto command=neutral;
+			const auto last=m_Trail[(m_TrailHead+63)%64];
+			if(!guard && !TileRisk(*world.Collision(),last))
+				Traverse(world,*self,last,ownerId,previous.m_Fire,std::min(m_End,end),command);
+			m_Status="FOLLOW: reacquire";
+			m_CombatTick=-1;m_Crossing={};m_Intercept={};
+			return record(command);
+		}
 		if(protect && !guard && task==dummy_ai::Aggressive && target && target==peer &&
 			!Frozen(*peer) && field.count==1 && g_Config.m_ClAvoidDummyCounter)
 		{
@@ -3436,6 +3571,19 @@ public:
 			}
 		}
 		else m_Crossing={};
+		if(task==dummy_ai::Guardian && !rescue && target && target!=self && !guard && !defend &&
+			g_Config.m_ClAvoidDummyNavigation && distance(self->GetPos(),target->GetPos())>m_Follow &&
+			(world.Collision()->IntersectLine(self->GetPos(),target->GetPos(),nullptr,nullptr) ||
+				target->GetPos().y<self->GetPos().y-80.f))
+		{
+			auto command=neutral;
+			if(Traverse(world,*self,target->GetPos(),ownerId,previous.m_Fire,std::min(m_End,end),command))
+			{
+				m_CombatTick=-1;m_Intercept={};
+				m_Status="FOLLOW: traverse";
+				return record(command);
+			}
+		}
 		if(task==dummy_ai::Aggressive && m_Intercept.id>=0 && !m_Intercept.evade &&
 			tick>=m_Intercept.last && tick-m_Intercept.last<=1 && threat<0)
 		{
@@ -3471,7 +3619,7 @@ public:
 			CNetObj_PlayerInput action{};
 			if(InterceptStep(world,*self,*target,ownerId,previous.m_Fire,
 				std::min(end,Clock::now()+std::chrono::microseconds(!m_Intercept.planned && m_Intercept.id>=0?750:350)),action))
-				return record(action);
+				return record(action,true);
 		}
 		else m_Intercept={};
 		auto out=CombatStep(world,*self,target,ownerId,previous,frame,task,rescue&&!verify,threat);

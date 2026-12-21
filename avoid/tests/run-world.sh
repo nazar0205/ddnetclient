@@ -7,6 +7,7 @@ cd native
 status=0
 bash ../avoid/tests/loopback.sh | tee ../results.txt || status=$?
 export AVOID_LOCAL_TEST=1
+LEGION_LAB5=1 ./DDNet | tee -a ../results.txt
 AVOID_LEGION_TEST=1 ./DDNet | tee -a ../results.txt
 AVOID_RESCUE_TEST=1 ./DDNet | tee -a ../results.txt
 AVOID_TACTICS_TEST=1 ./DDNet | tee -a ../results.txt

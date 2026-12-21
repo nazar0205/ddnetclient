@@ -29,6 +29,29 @@ public:
 		else
 			return p.GetPos()+p.Core()->m_Vel*float(ticks);
 	}
+	template<class Planner>
+	void Evidence()
+	{
+		auto *p=w.GetCharacterById(0);
+		g_Config.m_ClAvoidAntiPush=1;
+		typename Planner::Impulses history;
+		history.id=0;history.tick=499;history.pos=p->GetPos();
+		history.vel=p->Core()->m_Vel-vec2(4,0);
+		history.Observe(*p,500);
+		history.tick=503;
+		const bool repeat=history.Observe(*p,504);
+		history.tick=504;
+		history.Observe(*p,504);
+		const bool duplicate=history.period==4 && history.last==504;
+		history.pos.x+=6.f;
+		history.Observe(*p,505);
+		const bool correction=history.period==4 && history.last==504;
+		g_Config.m_ClAvoidAntiPull=g_Config.m_ClAvoidAntiPush=g_Config.m_ClAvoidAntiHammer=0;
+		const bool mixed=Planner::Enabled(Planner::Freeze|Planner::Pull|Planner::Push|Planner::Hammer);
+		history.Observe(*p,506);
+		Require(!history.period,"Anti-Push switch resets the cadence");
+		std::printf("LAB5 evidence repeat=%d duplicate=%d correction=%d mixed=%d\n",repeat,duplicate,correction,mixed);
+	}
 	// Independent reference kept from Build 97. Test the scoring function
 	// at borders, aliasing cache keys and all 81 occupied cells.
 	static int UncachedRisk(CCharacter &c, int margin, bool momentum)
@@ -1512,6 +1535,7 @@ static void RescuePaths()
 #include "awareness.inc"
 #include "stability.inc"
 #include "aggressive.inc"
+#include "legion5.inc"
 
 int AvoidBench()
 {
@@ -1520,6 +1544,13 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_LAB5"))
+	{
+#include "defaults.h"
+		AvoidFixture(16).Evidence<CAvoid>();
+		Legion5Lab<CAirHold>();
+		return 0;
+	}
 	if(std::getenv("LEGION_CORE"))
 	{
 #include "defaults.h"

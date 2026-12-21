@@ -36,6 +36,9 @@ def install(replace):
 {
 	if(m_LegionManualSlot>=2 && m_LegionManualSlot<dummy_ai::Slots)
 	{
+		m_Avoid.Reset();
+		m_AirHold.Reset();
+		g_Config.m_ClAvoidAirHold=0;
 		m_aHookAim[m_LegionManualSlot].Reset();
 		m_aAutoHammer[m_LegionManualSlot].Reset();
 	}
@@ -163,7 +166,7 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 			if(!m_aLegionOwned[Slot])
 			{
 				AI.Reset();
-				if(!Extra && !Dummy)
+				if(!Extra && !Dummy && m_LegionView<2)
 				{
 					m_Controls.m_Avoid.Reset();
 					m_Controls.m_AirHold.Reset();
@@ -197,14 +200,19 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 				}
 			}
 			const int Other=Ids[0];
-			const int Owner=Other>=0 && m_PredictedWorld.GetCharacterById(Other)?Other:Self;
+			const bool Track=Mode==dummy_ai::Guardian || Follow[Slot] || Mode==dummy_ai::Hybrid;
+			const int Owner=Other>=0 && (Track || m_PredictedWorld.GetCharacterById(Other))?Other:Self;
 			if(Valid && m_Snap.m_pGameInfoObj && !IsWorldPaused() && !(m_Snap.m_pGameInfoObj->m_GameStateFlags & GAMESTATEFLAG_GAMEOVER) &&
 				!m_Snap.m_SpecInfo.m_Active && !g_Config.m_DbgStress)
 			{
 				const int64_t CpuStart=time_get();
+				const int ViewSlot=dummy_ai::SelectedSlot(g_Config.m_ClDummy,m_LegionView);
+				const bool ManualAvoid=g_Config.m_ClAvoid && !LegionMode(ViewSlot);
+				const int Slice=m_Controls.m_AiBudget.Slice(m_PredictedWorld.GameTick(),
+					Client()->FrameTimeAverage(),Active,Slot,ManualAvoid);
 				Out=AI.Step(m_PredictedWorld,Self,Owner,Mode,Allowed,Previous,Client()->FrameTimeAverage(),
 					&m_Controls.m_AiBudget,Follow[Slot]!=0,
-					Active>1?dummy_ai::Share(Client()->FrameTimeAverage(),Active):0,Rescue[Slot]!=0,Dist[Slot],
+					Slice,Rescue[Slot]!=0,Dist[Slot],
 					Active>1?&m_LegionSquad:nullptr,Ids,Rescuers,Slot);
 				m_aLegionCpuUs[Slot]=(int)((time_get()-CpuStart)*1000000/time_freq());
 				Out.m_NextWeapon=Previous.m_NextWeapon;
@@ -247,8 +255,20 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 						Out.m_WantedWeapon==Previous.m_WantedWeapon;
 					const bool AimApplied=m_Controls.m_aHookAim[Slot].Apply(m_PredictedWorld,Self,Out,
 						Free && g_Config.m_ClAvoidHookAim,Out.m_Hook!=0);
+					const bool HandsFree=Free && !Out.m_Hook && !Out.m_Jump;
+					if(!HandsFree)g_Config.m_ClAvoidAirHold=0;
+					const float Frame=Client()->FrameTimeAverage();
+					auto *pBudget=&m_Controls.m_AiBudget;
+					const bool Balance=HandsFree && m_Controls.m_AirHold.Balance(m_PredictedWorld,Self,Out,
+						g_Config.m_ClAvoidPrecisionBalance,pBudget,Frame);
+					const bool Air=Balance || m_Controls.m_AirHold.Apply(m_PredictedWorld,Self,Out,
+						g_Config.m_ClAvoidAirHold,HandsFree,Out.m_Direction,pBudget,Frame);
+					const int Lead=Client()->PredGameTick(g_Config.m_ClDummy)-Client()->GameTick(g_Config.m_ClDummy);
+					const bool Safe=g_Config.m_ClAvoid && m_Controls.m_Avoid.Override(m_PredictedWorld,Self,
+						Out,Lead,Frame,Out.m_Fire!=Previous.m_Fire,pBudget);
+					if(!g_Config.m_ClAvoid)m_Controls.m_Avoid.Reset();
 					if(m_Controls.m_aAutoHammer[Slot].Apply(m_PredictedWorld,Self,Out,
-						Free && !AimApplied && g_Config.m_ClAvoidAutoHammer))
+						Free && !Air && (!Safe || m_Controls.m_Avoid.SteeringOnly()) && !AimApplied && g_Config.m_ClAvoidAutoHammer))
 						m_Controls.m_LegionManual.m_Fire=Out.m_Fire;
 				}
 				else if(m_Controls.m_LegionManualSlot==Slot)m_Controls.ClearLegionManual();
