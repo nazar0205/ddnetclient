@@ -1627,6 +1627,10 @@ class CDummyAI
 			// through landing, including recoil, before committing.
 			const bool draw=!guardian && !Frozen(target) && length(target.Core()->m_Vel)<1.f &&
 				std::abs(bank-pos.x)>t.m_HookLength && g_Config.m_ClAvoidDummyCombo;
+			// A safe touchdown is a fallback. With time left prefer an
+			// equally safe arc that actually displaces the defender. Do not
+			// overwrite a finished replay with a partial alternative.
+			std::array<vec2,65> positions{},velocities{},peers{};
 			for(int attempt=0;attempt<(sprint?6:0)+(draw?8:4);++attempt)
 			{
 				if(Clock::now()>=end)break;
@@ -1636,6 +1640,7 @@ class CDummyAI
 				const int launch=coast?(low?steps:-1):0;
 				const int second=coast?steps+fall+(low?3:-3)+(index%3==1?2:index%3==2?-2:0):jumps[index%4];
 				const bool cast=draw && index<(coast?3:4);
+				if(m_LandingVerified && !cast)continue;
 				int start=-1,release=-1;
 				m_Sim.CopyWorldAvoid(&world);
 				m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=id;
@@ -1644,19 +1649,19 @@ class CDummyAI
 				cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
 				cfg.m_PredictFreeze=1;
 				auto in=Input(world,self,&target,{side,1,0,false,delta},fire,guardian,ownerId);
-				for(int j=0;j<int(m_CrossingPath.size()) && Clock::now()<end;++j)
+				for(int j=0;j<int(positions.size()) && Clock::now()<end;++j)
 				{
 					auto *actor=m_Sim.GetCharacterById(id);
 					if(!actor)break;
-					m_CrossingPath[j]=actor->GetPos();
-					m_CrossingSpeed[j]=actor->Core()->m_Vel;
+					positions[j]=actor->GetPos();
+					velocities[j]=actor->Core()->m_Vel;
 					in.m_Jump=j==launch || j==second;
 					if(cast)
 					{
 						auto *peer=m_Sim.GetCharacterById(target.GetCid());
 						if(!peer)break;
 						const vec2 ray=peer->GetPos()-actor->GetPos();
-						m_CrossingPeer[j]=peer->GetPos();
+						peers[j]=peer->GetPos();
 						const float flightTicks=std::floor((t.m_HookLength-self.GetProximityRadius()*1.5f)/std::max(1.f,float(t.m_HookFireSpeed)));
 						const float lead=coast?run*flightTicks+peer->GetProximityRadius()*.8f:0.f;
 						if(start<0 && length(ray)<t.m_HookLength+lead)start=j;
@@ -1679,12 +1684,20 @@ class CDummyAI
 						if(side*(actor->GetPos().x-bank)<(coast?-28.f:0.f) || RiskSoon(m_Sim,*actor,5))break;
 						if(cast && (start<0 || (release<0 && (!coast || actor->Core()->HookedPlayer()!=target.GetCid()))))break;
 						if(cast && release<0)release=j+1;
+						auto *other=m_Sim.GetCharacterById(target.GetCid());
+						const bool caught=cast && other && Frozen(*other);
+						if(m_LandingVerified && !caught)break;
 						m_Crossing={tick,id,side,second,bank,target.GetCid(),j+1,start,release,launch};
+						std::copy_n(positions.begin(),j+1,m_CrossingPath.begin());
+						std::copy_n(velocities.begin(),j+1,m_CrossingSpeed.begin());
+						if(cast)std::copy_n(peers.begin(),j+1,m_CrossingPeer.begin());
 						m_LandingVerified=true;
-						return move(side,launch==0);
+						if(!cast || caught)return move(side,launch==0);
+						break;
 					}
 				}
 			}
+			if(m_LandingVerified)return move(m_Crossing.side,m_Crossing.launch==0);
 		}
 		// Keep approaching a safe firing position, but never accelerate
 		// past the last braking point when the landing hasn't been proved.
@@ -3368,7 +3381,10 @@ public:
 		if(!recover && !rescue && ownerId!=selfId && followMain && (targetId<0 || distance(self->GetPos(),owner->GetPos())>m_Follow+128.f))
 		{task=dummy_ai::Guardian;targetId=ownerId;}
 		if(mode==dummy_ai::Hybrid && targetId<0 && ownerId!=selfId){task=dummy_ai::Guardian;targetId=ownerId;}
-		// Keep all attackers for defensive replays without changing the rescue objective.
+		// A temporary leash back to the owner must not suppress a
+		// counter against the nearest pursuer. Explicit Guardian and rescue
+		// still keep all attackers in their defensive replay.
+		if(task==dummy_ai::Guardian && mode!=dummy_ai::Guardian && !rescue)group=nullptr;
 		const bool verify=rescue && m_SafeSince>=0;
 		auto *target=world.GetCharacterById(targetId);
 		auto *peer=world.GetCharacterById(threat);
@@ -3457,7 +3473,8 @@ public:
 			}
 			// A constant-input replay would cancel a scheduled second jump.
 			// An exact remaining landing trajectory is stronger evidence.
-			const bool landing=m_LandingVerified && m_Crossing.tick>=0 && !pressured && !field.pulls;
+			const bool landing=m_LandingVerified && m_Crossing.tick>=0 && !field.pulls && !field.imminent &&
+				(!pressured || (peer && peer->GetCid()==m_Crossing.target && !(peer->AvoidInput().m_Fire&1)));
 			if(defend && !landing && (!checked || guard || flight || impulse || field.count>1) && Clock::now()<end)
 			{
 				// Share the actual Avoid engine but never its manual player's
@@ -3556,6 +3573,53 @@ public:
 						return record(Input(world,*self,peer,counter,previous.m_Fire,false,ownerId));
 					}
 				}
+			}
+		}
+		// Once a victim falls into a pit, its timer can keep running
+		// below the freeze strip. Do not follow it off the bank just
+		// because its center has left the strip. Recheck at every tick.
+		if(protect && !guard && !rescue && task==dummy_ai::Aggressive && target &&
+			Frozen(*target) && target->m_FreezeTime>0 && self->IsGrounded() &&
+			target->GetPos().y>self->GetPos().y+self->GetProximityRadius() && !field.count)
+		{
+			const auto d=target->GetPos()-self->GetPos();
+			const int side=d.x>0?1:-1;
+			auto &map=*world.Collision();
+			bool hazard=false;
+			for(float y=0;y<=std::min(d.y+16.f,192.f);y+=16.f)
+			{
+				const vec2 point(target->GetPos().x,self->GetPos().y+y);
+				if(map.CheckPoint(point))break;
+				if(OnFreeze(map,point)){hazard=true;break;}
+			}
+			if(hazard)
+			{
+				const int brake=side*core->m_Vel.x>1.f?-side:0;
+				const Action stay{brake,0,0,false,d};
+				const CombatPlan stop{stay,{},1,0};
+				const auto test=Trial(world,selfId,-1,ownerId,task,false,stay,12,m_Follow,
+					previous.m_Fire,std::min(m_End,end),&stop);
+				if(test.complete && test.score>-10000.f)
+				{
+					m_CombatTick=-1;m_Intercept={};m_Crossing={};
+					m_Status="VERIFY: hold bank";
+					return record(Input(world,*self,nullptr,stay,previous.m_Fire,false,ownerId));
+				}
+			}
+		}
+		// The pursued tee may freeze before we touch down. Finish a
+		// verified landing even if target selection has already moved on.
+		if(protect && !guard && m_Crossing.tick>=0 && m_Crossing.target!=targetId &&
+			g_Config.m_ClAvoidDummyNavigation && !self->IsGrounded())
+		{
+			auto *original=world.GetCharacterById(m_Crossing.target);
+			auto command=neutral;
+			if(original && Frozen(*original) && !Allied(m_Crossing.target) &&
+				Approach(world,*self,*original,ownerId,false,previous.m_Fire,std::min(m_End,end),command))
+			{
+				m_Intercept={};m_CombatTick=-1;
+				m_Status="ROUTE: land";
+				return record(command);
 			}
 		}
 		if(protect && target && !guard && g_Config.m_ClAvoidDummyNavigation &&

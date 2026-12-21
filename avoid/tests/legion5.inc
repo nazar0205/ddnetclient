@@ -2,7 +2,7 @@
 // withheld input queue and PRNG are private to the harness. Run unchanged
 // against the control, including its lack of a balancing controller.
 template<class Hold>
-static void Legion5Lab()
+static void Legion5Lab(bool armed=false)
 {
 #include "defaults.h"
 	const int seed=std::getenv("PASS")?std::atoi(std::getenv("PASS")):1;
@@ -11,7 +11,7 @@ static void Legion5Lab()
 	std::array<bool,MAX_CLIENTS> allies{};
 	allies[0]=true;
 	int balanced=0,active=0,casts=0,manual=0,falls=0;
-	for(int trial=0;trial<32;++trial)
+	if(!armed)for(int trial=0;trial<32;++trial)
 	{
 		AvoidFixture f(16);
 		f.Row(8+sample(4),TILE_SOLID);
@@ -45,9 +45,10 @@ static void Legion5Lab()
 		}
 		balanced+=steady;active+=used;
 	}
-	std::printf("LAB5 balance n=32 steady=%d active=%d hookTicks=%d manual=%d unsafe=%d\n",balanced,active,casts,manual,falls);
+	if(!armed)std::printf("LAB5 balance n=32 steady=%d active=%d hookTicks=%d manual=%d unsafe=%d\n",balanced,active,casts,manual,falls);
 	for(int variant=0;variant<4;++variant)
 	{
+		if(armed && variant!=1)continue;
 		int reached=0,safe=0,hooks=0,drift=0,contacts=0;
 		for(int trial=0;trial<24;++trial)
 		{
@@ -71,6 +72,7 @@ static void Legion5Lab()
 				f.Column((x/32)-side*(3+sample(3)),TILE_FREEZE);
 				f.Row(8,TILE_SOLID);
 			}
+			f.hammer=armed;
 			auto *p=f.Spawn(id,x,561,0,0);
 			f.w.m_AvoidTargetId=f.w.m_LocalClientId=id;p->m_IsLocal=true;
 			auto *left=variant==3?f.Spawn(8,x-side*100,561,0,0):nullptr;
@@ -114,6 +116,60 @@ static void Legion5Lab()
 		}
 		static const char *names[]={"follow","rescue","impulse","multi"};
 		std::printf("LAB5 %s n=24 safe=%d reached=%d contact=%d meanGap=%d hookTicks=%d\n",
-			names[variant],safe,reached,contacts,drift/24,hooks);
+			armed?"rescueArmed":names[variant],safe,reached,contacts,drift/24,hooks);
+	}
+}
+
+static void ReacquireLab()
+{
+#include "defaults.h"
+	int lost=0,active=0,unsafe=0,reached=0,stuck=0;
+	for(int n=0;n<16;n++){
+		AvoidFixture f(16);
+		f.hammer=true;
+		const int id=n%4+1;
+		auto *owner=f.w.GetCharacterById(0);
+		auto *p=f.Spawn(id,800+n*2,561,0,0);p->m_IsLocal=true;
+		f.w.m_LocalClientId=f.w.m_AvoidTargetId=id;
+		CDummyAI ai;
+		std::array<bool,MAX_CLIENTS> allies{};allies[0]=true;
+		auto in=f.manual;
+		int idle=0;
+		for(int tick=0;tick<110;++tick){
+			if(tick==5){delete owner;owner=nullptr;}
+			if(tick==25){owner=f.Spawn(0,224,561,0,0);}
+			in=ai.Step(f.w,id,0,dummy_ai::Guardian,allies,in,.016f,nullptr,true,700,true,100);
+			if(!owner){lost++;active+=in.m_Direction<0;}
+			p->OnDirectInput(&in);++f.w.m_GameTick;p->OnPredictedInput(&in);f.w.Tick();
+			if(p->m_FreezeTime || p->Core()->HookedPlayer()>=0){++unsafe;break;}
+			if(tick>25 && distance(owner->GetPos(),p->GetPos())>160 && !in.m_Direction && !in.m_Hook && !in.m_Jump)idle++;
+		}
+		reached+=owner && distance(owner->GetPos(),p->GetPos())<150;
+		stuck+=idle>=25;
+	}
+	printf("REACQUIRE n=16 reached=%d idle=%d unsafe=%d lostTicks=%d towardLast=%d\n",reached,stuck,unsafe,lost,active);
+}
+
+// Same deterministic motions in both executables. Compare the full network
+// representation AND the unrounded position and velocity bit for bit.
+static void MotionParity()
+{
+#include "defaults.h"
+	unsigned rng=12569781;
+	auto draw=[&](unsigned n){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return int(rng%n);};
+	for(int count:{1,4,16,64}){
+		AvoidFixture f(16);
+		for(int n=1;n<count;++n)f.Spawn(n,44+draw(925),55+draw(505),0,0);
+		auto *actor=f.w.GetCharacterById(0);
+		auto c=actor->GetCore();
+		for(int t=0;t<50000;++t){
+			c.m_Pos=vec2(48+draw(920),50+draw(510));c.m_Vel=vec2(draw(51)-25,draw(51)-25);
+			if(t%3==1 && count>1)c.m_Pos=f.w.GetCharacterById(1)->GetPos()+vec2(draw(69)-34,draw(69)-34);
+			if(t%13==2)c.m_Vel*=.0125f;
+			c.m_Solo=t%14==1;c.m_Super=t%17==2;c.m_CollisionDisabled=t%11==0;
+			c.Move();
+			CNetObj_CharacterCore o{};c.Write(&o);
+			fwrite(&o,sizeof o,1,stdout);fwrite(&c.m_Pos,sizeof(c.m_Pos),1,stdout);fwrite(&c.m_Vel,sizeof(c.m_Vel),1,stdout);
+		}
 	}
 }

@@ -1544,11 +1544,14 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_PARITY")){MotionParity();return 0;}
 	if(std::getenv("LEGION_LAB5"))
 	{
 #include "defaults.h"
 		AvoidFixture(16).Evidence<CAvoid>();
 		Legion5Lab<CAirHold>();
+		Legion5Lab<CAirHold>(true);
+		ReacquireLab();
 		return 0;
 	}
 	if(std::getenv("LEGION_CORE"))

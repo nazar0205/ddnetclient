@@ -1,6 +1,23 @@
 """Generate isolated prediction from the pinned upstream entity copier."""
 
 def install(get, replace, changes):
+    # Bound the swept center by maximum travel, with two world units
+    # for interpolation rounding. Keep the original inner loop, order and
+    # endpoint handling for every possible collision (including overlap).
+    core = 'src/game/gamecore.cpp'
+    anchor = '\t\t\t\tapColliders[NumColliders++] = pCharCore;'
+    replace(core, anchor, """				const float Reach = Distance + PhysicalSize() + 2.0f;
+				if(std::abs(pCharCore->m_Pos.x - m_Pos.x) > Reach ||
+					std::abs(pCharCore->m_Pos.y - m_Pos.y) > Reach)
+					continue;
+""" + anchor)
+    anchor = '\t\t\tint End = Distance + 1;\n\t\t\tvec2 LastPos = m_Pos;'
+    replace(core, anchor, """			if(!NumColliders)
+			{
+				m_Pos = NewPos;
+				return;
+			}
+""" + anchor)
     h = 'src/game/client/prediction/gameworld.h'
     anchor = '\tvoid CopyWorld(CGameWorld *pFrom);'
     replace(h, anchor, anchor + '''

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Same game sources and object files in every run. Only header-only Avoid/AI
-# modules change. The normal client and loopback are built in the physics job.
+# Compile the original gamecore.cpp for Build 112. All other engine objects
+# are identical. The full client and loopback run in the physics job.
 set -euo pipefail
 # Pin comparison inputs for both binaries. Additional candidate unit
 # checks still run separately in the full native workflow.
@@ -25,6 +25,8 @@ CPP
 export CXXFLAGS="-std=c++20 -O3 -DNDEBUG -ffunction-sections -fdata-sections -Isrc -I. -DCONF_FAMILY_UNIX -DCONF_PLATFORM_LINUX"
 printf '%s\n' main.cpp src/game/client/prediction/{,entities/}*.cpp src/game/{collision,gamecore,mapbugs,mapitems,prng,teamscore}.cpp src/base/{str,mem,dbg,time,log,hash}.cpp src/generated/client_data.cpp |
     xargs -P 4 -n1 bash -ec 'c++ $CXXFLAGS -c "$0" -o obj/$(basename "$0").o'
+git show HEAD:src/game/gamecore.cpp > original-core.cpp
+c++ $CXXFLAGS -Isrc/game -c original-core.cpp -o original-core.o
 for version in control candidate; do
     mkdir -p "$version/game/client"
     source="$root/$version"
@@ -36,8 +38,18 @@ for version in control candidate; do
         sed -i '/^class C\(DummyAI\|Avoid\)$/ { n; a\    friend class AvoidFixture;
 }' "$version/game/client/avoid/$module.h"
     done
-    c++ -I"$version" $CXXFLAGS bench.cpp obj/*.o -Wl,--gc-sections -o "run-$version"
+    objects=(obj/*.o)
+    if [[ $version == control ]]; then
+        for index in "${!objects[@]}"; do
+            if [[ ${objects[$index]} == obj/gamecore.cpp.o ]]; then objects[$index]=original-core.o; fi
+        done
+    fi
+    c++ -I"$version" $CXXFLAGS bench.cpp "${objects[@]}" -Wl,--gc-sections -o "run-$version"
+    env AVOID_LOCAL_TEST=1 LEGION_PARITY=1 "./run-$version" > "$version.motion"
+    test -s "$version.motion"
 done
+cmp control.motion candidate.motion
+echo 'MOTION 200000 original and filtered movements match' | tee "$root/candidate-parity.log"
 # Rotate which binary runs first. Always run serially so they don't share CPU.
 order=(control candidate)
 status=0
@@ -46,7 +58,7 @@ for offset in 0 1; do
     echo "RUN $PASS $version"
     for suite in AVOID_LEGION_TEST AVOID_RESCUE_TEST AVOID_TACTICS_TEST AVOID_AWARE_TEST LEGION_LAB5 FULL LEGION_CORE AVOID_VALIDATION_TEST; do
         env AVOID_LOCAL_TEST=1 "$suite=1" stdbuf -oL "./run-$version" 2>&1 | tee "$root/$version-$suite.log" |
-            grep -E '^(LAB5|AWARE|CHECK|DISTURB|LONG|TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
+            grep -E '^(LAB5|REACQUIRE|AWARE|CHECK|DISTURB|LONG|TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
     done
     env AVOID_LOCAL_TEST=1 STABILITY=1 SAMPLE=40 "./run-$version" | tee "$root/$version-STRESS.log" | grep '^STRESS' || status=1
     for level in 4 5 6; do
