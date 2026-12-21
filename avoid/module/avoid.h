@@ -121,16 +121,12 @@ class CAvoid
 	}
 	static bool Enabled(unsigned reason)
 	{
-		if(reason & Death) return g_Config.m_ClAvoidAntiDeath;
-		if(reason & Deep) return g_Config.m_ClAvoidAntiDeepFreeze;
-		if(reason & Live) return g_Config.m_ClAvoidAntiLiveFreeze;
-		if(!(reason & Freeze) || !g_Config.m_ClAvoidAntiFreeze) return false;
-		if(reason & Hammer) return g_Config.m_ClAvoidAntiHammer;
-		if(reason & Pull) return g_Config.m_ClAvoidAntiPull;
-		if(reason & Push) return g_Config.m_ClAvoidAntiPush;
-		if(reason & Speedup) return g_Config.m_ClAvoidAntiSpeedup;
-		if(reason & Fall) return g_Config.m_ClAvoidAntiFall;
-		return g_Config.m_ClAvoidAntiFly;
+		// Physical hazards and possible causes are independent. Switches for
+		// individual counters control the extra responses, never the sensor.
+		return ((reason & Death) && g_Config.m_ClAvoidAntiDeath) ||
+			((reason & Deep) && g_Config.m_ClAvoidAntiDeepFreeze) ||
+			((reason & Live) && g_Config.m_ClAvoidAntiLiveFreeze) ||
+			((reason & Freeze) && g_Config.m_ClAvoidAntiFreeze);
 	}
 	static const char *Reason(unsigned r)
 	{
@@ -542,10 +538,20 @@ public:
 		vec2 pos{},vel{},force{};
 		bool Observe(CCharacter &self,int now)
 		{
-			if(!g_Config.m_ClAvoidAntiPush || id!=self.GetCid() || tick+1!=now ||
-				distance(pos,self.GetPos())>2.f)
+			if(!g_Config.m_ClAvoidAntiPush || id!=self.GetCid() || now<tick ||
+				now-tick>3 || distance(pos,self.GetPos())>96.f)
 			{
 				*this={};
+				return false;
+			}
+			// Multiple packets may be evaluated for the same snapshot. A
+			// correction cannot be measured as a new impulse, but it does not
+			// erase an independently confirmed cadence. Rebase in Brace.
+			if(now==tick)return period>0 && now-last<period;
+			if(now!=tick+1 || distance(pos,self.GetPos())>2.f)
+			{
+				if(now-last>12){last=-1;period=0;force={};}
+				else if(period && now-last>=period)period=0;
 				return false;
 			}
 			const vec2 delta=self.Core()->m_Vel-vel;
@@ -566,7 +572,6 @@ public:
 		const int tick=source.GameTick(),id=self.GetCid();
 		const auto original=out;
 		const bool repeat=history.Observe(self,tick);
-		history.id=-1;
 		if(!g_Config.m_ClAvoidAntiPush || !g_Config.m_ClAvoidAutoMove || !g_Config.m_ClAvoidAutoBrake)return false;
 		// An upward launch may leave too little time to fire a ground
 		// anchor once the next pulse arrives. Check the actual arc first.
@@ -707,7 +712,7 @@ public:
 			m_EdgePushDir = 0;
 		Context ctx{id};
 		ctx.impact = next && m_ExpectedValid && !corrected && distance(m_Expected, k->m_Vel) >
-			(g_Config.m_ClAvoidAntiHammer ? 3.5f : 5.f);
+			3.5f;
 		float pullX = 0;
 		bool leftPull = false, rightPull = false;
 		float nearest = 112.f, second = 112.f;
@@ -865,7 +870,10 @@ public:
 		// The outer bot scope owns this slice, including every world copy.
 		if(bot)
 		{
-			o.horizon = std::min(o.horizon, busy ? 8 : 10);
+			const bool airborne = !local->IsGrounded() &&
+				(manual.hook || k->m_HookState==HOOK_GRABBED || (k->m_Jumped & 2));
+			const int window = airborne ? (busy ? 14 : 22) : ctx.pulls>1 ? 14 : busy ? 8 : 10;
+			o.horizon = std::min(o.horizon, window);
 			ctx.limit = std::min(ctx.limit, 12);
 		}
 		const int react = std::clamp(releaseGuard + g_Config.m_ClAvoidReactionThreshold + (o.sensitivity-50)/6 +
@@ -968,6 +976,7 @@ public:
 			int deviation = 0;
 			int nominal = 0, passed = 0, total = 0, future = 0, combinedRisk = 0;
 			bool uncertain = false, allSettled = true;
+			unsigned threats = 0;
 			vec2 expected = k->m_Vel, expectedPos=k->m_Pos;
 			Equivalent same;
 			Result hit{};
@@ -1029,6 +1038,7 @@ public:
 						deviation = std::max(deviation, (int)std::min(2200.f, penalty));
 					}
 				}
+				threats |= v.reasons;
 				allSettled &= v.settled;
 				uncertain |= v.uncertain;
 				if(!i) { nominal = v.safe; future = v.future; }
@@ -1063,14 +1073,17 @@ public:
 			{
 				m_Base = m_Worst;
 				m_Danger = worst.reasons != 0;
-				cause = worst.reasons;
+				cause = threats;
 				if(m_Danger) tth = worst.safe+1;
-				const int window = (ctx.pulls && g_Config.m_ClAvoidAntiPull) ||
+				const bool early = ((cause & Fall) && g_Config.m_ClAvoidAntiFall) ||
+					((cause & Fly) && g_Config.m_ClAvoidAntiFly) ||
+					((cause & Speedup) && g_Config.m_ClAvoidAntiSpeedup);
+				const int window = !early ? std::min(react,3) : (ctx.pulls && g_Config.m_ClAvoidAntiPull) ||
 					(ctx.impact && g_Config.m_ClAvoidAntiHammer) ? std::max(react, 9) : react;
 				const bool overhead = g_Config.m_ClAvoidAntiCeiling && (cause & Fly) && k->m_Vel.y < -0.5f;
 				const bool risingHook = g_Config.m_ClAvoidAntiCeilingHook && manual.hook && o.lifting;
 				const int bonus = (overhead ? 3 : 0) + (risingHook || o.swing ? 1 + o.releaseBias/15 : 0);
-				if(!Enabled(cause) || (tth > window + bonus && !(o.jointLaunch && (cause & Fly)))) worst.reasons = 0;
+				if(!Enabled(threats) || (tth > window + bonus && !(o.jointLaunch && (cause & Fly)))) worst.reasons = 0;
 			}
 			return worst;
 		};
@@ -1399,19 +1412,20 @@ public:
 		if(m_SteeringOnly) input.m_Direction = chosen.dir;
 		else if(applied) Write(input, chosen);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
-		m_ExpectedValid = path.n > 1 && !path.gap[1];
+		m_ExpectedValid = d.baseline.complete && !interrupted && path.n > 1 && !path.gap[1];
 		m_Expected = m_ExpectedValid ? path.firstVelocity : k->m_Vel;
 		if(m_ExpectedValid) m_ExpectedPos = path.firstPosition;
 		m_Verified = d.best.complete && !d.best.uncertain && d.best.safe == o.horizon && !d.aborted;
 		if(interrupted) m_HavePlan = false; // A one-tick fallback is not a replayed plan.
 		if(bot) return applied;
-		if(!interrupted && !ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
+		if(d.baseline.complete && !interrupted && !ctx.pulls && ctx.hammer<0 && !o.manualHookPriority && !fireChanged && !(input.m_Fire&1) &&
 			Brace(m_Impulses,source,m_Sim,*local,input,o.aim && !manual.hook,ctx.deadline,&path))
 		{
 			m_Expected=m_Impulses.vel;m_ExpectedPos=m_Impulses.pos;
 			m_HavePlan=m_Verified=m_SteeringOnly=m_Drawing=false;
 			applied=true;
 		}
+		if(!g_Config.m_ClAvoidPerformanceHud && !g_Config.m_ClAvoidDrawPrediction)return applied;
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";
 		char ticks[16] = "-";
 		if(tth > 0) std::snprintf(ticks, sizeof(ticks), "%d", tth);
@@ -1433,7 +1447,11 @@ public:
 		};
 		auto draw = [&](const Path &path, ColorRGBA color) {
 			g->SetColor(color);
-			for(int i = 1; i < path.n; ++i) if(!path.gap[i]) line(path.points[i-1], path.points[i]);
+			std::array<IGraphics::CLineItem,50> lines;
+			int n=0;
+			for(int i=1;i<path.n;++i)
+				if(!path.gap[i])lines[n++]=IGraphics::CLineItem(path.points[i-1],path.points[i]);
+			if(n)g->LinesDraw(lines.data(),n);
 		};
 		const ColorRGBA yellow(1.f, 0.8f, 0.08f, 0.9f), green(0.1f, 1.f, 0.3f, 0.9f);
 		draw(m_Base, m_Danger ? ColorRGBA(1.f, 0.12f, 0.15f, 0.9f) : (m_Verified ? green : yellow));
