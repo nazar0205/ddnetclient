@@ -5,6 +5,26 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	Turn turn;
+	for(int i=0;i<8;++i)turn.Observe(-1,1);
+	turn.Observe(0,1);turn.Observe(1,1);
+	assert(turn.turnPeriod==9 && turn.run==1);
+	for(int i=0;i<3;++i)turn.Observe(0,1);
+	assert(!turn.heading && !turn.turnPeriod);
+	turn.Observe(1,1);turn.Observe(-1,12);
+	assert(!turn.turnPeriod);
+	Orders orders{};
+	for(int i=0;i<Slots;++i)
+	{
+		orders[i]={i,10,7+i,Role::Attack};
+		assert(orders[i].Current(i,10) && !orders[i].Current(i+1,10));
+		assert(!Claimed(orders,i,7+i,10) && Claimed(orders,(i+1)%Slots,7+i,10));
+		assert(!Claimed(orders,(i+1)%Slots,7+i,11));
+	}
+	orders[0].role=Role::Rescue;
+	assert(!Claimed(orders,1,7,10));
+	orders[0].role=Role::Defend;
+	assert(Claimed(orders,1,7,10));
 	for(bool frozen:{false,true})
 	{
 		RescueMatcher pair;

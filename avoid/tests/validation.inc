@@ -139,6 +139,10 @@ static void ValidationLab()
 		g_Config.m_ClAvoid=1;
 		std::vector<double> time;
 		int duplicate=0,over=0,unsafe=0,saved=0,active[4]{};
+#ifdef LEGION_SQUAD_INTENTS
+		std::array<int,4> roles{};
+		int conflict=0;
+#endif
 		for(int t=0;t<600;++t)
 		{
 			const int victim=(t/100+pass)%4;
@@ -158,6 +162,17 @@ static void ValidationLab()
 			}
 			const double us=std::chrono::duration<double,std::micro>(Clock::now()-before).count();
 			time.push_back(us);
+#ifdef LEGION_SQUAD_INTENTS
+			for(int id:ids)
+			{
+				const auto &intent=squad.orders[id];
+				if(!intent.Current(id,f.w.GameTick()))continue;
+				++roles[int(intent.role)];
+				const auto &actual=inputs[id];
+				conflict+=actual.m_Direction!=intent.dir || actual.m_Jump!=intent.jump ||
+					actual.m_Hook!=intent.hook || actual.m_TargetX!=intent.x || actual.m_TargetY!=intent.y;
+			}
+#endif
 			over+=us>dummy_ai::Share(frame,1)+100;
 			for(int i:ids)for(int j=0;j<i;++j)
 				duplicate+=squad.jobs[i]>=0 && squad.jobs[i]==squad.jobs[j];
@@ -173,6 +188,10 @@ static void ValidationLab()
 		for(auto x:time)sum+=x;
 		std::printf("LONG frame=%.0f n=600 mean=%.2f p95=%.2f p99=%.2f max=%.2f over=%d duplicate=%d unsafeTicks=%d saved80=%d/6 active=%d,%d,%d,%d\n",
 			frame*1000,sum/600,time[569],time[593],time.back(),over,duplicate,unsafe,saved,active[0],active[1],active[2],active[3]);
+#ifdef LEGION_SQUAD_INTENTS
+		std::printf("ORDERS attack=%d defend=%d rescue=%d support=%d conflict=%d\n",roles[0],roles[1],roles[2],roles[3],conflict);
+		Require(!conflict,"published movement differs from outgoing command");
+#endif
 		Require(!duplicate,"duplicate assignment during squad validation");
 	}
 	// Disturb a captured height after the first plan. Use the same input

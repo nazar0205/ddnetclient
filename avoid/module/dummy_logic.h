@@ -25,6 +25,48 @@ constexpr int Slots=4;
 using Roster=std::array<int,Slots>;
 constexpr Roster EmptyRoster{-1,-1,-1,-1};
 
+#define LEGION_SQUAD_INTENTS 1
+enum class Role { Attack, Defend, Rescue, Support };
+struct Intent
+{
+	int id=-1,tick=-1,target=-1;
+	Role role=Role::Support;
+	int dir=0,jump=0,hook=0,x=0,y=0;
+	bool Current(int expected,int now) const {return expected>=0 && id==expected && tick==now;}
+};
+using Orders=std::array<Intent,Slots>;
+inline bool Claimed(const Orders &orders,int self,int target,int now)
+{
+	for(const auto &p:orders)
+		if(p.id>=0 && p.id!=self && p.tick==now && p.target==target &&
+			(p.role==Role::Attack || p.role==Role::Defend))return true;
+	return false;
+}
+// A short neutral input at the apex should not erase a learned reversal.
+// Longer stops break the cadence, as do missing observations.
+struct Turn
+{
+	int heading=0,run=0,turnPeriod=0,pause=0;
+	void Observe(int dir,int elapsed)
+	{
+		if(elapsed>3 || elapsed<1)*this={};
+		if(!dir)
+		{
+			if(++pause>2)*this={};
+			return;
+		}
+		if(dir!=heading)
+		{
+			turnPeriod=dir*heading<0?run+pause:0;
+			heading=dir;
+			run=0;
+		}
+		else run+=pause;
+		pause=0;
+		run=std::min(150,run+std::clamp(elapsed,1,3));
+	}
+};
+
 // Only divert a rescuer facing imminent danger for an actual freeze.
 // Keep geometry penalties soft: a wall can have a navigable detour.
 inline bool CanAssist(bool frozen,bool danger){return frozen || !danger;}

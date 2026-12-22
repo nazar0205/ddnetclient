@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Both builds use the same Build 115 physics.
+# Both builds use the same Build 118 physics.
 set -euo pipefail
 # Pin comparison inputs for both binaries. Additional candidate unit
 # checks still run separately in the full native workflow.
