@@ -579,16 +579,40 @@ public:
 		// anchor once the next pulse arrives. Check the actual arc first.
 		const bool launch=history.last>=0 && tick-history.last<8 && history.force.y<-3.f &&
 			self.Core()->m_Vel.y<-2.f && g_Config.m_ClAvoidAntiCeiling;
-		if(!repeat && !launch && nominal && nominal->n>1 && !nominal->gap[1])
+		// Ground friction often stops a fast shove sooner than walking
+		// backwards. Once it has slowed, recover a reserve for another
+		// hit. Only use fresh measured force and a nearby enabled tile.
+		const int side=history.force.x>0?1:history.force.x<0?-1:0;
+		bool edge=false;
+		if(side && history.last>=0 && tick-history.last<=3 && !launch &&
+			self.IsGrounded() && !original.m_Direction && !original.m_Jump &&
+			std::abs(history.force.x)>2.f && std::abs(history.force.y)<2.f)
+		{
+			const auto *k=self.Core();
+			const float vx=side*k->m_Vel.x;
+			const float accel=std::max(.1f,float(k->m_Tuning.m_GroundControlAccel));
+			const float friction=std::clamp(float(k->m_Tuning.m_GroundFriction),0.f,.99f);
+			if(vx>=-accel && vx*(1.f-friction)<=accel)
+			{
+				auto *map=source.Collision();
+				const int at=map->GetPureMapIndex(self.GetPos());
+				const int col=at%map->GetWidth();
+				const float gap=side*((col+(side>0?1:0))*32.f-k->m_Pos.x);
+				const float drift=std::abs(history.force.x)*friction/(1.f-friction);
+				if(col+side>=0 && col+side<map->GetWidth() && gap>=0.f && gap<=std::min(28.f,drift+4.f))
+					edge=Enabled((Tile(map->GetTileIndex(at+side))|Tile(map->GetFrontTileIndex(at+side))) & (Freeze|Deep|Live));
+			}
+		}
+		if(!repeat && !launch && !edge && nominal && nominal->n>1 && !nominal->gap[1])
 		{
 			history.pos=nominal->firstPosition;history.vel=nominal->firstVelocity;
 			history.tick=tick;history.id=id;
 			return false;
 		}
 		// Cover two observed intervals, including a delayed final tile contact.
-		const int n=repeat?std::clamp(history.period*2+4,12,26):launch?20:1;
+		const int n=repeat?std::clamp(history.period*2+4,12,26):launch?20:edge?10:1;
 		vec2 pos{},vel{};
-		auto run=[&](CNetObj_PlayerInput in,bool impulse,bool hook){
+		auto run=[&](CNetObj_PlayerInput in,bool impulse,bool hook,int pulse=0){
 			if(Clock::now()>=end)return -1;
 			sim.CopyWorldAvoid(&source);
 			sim.m_AvoidTargetId=sim.m_LocalClientId=id;
@@ -602,6 +626,7 @@ public:
 				if(!actor || Clock::now()>=end)return -1;
 				if(t && impulse && (repeat ? (tick+t-history.last)%history.period==0 :
 					t==std::max(1,4-(tick-history.last))))actor->AddVelocity(history.force);
+				if(pulse && t>=pulse)in.m_Direction=0;
 				if(t && hook)in.m_Hook=1;
 				actor->OnDirectInput(&in);
 				++sim.m_GameTick;
@@ -615,10 +640,10 @@ public:
 			}
 			return n;
 		};
-		const int base=run(original,repeat || launch,false);
+		const int base=run(original,repeat || launch || edge,false);
 		if(base<0)return false;
 		history.pos=pos;history.vel=vel;history.tick=tick;history.id=id;
-		if(base==n)return false;
+		if(base==n && !edge)return false;
 		const int away=history.force.x>0?-1:history.force.x<0?1:0;
 		bool changed=false;
 		int best=base;
@@ -632,6 +657,21 @@ public:
 		};
 		auto brake=original;
 		brake.m_Direction=away;
+		// Probe a bounded pulse with and without the projected force.
+		// No latch: the next input is always evaluated from scratch.
+		if((edge || (repeat && !launch && self.IsGrounded())) && away && !original.m_Direction)
+		{
+			for(int pulse:{1,2,3,4})
+			{
+				if(Clock::now()>=end)break;
+				if(run(brake,true,false,pulse)!=n || run(brake,false,false,pulse)!=n)continue;
+				history.pos=pos;history.vel=vel;
+				history.verified=true;
+				out=brake;
+				return true;
+			}
+		}
+		if(base==n || (!repeat && !launch))return false;
 		if(!launch && original.m_Direction!=away)check(brake,false);
 		if(best<n && !launch && original.m_Direction && away) {auto stop=original;stop.m_Direction=0;check(stop,false);}
 		if(best<n && allowAim && self.Core()->HookedPlayer()<0 && g_Config.m_ClAvoidAutoHook &&
@@ -935,7 +975,7 @@ public:
 			if(count<scenarioLimit && std::find(scenarios.begin(),scenarios.begin()+count,s)==scenarios.begin()+count)
 				scenarios[count++]=s;
 		};
-		if(ctx.pulls && ctx.hammer>=0 && g_Config.m_ClAvoidAntiHammer && g_Config.m_ClAvoidAntiPull)
+		if(!bot && ctx.pulls && ctx.hammer>=0 && g_Config.m_ClAvoidAntiHammer && g_Config.m_ClAvoidAntiPull)
 			include(combo && ctx.secondHammer>=0 ? Scenario::Combo : Scenario::Hit);
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
 		{
@@ -1118,7 +1158,7 @@ public:
 				// Only extend intervention after a simulated contact. Proximity
 				// alone cannot override movement or a voluntary hook.
 				int leadBrake=0;
-				if(early && g_Config.m_ClAvoidAntiPush && (ctx.impact || ctx.pulls || ctx.nearCount) &&
+				if(!bot && early && g_Config.m_ClAvoidAntiPush && (ctx.impact || ctx.pulls || ctx.nearCount) &&
 					(threats & (Pull|Push|Hammer)) && m_Base.n>1)
 				{
 					const auto travel=m_Base.points[m_Base.n-1]-k->m_Pos;
@@ -1219,7 +1259,7 @@ public:
 			}
 			// Prefer a short movement-only retreat from the predicted contact.
 			// Keep the full set of scenarios, including the opposite wall.
-			if(!options.pushDir && options.move && options.brake && g_Config.m_ClAvoidAntiPush &&
+			if(!bot && !options.pushDir && options.move && options.brake && g_Config.m_ClAvoidAntiPush &&
 				(cause & (Pull|Hammer|Push)) && (cause & (Freeze|Deep|Live)) &&
 				!(cause & (Death|Speedup)) && m_Base.n>1 && !overhead)
 			{
