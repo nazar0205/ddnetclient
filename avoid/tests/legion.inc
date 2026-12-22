@@ -1,3 +1,53 @@
+// Compare the same unseen impulse streams against both binaries. Phase,
+// interval and strength live only in this offline fixture.
+static void PressureRecovery()
+{
+#include "defaults.h"
+	g_Config.m_ClAvoid=g_Config.m_ClAvoidAntiPush=1;
+	unsigned rng=0x5B1437u+7919u*(std::getenv("PASS")?std::atoi(std::getenv("PASS")):1);
+	auto draw=[&](unsigned n){rng=rng*1664525u+1013904223u;return int((rng>>8)%n);};
+	for(int mode=0;mode<4;++mode)
+	{
+		int lost=0,changed=0,unsafeAim=0,retreat=0,released=0,eligible=0;
+		for(int j=0;j<48;++j)
+		{
+			AvoidFixture f(16);
+			const int side=j%2?1:-1;
+			const int gap=6+draw(24),period=4+draw(6),force=4+draw(9);
+			auto *p=f.w.GetCharacterById(0);
+			auto core=p->GetCore();
+			core.m_Pos.x=336+side*(16-gap);
+			p->SetCore(core);p->m_Pos=core.m_Pos;
+			if(mode==0 || mode==2)f.Column(10+side,TILE_FREEZE);
+			if(mode==1)f.Row(12+draw(4),TILE_FREEZE);
+			if(mode==2)f.Column(10-side*2,TILE_FREEZE);
+			CAvoid planner;
+			bool moved=false,overrode=false;
+			for(int t=0;t<42;++t)
+			{
+				if(t>=2 && t<24 && (t-2)%period==0)
+					p->AddVelocity(vec2(side*force,mode==1?-force:0));
+				auto in=f.manual;
+				in.m_TargetX=side*169;in.m_TargetY=-79;
+				if(mode==3)in.m_Fire=(t/6)&INPUT_STATE_MASK;
+				const auto before=in;
+				const bool applied=planner.Override(f.w,0,in,0,0.016f,in.m_Fire!=p->AvoidFire());
+				overrode|=applied;
+				moved|=in.m_Direction==-side;
+				if(in.m_Fire!=before.m_Fire || (planner.SteeringOnly() &&
+					(in.m_Jump!=before.m_Jump || in.m_Hook!=before.m_Hook ||
+						in.m_TargetX!=before.m_TargetX || in.m_TargetY!=before.m_TargetY)))++unsafeAim;
+				if(t==41){++eligible;released+=!applied;}
+				p->OnDirectInput(&in);++f.w.m_GameTick;p->OnPredictedInput(&in);f.w.Tick();
+				if(f.Lost()){++lost;break;}
+			}
+			changed+=overrode;retreat+=moved;
+		}
+		std::printf("EDGE-RECOVERY mode=%d n=48 lost=%d retreat=%d changed=%d released=%d eligible=%d inputErrors=%d\n",
+			mode,lost,retreat,changed,released,eligible,unsafeAim);
+		Require(!unsafeAim,"pressure steering changed a protected field");
+	}
+}
 static void EdgeCeiling()
 {
 #include "defaults.h"
@@ -38,6 +88,7 @@ static void EdgeCeiling()
 static void LegionLab()
 {
 	EdgeCeiling();
+	PressureRecovery();
 #include "defaults.h"
 	g_Config.m_ClAvoid=1;
 	g_Config.m_ClAvoidAntiPush=1;

@@ -3597,17 +3597,19 @@ public:
 				m_Intercept={};m_Crossing={};m_CombatTick=-1;
 				m_Status="DEFEND: flight";
 			}
+			bool braced=false;
 			if(protect && !m_LandingVerified && !guard && !field.pulls && field.melee<0 && command.m_Fire==previous.m_Fire &&
 				CAvoid::Brace(m_Shocks,world,m_Sim,*self,command,!rescue && !(command.m_Fire&1),end))
 			{
 				m_Air.id=-1;m_Intercept={};m_Crossing={};m_CombatTick=-1;
+				braced=m_Shocks.verified;
 				m_Status="DEFEND: impulse";
 			}
 			// A constant-input replay would cancel a scheduled second jump.
 			// An exact remaining landing trajectory is stronger evidence.
 			const bool landing=m_LandingVerified && m_Crossing.tick>=0 && !field.pulls && !field.imminent &&
 				(!pressured || (peer && peer->GetCid()==m_Crossing.target && !(peer->AvoidInput().m_Fire&1)));
-			if(defend && !landing && (!checked || guard || flight || impulse || field.count>1) && Clock::now()<end)
+			if(defend && !braced && !landing && (!checked || guard || flight || impulse || field.count>1) && Clock::now()<end)
 			{
 				// Share the actual Avoid engine but never its manual player's
 				// history or budget. A changed aim cannot redirect a swing.

@@ -5,6 +5,23 @@
 #include <cmath>
 
 namespace avoid {
+// Discrete stopping distance after the next steering input. Treat
+// the readout as a search hint, never a contact or a safety certificate.
+inline float BrakeRoom(float closing,float decel,int latency)
+{
+	if(closing<=0.f)return 0.f;
+	decel=std::max(.1f,decel);
+	const float steps=std::max(0.f,std::ceil(closing/decel)-1.f);
+	return closing*std::clamp(latency,0,10)+steps*(closing-.5f*decel*(steps+1.f));
+}
+inline int Retreat(float dx,float dy,float vx,float decel,int latency)
+{
+	const float reach=std::abs(dx);
+	if(reach<1.f || reach<.5f*std::abs(dy))return 0;
+	const float closing=dx>0?vx:-vx;
+	const float margin=std::min(96.f,16.f+BrakeRoom(closing,decel,latency));
+	return reach<=margin?(dx>0?-1:1):0;
+}
 struct Action { int dir, jump, hook, x, y; };
 inline bool Same(Action a, Action b)
 {

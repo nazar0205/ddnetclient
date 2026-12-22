@@ -535,6 +535,7 @@ public:
 	struct Impulses
 	{
 		int id=-1,tick=-1,last=-1,period=0;
+		bool verified=false;
 		vec2 pos{},vel{},force{};
 		bool Observe(CCharacter &self,int now)
 		{
@@ -572,6 +573,7 @@ public:
 		const int tick=source.GameTick(),id=self.GetCid();
 		const auto original=out;
 		const bool repeat=history.Observe(self,tick);
+		history.verified=false;
 		if(!g_Config.m_ClAvoidAntiPush || !g_Config.m_ClAvoidAutoMove || !g_Config.m_ClAvoidAutoBrake)return false;
 		// An upward launch may leave too little time to fire a ground
 		// anchor once the next pulse arrives. Check the actual arc first.
@@ -583,7 +585,8 @@ public:
 			history.tick=tick;history.id=id;
 			return false;
 		}
-		const int n=repeat?std::clamp(history.period*2+3,10,24):launch?20:1;
+		// Cover two observed intervals, including a delayed final tile contact.
+		const int n=repeat?std::clamp(history.period*2+4,12,26):launch?20:1;
 		vec2 pos{},vel{};
 		auto run=[&](CNetObj_PlayerInput in,bool impulse,bool hook){
 			if(Clock::now()>=end)return -1;
@@ -616,33 +619,55 @@ public:
 		if(base<0)return false;
 		history.pos=pos;history.vel=vel;history.tick=tick;history.id=id;
 		if(base==n)return false;
-		const int away=history.force.x>0?-1:1;
+		const int away=history.force.x>0?-1:history.force.x<0?1:0;
 		bool changed=false;
 		int best=base;
 		auto check=[&](CNetObj_PlayerInput in,bool hook){
 			const int safe=run(in,true,hook);
+			// Never trade safety without the assumed impulse for a better
+			// hypothetical outcome. A timeout is not a successful replay.
 			if(safe<=best || run(in,false,hook)!=n)return;
 			history.pos=pos;history.vel=vel;
 			out=in;best=safe;changed=true;
 		};
 		auto brake=original;
 		brake.m_Direction=away;
-		if(!launch)check(brake,false);
+		if(!launch && original.m_Direction!=away)check(brake,false);
+		if(best<n && !launch && original.m_Direction && away) {auto stop=original;stop.m_Direction=0;check(stop,false);}
 		if(best<n && allowAim && self.Core()->HookedPlayer()<0 && g_Config.m_ClAvoidAutoHook &&
 			g_Config.m_ClAvoidSmartHook && g_Config.m_ClAvoidAutoAim && g_Config.m_ClAvoidSmartHookRelease)
 		{
+			// On upward impacts keep a downward terrain attachment, or aim
+			// at the floor just beyond the hook's launch offset. A vertical
+			// ray can start inside the ground when the character is low.
+			if(launch)
+			{
+				auto catchFall=brake;
+				const auto *k=self.Core();
+				catchFall.m_Hook=k->m_HookState==HOOK_IDLE ||
+					(k->m_HookState==HOOK_GRABBED && k->m_HookPos.y>k->m_Pos.y);
+				const int side=away?away:k->m_Vel.x>0?-1:1;
+				for(int x:{0,side*320,-side*320})
+				{
+					if(best==n || Clock::now()>=end)break;
+					catchFall.m_TargetX=x;
+					catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;
+					check(catchFall,true);
+				}
+			}
 			for(int y:{1200,240,75,-200})
 			{
 				if(Clock::now()>=end || best==n)break;
 				auto anchor=brake;
-				anchor.m_TargetX=away*300;anchor.m_TargetY=y;
+				anchor.m_TargetX=(away?away:1)*300;anchor.m_TargetY=y;
 				const auto *k=self.Core();
 				anchor.m_Hook=k->m_HookState==HOOK_IDLE || (k->m_HookState==HOOK_GRABBED &&
 					k->m_HookPos.y>k->m_Pos.y && history.force.y<0.f);
 				check(anchor,true);
 			}
 		}
-		if(launch && best<n)check(brake,false);
+		if(launch && best<n && original.m_Direction!=away)check(brake,false);
+		history.verified=changed && best==n;
 		return changed;
 	}
 
@@ -904,7 +929,14 @@ public:
 		int count = 1;
 		// Reserve room for baseline and at least three responses when possible.
 		const int scenarioLimit = std::clamp(ctx.limit / 4, 1, (int)scenarios.size());
-		auto include = [&](Scenario s) { if(count < scenarioLimit) scenarios[count++] = s; };
+		// Reserve a joint replay before low-priority variations can fill
+		// the budget. A held pull continues through the simulated hit.
+		auto include = [&](Scenario s) {
+			if(count<scenarioLimit && std::find(scenarios.begin(),scenarios.begin()+count,s)==scenarios.begin()+count)
+				scenarios[count++]=s;
+		};
+		if(ctx.pulls && ctx.hammer>=0 && g_Config.m_ClAvoidAntiHammer && g_Config.m_ClAvoidAntiPull)
+			include(combo && ctx.secondHammer>=0 ? Scenario::Combo : Scenario::Hit);
 		if(ctx.pulls && g_Config.m_ClAvoidAntiPull)
 		{
 			include(Scenario::Release);
@@ -1083,7 +1115,19 @@ public:
 				const bool overhead = g_Config.m_ClAvoidAntiCeiling && (cause & Fly) && k->m_Vel.y < -0.5f;
 				const bool risingHook = g_Config.m_ClAvoidAntiCeilingHook && manual.hook && o.lifting;
 				const int bonus = (overhead ? 3 : 0) + (risingHook || o.swing ? 1 + o.releaseBias/15 : 0);
-				if(!Enabled(threats) || (tth > window + bonus && !(o.jointLaunch && (cause & Fly)))) worst.reasons = 0;
+				// Only extend intervention after a simulated contact. Proximity
+				// alone cannot override movement or a voluntary hook.
+				int leadBrake=0;
+				if(early && g_Config.m_ClAvoidAntiPush && (ctx.impact || ctx.pulls || ctx.nearCount) &&
+					(threats & (Pull|Push|Hammer)) && m_Base.n>1)
+				{
+					const auto travel=m_Base.points[m_Base.n-1]-k->m_Pos;
+					const float accel=local->IsGrounded()?k->m_Tuning.m_GroundControlAccel:k->m_Tuning.m_AirControlAccel;
+					const float vx=m_Base.firstVelocity.x;
+					if(avoid::Retreat(travel.x,travel.y,vx,accel,1+leadTicks))
+						leadBrake=std::clamp(int(std::abs(vx)/std::max(.1f,accel)),0,6);
+				}
+				if(!Enabled(threats) || (tth > window + bonus + leadBrake && !(o.jointLaunch && (cause & Fly)))) worst.reasons = 0;
 			}
 			return worst;
 		};
@@ -1171,6 +1215,21 @@ public:
 						options.pushEdge = true;
 						options.pushStop = k->m_Vel.x*manual.dir<=0.f;
 					}
+				}
+			}
+			// Prefer a short movement-only retreat from the predicted contact.
+			// Keep the full set of scenarios, including the opposite wall.
+			if(!options.pushDir && options.move && options.brake && g_Config.m_ClAvoidAntiPush &&
+				(cause & (Pull|Hammer|Push)) && (cause & (Freeze|Deep|Live)) &&
+				!(cause & (Death|Speedup)) && m_Base.n>1 && !overhead)
+			{
+				const vec2 d=m_Base.points[m_Base.n-1]-k->m_Pos;
+				const float accel=local->IsGrounded()?k->m_Tuning.m_GroundControlAccel:k->m_Tuning.m_AirControlAccel;
+				const int retreat=avoid::Retreat(d.x,d.y,m_Base.firstVelocity.x,accel,1+leadTicks);
+				if(retreat && manual.dir!=retreat && lateral(-retreat,32.f))
+				{
+					options.pushDir=retreat;
+					options.hardBrake=base.safe<3;
 				}
 			}
 			// A terrain anchor can overpower counter-steering at a side
@@ -1434,7 +1493,9 @@ public:
 			Brace(m_Impulses,source,m_Sim,*local,input,o.aim && !manual.hook,ctx.deadline,&path))
 		{
 			m_Expected=m_Impulses.vel;m_ExpectedPos=m_Impulses.pos;
-			m_HavePlan=m_Verified=m_SteeringOnly=m_Drawing=false;
+			m_HavePlan=m_Verified=m_Drawing=false;
+			m_SteeringOnly=input.m_Hook==manual.hook && input.m_TargetX==manual.x && input.m_TargetY==manual.y &&
+				input.m_Jump==manual.jump;
 			applied=true;
 		}
 		const char *state = emergency ? "Emergency" : applied ? "Avoiding" : m_Danger || d.aborted ? "Predicting" : "Idle";

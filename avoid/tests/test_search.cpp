@@ -54,6 +54,19 @@ static void CheckTimelineDedup()
 }
 
 int main(){
+ for(int speed=0;speed<=40;++speed)for(int a=1;a<=8;++a){
+  const float decel=.5f*a;
+  float exact=0;
+  for(float v=speed-decel;v>0;v-=decel)exact+=v;
+  assert(BrakeRoom(speed,decel,0)==exact);
+  for(int side:{-1,1}){
+   assert(Retreat(side*10,0,side*speed,decel,1)==-side);
+   assert(Retreat(side*30,0,-side*speed,decel,1)==0);
+   assert(!Retreat(0,side*10,speed,decel,2));
+  }
+ }
+ assert(!Retreat(44,0,4,2,1) && Retreat(44,0,12,2,1)==-1);
+ std::cout<<"PASS discrete stopping distance and directional margins\n";
  CheckTimelineDedup();
  {
   const Action a{1,0,0,100,0};
