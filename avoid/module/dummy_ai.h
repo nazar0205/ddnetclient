@@ -3321,8 +3321,9 @@ public:
 			const int stop=assigned==-2?MAX_CLIENTS:only+1;
 			for(int i=first;i>=0 && i<stop && i<MAX_CLIENTS;++i)
 			{
+				if(i==selfId || !Allied(i))continue;
 				auto *p=world.GetCharacterById(i);
-				if(!p || i==selfId || !Allied(i) || !self->CanCollide(i))continue;
+				if(!p || !self->CanCollide(i))continue;
 				const float d=distance(self->GetPos(),p->GetPos());
 				if(d>range)continue;
 				const bool frozen=Frozen(*p);
@@ -3393,8 +3394,9 @@ public:
 		auto *peer=world.GetCharacterById(threat);
 		const bool pressured=peer && (peer->Core()->HookedPlayer()==selfId ||
 			(distance(self->GetPos(),peer->GetPos())<80.f && peer->AvoidHammerReady()));
+		// The 14-tick replay includes the identical 9-tick prefix.
 		const bool defend=g_Config.m_ClAvoidDummySelfDefense &&
-			(RiskSoon(world,*self,9) || (pressured && RiskSoon(world,*self,14)) ||
+			(RiskSoon(world,*self,pressured?14:9) ||
 			(pressured && TileRisk(*world.Collision(),self->GetPos()+self->Core()->m_Vel*4.f)));
 		const auto end=std::min(m_End,Clock::now()+std::chrono::microseconds(
 			std::clamp(g_Config.m_ClAvoidDummyBudget,500,frame>0.019f?1150:1850)));
