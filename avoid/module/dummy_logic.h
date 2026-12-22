@@ -25,6 +25,10 @@ constexpr int Slots=4;
 using Roster=std::array<int,Slots>;
 constexpr Roster EmptyRoster{-1,-1,-1,-1};
 
+// Only divert a rescuer facing imminent danger for an actual freeze.
+// Keep geometry penalties soft: a wall can have a navigable detour.
+inline bool CanAssist(bool frozen,bool danger){return frozen || !danger;}
+
 // Keep existing assignments for near ties, but allow a safe teammate
 // to take over from a rescuer headed into a hazard.
 inline float RescueCost(float gap,float future,bool blocked,bool crowded,bool danger,bool retained,bool attached)

@@ -1343,7 +1343,16 @@ public:
 		if(bot && (!d.index || !d.best.complete || d.best.safe<o.horizon || d.best.reasons ||
 			d.best.future>=6000 || !d.baseline.reasons || d.baseline.safe>=o.horizon))
 		{
-			m_HavePlan = m_ExpectedValid = false;
+			// No override still advances observation history. The baseline
+			// already holds the nominal first step, even in a multi-threat search.
+			m_HavePlan = false;
+			m_LastId = id;
+			m_LastTick = source.GameTick();
+			m_Manual = manual;
+			m_ExpectedValid = d.baseline.complete && !d.baseline.uncertain &&
+				m_Base.n > 1 && !m_Base.gap[1];
+			m_Expected = m_ExpectedValid ? m_Base.firstVelocity : k->m_Vel;
+			if(m_ExpectedValid) m_ExpectedPos = m_Base.firstPosition;
 			m_EdgePushDir = 0;
 			return false;
 		}

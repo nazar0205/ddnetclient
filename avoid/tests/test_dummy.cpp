@@ -5,6 +5,15 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	for(bool frozen:{false,true})
+	{
+		RescueMatcher pair;
+		const float cost=CanAssist(frozen,true)?RescueCost(100,100,true,false,true,false,false):-1.f;
+		pair.Add(7,frozen,false,{-1.f,cost,-1.f,-1.f});
+		pair.Add(8,frozen,false,{cost,-1.f,-1.f,-1.f});
+		assert((pair.Result()==(frozen?Roster{8,7,-1,-1}:EmptyRoster)));
+	}
+	assert(CanAssist(false,false) && CanAssist(true,false));
 	RescueMatcher relief;
 	const float danger=RescueCost(64,48,false,false,true,true,true);
 	const float clear=RescueCost(160,144,false,false,false,false,false);

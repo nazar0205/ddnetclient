@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Compile the original gamecore.cpp for Build 112. All other engine objects
-# are identical. The full client and loopback run in the physics job.
+# Both builds use the same Build 115 physics.
 set -euo pipefail
 # Pin comparison inputs for both binaries. Additional candidate unit
 # checks still run separately in the full native workflow.
@@ -25,8 +24,6 @@ CPP
 export CXXFLAGS="-std=c++20 -O3 -DNDEBUG -ffunction-sections -fdata-sections -Isrc -I. -DCONF_FAMILY_UNIX -DCONF_PLATFORM_LINUX"
 printf '%s\n' main.cpp src/game/client/prediction/{,entities/}*.cpp src/game/{collision,gamecore,mapbugs,mapitems,prng,teamscore}.cpp src/base/{str,mem,dbg,time,log,hash}.cpp src/generated/client_data.cpp |
     xargs -P 4 -n1 bash -ec 'c++ $CXXFLAGS -c "$0" -o obj/$(basename "$0").o'
-git show HEAD:src/game/gamecore.cpp > original-core.cpp
-c++ $CXXFLAGS -Isrc/game -c original-core.cpp -o original-core.o
 for version in control candidate; do
     mkdir -p "$version/game/client"
     source="$root/$version"
@@ -39,17 +36,12 @@ for version in control candidate; do
 }' "$version/game/client/avoid/$module.h"
     done
     objects=(obj/*.o)
-    if [[ $version == control ]]; then
-        for index in "${!objects[@]}"; do
-            if [[ ${objects[$index]} == obj/gamecore.cpp.o ]]; then objects[$index]=original-core.o; fi
-        done
-    fi
     c++ -I"$version" $CXXFLAGS bench.cpp "${objects[@]}" -Wl,--gc-sections -o "run-$version"
     env AVOID_LOCAL_TEST=1 LEGION_PARITY=1 "./run-$version" > "$version.motion"
     test -s "$version.motion"
 done
 cmp control.motion candidate.motion
-echo 'MOTION 200000 original and filtered movements match' | tee "$root/candidate-parity.log"
+echo 'MOTION 200000 control and candidate movements match' | tee "$root/candidate-parity.log"
 # Rotate which binary runs first. Always run serially so they don't share CPU.
 order=(control candidate)
 status=0

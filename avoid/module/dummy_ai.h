@@ -3131,7 +3131,7 @@ public:
 				for(int s=0;s<dummy_ai::Slots;++s)
 				{
 					auto *r=rescuers[s];
-					if(!r || r==p || !r->CanCollide(i))continue;
+					if(!r || r==p || !dummy_ai::CanAssist(frozen,danger[s]) || !r->CanCollide(i))continue;
 					const float gap=distance(r->GetPos(),p->GetPos());
 					if(gap>g_Config.m_ClAvoidDummyRange)continue;
 					const bool blocked=map->IntersectLine(r->GetPos(),p->GetPos(),nullptr,nullptr)!=0;
@@ -3315,15 +3315,18 @@ public:
 		float rescueRank=1e30f;
 		if(rescueEnabled && dummy_ai::RescueEnabled(mode,g_Config.m_ClAvoidDummyAutoRescue))
 		{
-			for(int i=0;i<MAX_CLIENTS;++i)
+			// The team matcher already selected at most one eligible ID.
+			const int only=assigned>=0?assigned:m_RescueId;
+			const int first=assigned==-2?0:only;
+			const int stop=assigned==-2?MAX_CLIENTS:only+1;
+			for(int i=first;i>=0 && i<stop && i<MAX_CLIENTS;++i)
 			{
 				auto *p=world.GetCharacterById(i);
-				if(assigned!=-2 && i!=assigned && (assigned>=0 || i!=m_RescueId))continue;
 				if(!p || i==selfId || !Allied(i) || !self->CanCollide(i))continue;
 				const float d=distance(self->GetPos(),p->GetPos());
 				if(d>range)continue;
 				const bool frozen=Frozen(*p);
-				const bool risk=g_Config.m_ClAvoidDummyPredictRescue && (TileRisk(*world.Collision(),p->GetPos()) || RiskSoon(world,*p,8));
+				const bool risk=!frozen && g_Config.m_ClAvoidDummyPredictRescue && (TileRisk(*world.Collision(),p->GetPos()) || RiskSoon(world,*p,8));
 				if(assigned==-1 && (frozen || risk))continue;
 				bool pending=i==m_RescueId;
 				if(pending && !frozen && !risk)
@@ -3494,6 +3497,7 @@ public:
 					else m_Defense.Reset();
 				}
 			}
+			const int predictedHook=command.m_Hook, predictedFire=command.m_Fire;
 			// This is the last mutable packet. An escape must not introduce
 			// an ally hook, even after aim quantization or a deadline.
 			if(command.m_Hook && !SafeHook(world,*self,target,
@@ -3519,6 +3523,8 @@ public:
 					}
 				}
 			}
+			// A forecast for the pre-filter packet cannot diagnose a push.
+			if(command.m_Hook!=predictedHook || command.m_Fire!=predictedFire)m_Defense.Reset();
 			if(command.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
 			m_Command=command;
 			m_CommandTick=tick;
