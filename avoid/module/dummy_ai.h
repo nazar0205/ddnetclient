@@ -3484,7 +3484,7 @@ public:
 				// history or budget. A changed aim cannot redirect a swing.
 				auto safe=command;
 				const bool firing=command.m_Fire!=previous.m_Fire;
-				if(m_Defense.Override(world,selfId,safe,0,frame,firing,nullptr,(impulse || lowRoof)?Clock::now()+(end-Clock::now())/2:end))
+				if(m_Defense.Override(world,selfId,safe,0,frame,firing,nullptr,(impulse || lowRoof)?Clock::now()+(end-Clock::now())/2:end,team && rescue))
 				{
 					Action step{safe.m_Direction,safe.m_Jump,safe.m_Hook,false,vec2(safe.m_TargetX,safe.m_TargetY)};
 					if((!firing || (safe.m_TargetX==command.m_TargetX && safe.m_TargetY==command.m_TargetY)) &&
@@ -3524,7 +3524,7 @@ public:
 				}
 			}
 			// A forecast for the pre-filter packet cannot diagnose a push.
-			if(command.m_Hook!=predictedHook || command.m_Fire!=predictedFire)m_Defense.Reset();
+			if(team && rescue && (command.m_Hook!=predictedHook || command.m_Fire!=predictedFire))m_Defense.Reset();
 			if(command.m_Fire!=previous.m_Fire)m_LastFireTick=tick;
 			m_Command=command;
 			m_CommandTick=tick;

@@ -670,7 +670,7 @@ public:
 	bool SteeringOnly() const { return m_SteeringOnly; }
 
 	bool Override(CGameWorld &source, int id, CNetObj_PlayerInput &input, int lead = 0, float frame = 0.016f, bool fireChanged = false, CAiBudget *budget = nullptr,
-		Clock::time_point cutoff = Clock::time_point::max())
+		Clock::time_point cutoff = Clock::time_point::max(), bool observeRescue = false)
 	{
 		CAiBudget::Scope charge(budget, CAiBudget::Avoid, source.GameTick(), frame);
 		const auto start = Clock::now();
@@ -1343,16 +1343,19 @@ public:
 		if(bot && (!d.index || !d.best.complete || d.best.safe<o.horizon || d.best.reasons ||
 			d.best.future>=6000 || !d.baseline.reasons || d.baseline.safe>=o.horizon))
 		{
-			// No override still advances observation history. The baseline
-			// already holds the nominal first step, even in a multi-threat search.
-			m_HavePlan = false;
-			m_LastId = id;
-			m_LastTick = source.GameTick();
-			m_Manual = manual;
-			m_ExpectedValid = d.baseline.complete && !d.baseline.uncertain &&
-				m_Base.n > 1 && !m_Base.gap[1];
-			m_Expected = m_ExpectedValid ? m_Base.firstVelocity : k->m_Vel;
-			if(m_ExpectedValid) m_ExpectedPos = m_Base.firstPosition;
+			m_HavePlan = m_ExpectedValid = false;
+			// Only team rescues opt in. Keep ordinary combat independent
+			// of forecasts from rejected candidates.
+			if(observeRescue)
+			{
+				m_LastId = id;
+				m_LastTick = source.GameTick();
+				m_Manual = manual;
+				m_ExpectedValid = d.baseline.complete && !d.baseline.uncertain &&
+					m_Base.n > 1 && !m_Base.gap[1];
+				m_Expected = m_ExpectedValid ? m_Base.firstVelocity : k->m_Vel;
+				if(m_ExpectedValid) m_ExpectedPos = m_Base.firstPosition;
+			}
 			m_EdgePushDir = 0;
 			return false;
 		}
