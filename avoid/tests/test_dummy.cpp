@@ -127,6 +127,10 @@ int main()
 	assert(CombatHorizon(50,0,false,true)==18);
 	std::array<bool,25> cells{};cells.fill(true);
 	cells[2*5+3]=false;cells[1*5+3]=false;
+	int probes=0;
+	assert(FindWaypoint<5>([&](int){++probes;return true;},12,2,2)==12 && probes==0);
+	std::array<int,25> calls{};
+	assert(FindWaypoint<5>([&](int i){assert(!calls[i]++);return cells[i];},12,4,2)==Waypoint<5>(cells,12,4,2));
 	const int waypoint=Waypoint<5>(cells,12,4,2);
 	assert(waypoint!=12 && cells[waypoint]);
 	cells.fill(false);assert(Waypoint<5>(cells,12,4,2)==12);

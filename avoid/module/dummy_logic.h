@@ -207,7 +207,7 @@ inline int CombatHorizon(int requested,int power,bool busy,bool adaptive)
 }
 // Fixed-size flood search is a geometric hint, not a physics path.
 // Return a cell up to two steps along the best reachable route.
-template<int N> int Waypoint(const std::array<bool,N*N>&freeCells,int start,int gx,int gy)
+template<int N,class Passable> int FindWaypoint(Passable passable,int start,int gx,int gy)
 {
 	static_assert(N>2 && N%2==1);
 	if(start<0||start>=N*N)return start;
@@ -221,17 +221,23 @@ template<int N> int Waypoint(const std::array<bool,N*N>&freeCells,int start,int 
 		const int i=queue[head++],x=i%N,y=i/N;
 		const int d=(x-gx)*(x-gx)+(y-gy)*(y-gy);
 		if(d<bestDist){bestDist=d;best=i;}
+		if(!d)break;
 		for(int j=0;j<4;++j)
 		{
 			const int nx=x+(j==0?1:j==1?-1:0),ny=y+(j==2?1:j==3?-1:0);
 			if(nx<0||ny<0||nx>=N||ny>=N)continue;
 			const int next=ny*N+nx;
-			if(parent[next]>=0||!freeCells[next])continue;
+			if(parent[next]!=-1)continue;
+			if(!passable(next)){parent[next]=-2;continue;}
 			parent[next]=i;queue[tail++]=next;
 		}
 	}
 	while(best!=start && parent[best]!=start && parent[parent[best]]!=start)best=parent[best];
 	return best;
+}
+template<int N> int Waypoint(const std::array<bool,N*N>&freeCells,int start,int gx,int gy)
+{
+	return FindWaypoint<N>([&](int i){return freeCells[i];},start,gx,gy);
 }
 inline int Fire(int counter,bool press,int mask)
 {

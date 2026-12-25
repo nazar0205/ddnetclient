@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Both builds use the same Build 119 physics.
+# Both controllers run against the same pinned DDNet world and scenarios.
 set -euo pipefail
 # Pin comparison inputs for both binaries. Additional candidate unit
 # checks still run separately in the full native workflow.

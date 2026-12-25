@@ -2,7 +2,7 @@ name: Avoid Android
 on:
   workflow_dispatch:
   push:
-    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work, legion-90-planning-20261217, legion-91-max-performance, legion-aggressive-safety-20261217, legion-96-training-20261217, legion-97-tactics, build-101-legion, build-102-legion, build-106-avoid, aggressive-4-training, legion-5-training, legion-115-audit, legion-6-training, avoid-7-training, legion-6-adaptive]
+    branches: [avoid-android, build-49, build49-audit-20261216, build49-anti-push-20261216, legion-antipush-lab-20261216, work, legion-90-planning-20261217, legion-91-max-performance, legion-aggressive-safety-20261217, legion-96-training-20261217, legion-97-tactics, build-101-legion, build-102-legion, build-106-avoid, aggressive-4-training, legion-5-training, legion-115-audit, legion-6-training, avoid-7-training, legion-6-adaptive, legion-7-selfplay]
     paths: ['avoid/**', '!avoid/**/*.md', '.github/workflows/avoid-android.yml']
 permissions:
   contents: read
@@ -207,7 +207,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: 6a3467142b09aeea0dd3da04114f429823214be6
+        ref: 7f3fe80eddca40709ac645847555b740e6a7aeb8
         path: control
         persist-credentials: false
 
