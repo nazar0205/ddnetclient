@@ -535,7 +535,7 @@ public:
 	struct Impulses
 	{
 		int id=-1,tick=-1,last=-1,period=0;
-		bool verified=false;
+		bool verified=false,invalid=false;
 		vec2 pos{},vel{},force{};
 		bool Observe(CCharacter &self,int now)
 		{
@@ -549,7 +549,7 @@ public:
 			// correction cannot be measured as a new impulse, but it does not
 			// erase an independently confirmed cadence. Rebase in Brace.
 			if(now==tick)return period>0 && now-last<period;
-			if(now!=tick+1 || distance(pos,self.GetPos())>2.f)
+			if(invalid || now!=tick+1 || distance(pos,self.GetPos())>2.f)
 			{
 				if(now-last>12){last=-1;period=0;force={};}
 				else if(period && now-last>=period)period=0;
@@ -605,12 +605,17 @@ public:
 		}
 		if(!repeat && !launch && !edge && nominal && nominal->n>1 && !nominal->gap[1])
 		{
+			history.invalid=false;
 			history.pos=nominal->firstPosition;history.vel=nominal->firstVelocity;
 			history.tick=tick;history.id=id;
 			return false;
 		}
 		// Cover two observed intervals, including a delayed final tile contact.
-		const int n=repeat?std::clamp(history.period*2+4,12,26):launch?20:edge?10:1;
+		int lead=4;
+#ifdef LEGION_OFFLINE_SEARCH
+		lead=LegionProbeLead();
+#endif
+		const int n=repeat?std::clamp(history.period*2+lead,12,26):launch?20:edge?10:1;
 		vec2 pos{},vel{};
 		auto run=[&](CNetObj_PlayerInput in,bool impulse,bool hook,int pulse=0){
 			if(Clock::now()>=end)return -1;
@@ -642,6 +647,7 @@ public:
 		};
 		const int base=run(original,repeat || launch || edge,false);
 		if(base<0)return false;
+		history.invalid=false;
 		history.pos=pos;history.vel=vel;history.tick=tick;history.id=id;
 		if(base==n && !edge)return false;
 		const int away=history.force.x>0?-1:history.force.x<0?1:0;
@@ -687,12 +693,16 @@ public:
 				catchFall.m_Hook=k->m_HookState==HOOK_IDLE ||
 					(k->m_HookState==HOOK_GRABBED && k->m_HookPos.y>k->m_Pos.y);
 				const int side=away?away:k->m_Vel.x>0?-1:1;
+				// A held terrain hook ignores aim until released. Do not
+				// spend the remaining budget replaying identical casts.
+				const bool held=catchFall.m_Hook && k->m_HookState==HOOK_GRABBED;
 				for(int x:{0,side*320,-side*320})
 				{
 					if(best==n || Clock::now()>=end)break;
 					catchFall.m_TargetX=x;
 					catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;
 					check(catchFall,true);
+					if(held)break;
 				}
 			}
 			for(int y:{1200,240,75,-200})
@@ -703,6 +713,7 @@ public:
 				const auto *k=self.Core();
 				anchor.m_Hook=k->m_HookState==HOOK_IDLE || (k->m_HookState==HOOK_GRABBED &&
 					k->m_HookPos.y>k->m_Pos.y && history.force.y<0.f);
+				if(anchor.m_Hook && k->m_HookState==HOOK_GRABBED && launch)break;
 				check(anchor,true);
 			}
 		}

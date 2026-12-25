@@ -110,6 +110,11 @@ static void Legion5Lab(bool armed=false)
 				if(variant==1 && !owner->m_FreezeTime)break;
 			}
 			const float gap=distance(p->GetPos(),owner->GetPos());
+			if(std::getenv("LEGION_INCIDENTS") && (lost || (variant==1 && owner->m_FreezeTime) ||
+				(variant==0 && gap>140.f) || (variant==3 && !contact)))
+				std::printf("INCIDENT seed=%d variant=%d armed=%d trial=%d slot=%d lag=%d reason=%s gap=%.1f action=%s\n",
+					seed,variant,armed,trial,id,lag,lost?"unsafe":variant==1?"rescue_timeout":variant==0?"follow_timeout":"no_contact",
+					gap,ai.Status());
 			drift+=int(gap);
 			safe+=!lost;contacts+=contact;
 			reached+=!lost && (variant==1?!owner->m_FreezeTime:gap<=140.f);

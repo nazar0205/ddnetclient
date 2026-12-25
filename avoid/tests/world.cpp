@@ -1,3 +1,12 @@
+// Only this translation unit exposes the offline parameter sweep.
+#include <cstdlib>
+#define LEGION_OFFLINE_SEARCH
+[[maybe_unused]] static int LegionProbeLead()
+{
+	const char *raw=std::getenv("LEGION_PROBE_LEAD");
+	const int n=raw?std::atoi(raw):4;
+	return n>=2 && n<=8?n:4;
+}
 #include <game/client/avoid/avoid.h>
 #include <game/client/avoid/hammer.h>
 #include <game/client/avoid/hook_aim.h>
@@ -1544,6 +1553,7 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_EDGE_ONLY")){PressureRecovery();return 0;}
 	if(std::getenv("LEGION_PARITY")){MotionParity();return 0;}
 	if(std::getenv("LEGION_LAB5"))
 	{

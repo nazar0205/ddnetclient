@@ -1,3 +1,4 @@
+#include "ai_budget.h"
 #include "dummy_logic.h"
 #include <cassert>
 #include <iostream>
@@ -5,6 +6,11 @@ int main()
 {
 	using namespace dummy_ai;
 	static_assert(Slots==4);
+	CAiBudget ledger;
+	assert(ledger.Slice(1,.016f,4,0,false)==850);
+	assert(ledger.Slice(1,.016f,4,0,false)==850);
+	assert(ledger.Slice(1,.016f,4,1,false)==3400/3);
+	assert(ledger.Slice(2,.025f,4,1,true)==460);
 	Turn turn;
 	for(int i=0;i<8;++i)turn.Observe(-1,1);
 	turn.Observe(0,1);turn.Observe(1,1);

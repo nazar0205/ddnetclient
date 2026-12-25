@@ -6,6 +6,7 @@ static void ValidationLab()
 	using Clock=std::chrono::steady_clock;
 	const int pass=std::getenv("PASS")?std::clamp(std::atoi(std::getenv("PASS")),1,10000):1;
 	const char *names[]={"jump","hook","run","hammer","duel","ceiling","floor","crossfire"};
+	if(!std::getenv("LEGION_TEAM_ONLY"))
 	for(int mode=0;mode<8;++mode)
 	for(int ms:{0,50,100,150})
 	{
@@ -85,6 +86,9 @@ static void ValidationLab()
 				f.w.Tick();
 				if(p->m_FreezeTime)break;
 			}
+			if(std::getenv("LEGION_INCIDENTS") && (p->m_FreezeTime || !q->m_FreezeTime))
+				std::printf("INCIDENT seed=%d mode=%s ms=%d trial=%d slot=%d reason=%s action=%s\n",
+					pass,names[mode],ms,j,id,p->m_FreezeTime?"self_freeze":"missed_target",ai.Status());
 			safe+=!p->m_FreezeTime;
 			if(p->m_FreezeTime || !q->m_FreezeTime)continue;
 			++win;
@@ -194,6 +198,7 @@ static void ValidationLab()
 #endif
 		Require(!duplicate,"duplicate assignment during squad validation");
 	}
+	if(std::getenv("LEGION_TEAM_ONLY"))return;
 	// Disturb a captured height after the first plan. Use the same input
 	// ownership order as controls.cpp, including a manual hook cancellation.
 	for(int layout=0;layout<4;++layout)

@@ -23,7 +23,8 @@ public:
 	{
 		Begin(tick,frame);
 		const unsigned bit=1u<<std::clamp(slot,0,3);
-		const int waiting=std::max(1,active-m_Decided);
+		// A duplicate callback must leave a share for every unseen slot.
+		const int waiting=std::max(1,active-m_Decided+int((m_Slots&bit)!=0));
 		if(!(m_Slots&bit)){m_Slots|=bit;++m_Decided;}
 		const int reserve=manual && !m_Used[Avoid]?m_Limit/(active+1):0;
 		return std::max(1,(Remaining()-reserve)/waiting);
