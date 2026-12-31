@@ -1553,9 +1553,10 @@ static void VerticalLab()
 #include "defaults.h"
 	g_Config.m_ClAvoid=1;
 	std::printf("VERT memory avoid=%zu hold=%zu bot=%zu\n",sizeof(CAvoid),sizeof(CAirHold),sizeof(CDummyAI));
-	const char *names[]={"rise","fall","swing","balance","hold","pinch"};
-	for(int mode=0;mode<6;++mode)
+	const char *names[]={"rise","fall","swing","balance","hold","pinch","stackBalance","stackHold"};
+	for(int scenario=0;scenario<8;++scenario)
 	{
+		const int mode=scenario<6?scenario:scenario-3;
 		int lost=0,close=0,active=0,errors=0,near=0,checked=0,miss=0,stable=0;
 		const int runs=24;
 		for(int j=0;j<runs;++j)
@@ -1592,7 +1593,7 @@ static void VerticalLab()
 				}
 			}
 			f.w.m_AvoidTargetId=0;
-			CAvoid planner;CAirHold hold;
+			CAvoid planner;CAirHold hold;CAiBudget shared;
 			int gap=1000;
 			bool failed=false,engaged=false;
 			for(int t=0;t<42;++t)
@@ -1608,13 +1609,17 @@ static void VerticalLab()
 					peer->OnDirectInput(&release);peer->OnPredictedInput(&release);
 				}
 				const auto before=in;
-				const bool assist=mode==3?hold.Balance(f.w,0,in,true):
-					mode==4?hold.Apply(f.w,0,in,true,true):planner.Override(f.w,0,in,j%3);
+				auto *budget=scenario>=6?&shared:nullptr;
+				bool assist=mode==3?hold.Balance(f.w,0,in,true,budget,0.016f):
+					mode==4?hold.Apply(f.w,0,in,true,true,0,budget,0.016f):planner.Override(f.w,0,in,j%3);
+				// Replay the same order used by the manual connection. Both
+				// controllers draw time from the same ledger on each tick.
+				if(budget)assist|=planner.Override(f.w,0,in,j%3,0.016f,false,budget);
 				engaged|=assist;
 				errors+=in.m_Fire!=before.m_Fire || in.m_WantedWeapon!=before.m_WantedWeapon;
 				p->OnDirectInput(&in);++f.w.m_GameTick;
 				p->OnPredictedInput(&in);f.w.Tick();
-				if(mode!=3 && mode!=4)miss+=f.Mismatch(planner,*p,checked);
+				if(budget || (mode!=3 && mode!=4))miss+=f.Mismatch(planner,*p,checked);
 				const int d=int(up?p->GetPos().y-boundary:boundary-p->GetPos().y);
 				gap=std::min(gap,d);
 				const int at=f.map.GetPureMapIndex(p->GetPos());
@@ -1630,7 +1635,7 @@ static void VerticalLab()
 			}
 		}
 		std::printf("VERT %s n=%d lost=%d close8=%d gapSum=%d stable=%d active=%d errors=%d mismatch=%d checked=%d\n",
-			names[mode],runs,lost,close,near,stable,active,errors,miss,checked);
+			names[scenario],runs,lost,close,near,stable,active,errors,miss,checked);
 		Require(!errors,"vertical recovery changed weapon or fire");
 	}
 }

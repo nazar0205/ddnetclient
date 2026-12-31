@@ -179,7 +179,7 @@ public:
 			step.m_Hook=hookTicks>0;
 			step.m_Direction=dir;
 			const auto first=step;
-			float cost=hookTicks*.25f;
+			float cost=hookTicks?2.f+hookTicks*.25f:0.f;
 			for(int t=0;t<10;++t)
 			{
 				if(Clock::now()>=end)return;
@@ -208,7 +208,10 @@ public:
 		test(0,0,0);
 		test(side,0,0);
 		test(-side,0,0);
-		if(g_Config.m_ClAvoidAutoHook && g_Config.m_ClAvoidAutoAim)
+		// If a full ten-tick no-hook trace already averages less than
+		// two units of relative error, leave the hook free and avoid
+		// tracing three anchors. A moving support still gets a fresh test.
+		if(best>=20.f && g_Config.m_ClAvoidAutoHook && g_Config.m_ClAvoidAutoAim)
 		{
 			for(int aim:{0,side*240,-side*240})
 			{

@@ -669,9 +669,6 @@ public:
 		};
 		auto brake=original;
 		brake.m_Direction=away;
-		// If velocity has already reversed, braking against the last
-		// impulse would speed up the drift away from a floor anchor.
-		if(launch && self.Core()->m_Vel.x*away>1.f)brake.m_Direction=-away;
 		// Probe a bounded pulse with and without the projected force.
 		// No latch: the next input is always evaluated from scratch.
 		if((edge || (repeat && !launch && self.IsGrounded())) && away && !original.m_Direction)
@@ -720,11 +717,12 @@ public:
 				// Lead a short floor cast by two ticks of lateral drift.
 				// An existing terrain grab makes all alternate aims equivalent.
 				const int leadX=std::clamp(int(8.f*k->m_Vel.x),-180,180);
-				bool vertical=false;
-				for(int x:{0,leadX,side*320,-side*320})
+				// Try drift compensation only after both diagonal escapes.
+				// Preserve steering against the next shove through a reversal.
+				const int casts[]={0,side*320,-side*320,leadX};
+				for(int i=0;i<(leadX?4:3);++i)
 				{
-					if(!x && vertical)continue;
-					vertical=true;
+					const int x=casts[i];
 					if(best==n || Clock::now()>=end)break;
 					if(!held)catchFall.m_TargetX=x;
 					if(!held)catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;

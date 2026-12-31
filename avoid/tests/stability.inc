@@ -81,11 +81,13 @@ static void StabilityLab()
 			std::array<bool,MAX_CLIENTS> allies{};allies[0]=true;
 			auto input=f.manual;
 			const int release=draw(9),force=4+draw(10);
+			// Sweep 3..10 ticks without advancing the map/force RNG.
+			const int cadence=std::getenv("VARY_IMPACTS")?3+(j*5+j/8)%8:6;
 			bool intervention=false;
 			CGameWorld before,alternative;
 			for(int t=0;t<(endurance?1000000:32);++t)
 			{
-				if(mode>=7 && mode<=10 && (t==2 || ((mode==8 || mode==9) && t%6==2)))
+				if(mode>=7 && mode<=10 && (t==2 || ((mode==8 || mode==9) && t%cadence==2)))
 					p->AddVelocity(vec2(side*force,j%3==1 || mode==9?-force:0));
 				if(endurance && t%67==0)p->AddVelocity(vec2(draw(31)-15,-draw(9)));
 				if(!bot)

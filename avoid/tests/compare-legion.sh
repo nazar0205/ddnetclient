@@ -53,6 +53,10 @@ for offset in 0 1; do
             grep -E '^(VERT |LAB5|REACQUIRE|AWARE|CHECK|DISTURB|LONG|TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
     done
     env AVOID_LOCAL_TEST=1 STABILITY=1 SAMPLE=40 "./run-$version" | tee "$root/$version-STRESS.log" | grep '^STRESS' || status=1
+    for mode in 8 9; do
+        env AVOID_LOCAL_TEST=1 STABILITY=1 SAMPLE=100 ONLY="$mode" VARY_IMPACTS=1 "./run-$version" |
+            tee "$root/$version-CADENCE-$mode.log" | grep '^STRESS' | sed 's/^STRESS/CADENCE/' || status=1
+    done
     for level in 4 5 6; do
         env AVOID_LOCAL_TEST=1 AGG4="$level" TRIALS=40 MULTI=1 "./run-$version" | tee "$root/$version-MULTI-$level.log" || status=1
     done
