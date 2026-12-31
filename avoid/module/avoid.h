@@ -8,6 +8,7 @@
 #include <game/collision.h>
 #include <game/mapitems.h>
 
+#include <bitset>
 #include <chrono>
 #include <cstdio>
 #if defined(__linux__)
@@ -29,7 +30,7 @@ class CAvoid
 	struct Path
 	{
 		std::array<vec2, 51> points{};
-		std::array<bool, 51> gap{};
+		std::bitset<51> gap{};
 		int n = 0;
 		vec2 tip{}, firstVelocity{}, firstPosition{};
 		bool hook = false;
@@ -311,6 +312,11 @@ class CAvoid
 			const bool attacker = striking && (p->GetCid() == hammer || delayed);
 			const bool pulling = p->Core()->HookedPlayer() == local.GetCid();
 			auto in = p->AvoidInput();
+			// A predicted release is already in the input, even while the
+			// core still reports an attachment from the previous tick.
+			// Keep the observed command in the nominal replay. Other
+			// scenarios deliberately explore continued and opposing pulls.
+			if(pulling && scenario==Scenario::Hold && !in.m_Hook)continue;
 			if(pulling && (t == 0 || dropping || turning))
 			{
 				const bool split = scenario == Scenario::Split || scenario == Scenario::SplitOther;
@@ -663,6 +669,9 @@ public:
 		};
 		auto brake=original;
 		brake.m_Direction=away;
+		// If velocity has already reversed, braking against the last
+		// impulse would speed up the drift away from a floor anchor.
+		if(launch && self.Core()->m_Vel.x*away>1.f)brake.m_Direction=-away;
 		// Probe a bounded pulse with and without the projected force.
 		// No latch: the next input is always evaluated from scratch.
 		if((edge || (repeat && !launch && self.IsGrounded())) && away && !original.m_Direction)
@@ -708,11 +717,17 @@ public:
 				// A held terrain hook ignores aim until released. Do not
 				// spend the remaining budget replaying identical casts.
 				const bool held=catchFall.m_Hook && k->m_HookState==HOOK_GRABBED;
-				for(int x:{0,side*320,-side*320})
+				// Lead a short floor cast by two ticks of lateral drift.
+				// An existing terrain grab makes all alternate aims equivalent.
+				const int leadX=std::clamp(int(8.f*k->m_Vel.x),-180,180);
+				bool vertical=false;
+				for(int x:{0,leadX,side*320,-side*320})
 				{
+					if(!x && vertical)continue;
+					vertical=true;
 					if(best==n || Clock::now()>=end)break;
-					catchFall.m_TargetX=x;
-					catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;
+					if(!held)catchFall.m_TargetX=x;
+					if(!held)catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;
 					check(catchFall,true);
 					if(best<n && capRise)
 					{
@@ -822,11 +837,14 @@ public:
 				rightPull |= delta.x > 1.f;
 				pullX += delta.x / std::max(1.f, length(delta));
 			}
-			const float dist = distance(p->Core()->m_Pos, k->m_Pos);
-			if(dist < 112.f) ++ctx.nearCount;
+			const auto offset=p->Core()->m_Pos-k->m_Pos;
+			const float dist=length(offset);
+			if(dist>=112.f)continue;
+			++ctx.nearCount;
+			if(p->GetActiveWeapon()!=WEAPON_HAMMER || p->HammerHitDisabled())continue;
 			const float closing = distance(k->m_Pos + k->m_Vel*3.f, p->Core()->m_Pos + p->Core()->m_Vel*3.f);
 			const float priority = std::min(dist, closing) + 2.f*std::clamp(p->AvoidReload(),0,10);
-			if(dist < 112.f && priority < second && p->GetActiveWeapon() == WEAPON_HAMMER && !p->HammerHitDisabled())
+			if(priority < second)
 			{
 				if(priority < nearest)
 				{
@@ -1155,6 +1173,11 @@ public:
 					m_Worst = m_Work;
 				}
 			}
+			if(index && plan.release==3 && !plan.action.jump && count==1)
+			{
+				if(m_Sim.m_AvoidAmbiguous || m_Sim.m_AvoidTeleport)worst.discarded=true;
+				for(int j=1;j<m_Work.n;++j)if(m_Work.gap[j])worst.discarded=true;
+			}
 			worst.uncertain |= uncertain;
 			worst.settled = allSettled;
 			worst.future = future;
@@ -1399,6 +1422,29 @@ public:
 			options.constrained = fullOnly;
 			options.pilots = count > 1 && !fullOnly ? std::clamp(free - 4*count, 0, std::min(16, ctx.limit/4)) : 0;
 			futureTicks = fullOnly ? 0 : busy ? 5 : emergency ? 10 : o.mode == 2 || o.mode == 4 ? 15 : 6;
+			// Reserve a fully verified coast before spending the budget
+			// on alternate aims. Never defer contact recovery or a jump
+			// that is already being held. A longer lead keeps more room.
+			if(!bot && count==1 && !ctx.impact && !observedPush && !ctx.nearCount && !ctx.pulls &&
+				!fireChanged && !(input.m_Fire&1) && !manual.dir && !manual.jump && !manual.hook &&
+				!local->IsGrounded() && k->m_HookState==HOOK_IDLE && !(k->m_Jumped&3) &&
+				k->m_Vel.y>0.f && std::abs(k->m_Vel.x)<1.f && options.jump && options.twice &&
+				(cause & Fall) && (cause & (Freeze|Deep|Live)) && !(cause & (Death|Pull|Push|Hammer|Speedup)) &&
+				g_Config.m_ClAvoidAntiFall && g_Config.m_ClAvoidPrecisionEdge &&
+				options.horizon>=10 && options.cap>=6 && base.safe>1 && base.safe<m_Base.n)
+			{
+				const int wait=base.safe-1-leadTicks/3;
+				const float room=std::max(1,g_Config.m_ClAvoidEdgeDistance);
+				if(wait>0 && !m_Base.gap[wait])
+				{
+					const int at=source.Collision()->GetPureMapIndex(m_Base.points[wait]+vec2(0,room));
+					if(!Tile(source.Collision()->GetTileIndex(at)) && !Tile(source.Collision()->GetFrontTileIndex(at)))
+					{
+						options.coast=wait;
+						futureTicks=std::max(futureTicks,10);
+					}
+				}
+			}
 			if(options.strike && k->m_HookState == HOOK_GRABBED && k->HookedPlayer() < 0 &&
 				k->m_HookPos.y > k->m_Pos.y && !manual.hook && options.hook && options.release)
 				options.recast = true;
@@ -1586,16 +1632,23 @@ public:
 			IGraphics::CLineItem seg(a.x, a.y, b.x, b.y);
 			g->LinesDraw(&seg, 1);
 		};
-		auto draw = [&](const Path &path, ColorRGBA color) {
+		auto draw = [&](const Path &path, ColorRGBA color, int first=1) {
 			g->SetColor(color);
 			std::array<IGraphics::CLineItem,50> lines;
 			int n=0;
-			for(int i=1;i<path.n;++i)
-				if(!path.gap[i])lines[n++]=IGraphics::CLineItem(path.points[i-1],path.points[i]);
+			for(int i=first;i<path.n;++i)
+				if(!path.gap[i] && path.points[i-1]!=path.points[i])
+					lines[n++]=IGraphics::CLineItem(path.points[i-1],path.points[i]);
 			if(n)g->LinesDraw(lines.data(),n);
 		};
 		const ColorRGBA yellow(1.f, 0.8f, 0.08f, 0.9f), green(0.1f, 1.f, 0.3f, 0.9f);
-		draw(m_Base, m_Danger ? ColorRGBA(1.f, 0.12f, 0.15f, 0.9f) : (m_Verified ? green : yellow));
+		// The selected trajectory covers the identical prefix of the
+		// base path. Send those segments to the renderer only once.
+		int first=1;
+		if(m_HavePlan && m_Base.n && m_Selected.n && m_Base.points[0]==m_Selected.points[0])
+			while(first<m_Base.n && first<m_Selected.n && m_Base.gap[first]==m_Selected.gap[first] &&
+				m_Base.points[first]==m_Selected.points[first])++first;
+		draw(m_Base, m_Danger ? ColorRGBA(1.f, 0.12f, 0.15f, 0.9f) : (m_Verified ? green : yellow),first);
 		if(m_HavePlan) draw(m_Selected, m_Verified ? green : yellow);
 		const auto &path = m_HavePlan ? m_Selected : m_Base;
 		if(g_Config.m_ClAvoidHookPrediction && path.n && path.hook)

@@ -40,6 +40,13 @@ struct InputHistory
 		if(observed==tick)return;
 		if(last<0 || tick!=last+1){*this={};return;}
 		observed=tick;
+		// Normal local prediction echoes the latest input. Skip scanning
+		// older packets unless we are resolving an outstanding delay.
+		if(!lag && !silent && Equal(actual,Behind(0)))
+		{
+			evidence=0;
+			return;
+		}
 		int first=-1,matches=0;
 		for(int d=0;d<count;++d)
 			if(Equal(actual,Behind(d))){if(first<0)first=d;++matches;}

@@ -416,4 +416,28 @@ int main(){
  });
  assert(d.index && At(d.choice,0).hook);
  std::cout<<"PASS player-only hook priority: attachment state, full plans, emergency, steering, jumping, release and toggle\n";
+ // A deferred air jump must generate exactly one edge as the plan ages.
+ const Action descent{0,0,0,123,1};
+ for(int tick=1;tick<=20;tick++){
+  Candidate delayed{descent};
+  delayed.release=3;delayed.second=tick;
+  for(int t=0;t<=tick+2;t++){
+   assert(At(delayed,0).jump==(t==tick));
+   delayed=Shift(delayed);
+  }
+ }
+ for(int failure=0;failure<4;failure++){
+  Options options{};
+  options.coast=3;options.cap=2;
+  d=Search(descent,options,[&](Candidate p,int index,int h){
+   if(!index)return Outcome{4,true,1};
+   assert(Same(At(p,0),descent) && At(p,3).jump && !At(p,4).jump);
+   Outcome v{h,failure!=1,0};
+   v.nominal=h;v.future=failure==2?6000:0;v.discarded=failure==3;
+   return v;
+  });
+  assert((d.index!=0)==(failure==0));
+  assert(d.aborted==(failure==1));
+ }
+ std::cout<<"PASS delayed jump timing, budget, tail and discontinuity guards\n";
 }

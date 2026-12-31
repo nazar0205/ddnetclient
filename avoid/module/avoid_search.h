@@ -90,7 +90,7 @@ inline Candidate Shift(Candidate p)
 		--p.second;
 		p.release = p.second == 1 ? 2 : 3;
 	}
-	else p.release = p.release == 2 ? 1 : 0;
+	else p.release = (p.release==2 || (p.release==3 && p.second==1)) ? 1 : 0;
 	auto advance = [](int &t) { if(t < 51 && --t <= 0) t = 51; };
 	advance(p.turn);
 	advance(p.settle);
@@ -132,7 +132,7 @@ struct Options
 	bool damp = false, repeat = false, steerOnly = false, pushEdge = false, pushLatched = false, pushStop = false;
 	bool microCounter = true, opposed = false;
 	bool balance = false, micro = false, hold = false, drift = false, target = false;
-	int pilots = 0;
+	int pilots = 0, coast = 0;
 	int cap = 0, brakeDir = 0, sensitivity = 50;
 	Candidate prior{};
 	bool lock = false, attached = false, rehook = true, hookBrake = false, reserve = false;
@@ -640,6 +640,23 @@ Decision Search(Action manual, Options o, Eval eval, Prepare prepare, Save save,
 	const int caps[] = {12, 28, 64, 36, 48};
 	const int cap = std::clamp(o.cap ? o.cap : caps[std::clamp(o.mode, 0, 4)], 1, 192);
 	if(cap == 1 || !available()) return r;
+	// Preserve manual descent only if the delayed air jump clears the
+	// same complete replay and its tail. A timeout cannot win.
+	if(o.coast>0 && o.coast<o.horizon && o.jump && o.twice && !manual.jump && !manual.hook)
+	{
+		Candidate pulse{manual};
+		pulse.release=3;
+		pulse.second=o.coast;
+		const auto v=eval(pulse,1,o.horizon);
+		++r.simulations;
+		if(!v.complete){r.aborted=true;return r;}
+		if(!v.discarded && !v.reasons && v.safe==o.horizon && v.nominal==o.horizon && v.future<6000)
+		{
+			r.choice=pulse;r.best=v;r.index=1;
+			save();
+			return r;
+		}
+	}
 	auto list = Generate(manual, o);
 	struct Node { int score = -1000000; Candidate plan{}; };
 	std::array<Node, 12> beam{};

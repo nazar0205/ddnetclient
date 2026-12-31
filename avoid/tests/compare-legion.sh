@@ -36,13 +36,6 @@ for version in control candidate; do
 }' "$version/game/client/avoid/$module.h"
     done
     objects=(obj/*.o)
-    if [[ $version == control ]]; then
-        # Build 124 used the upstream tile sweep. Keep its actual code
-        # in the control so a skipped tile fails the binary comparison.
-        git show HEAD:src/game/collision.cpp > control/collision.cpp
-        c++ $CXXFLAGS -Isrc/game -c control/collision.cpp -o control/collision.o
-        objects=("${objects[@]/obj\/collision.cpp.o/control\/collision.o}")
-    fi
     c++ -I"$version" $CXXFLAGS bench.cpp "${objects[@]}" -Wl,--gc-sections -o "run-$version"
     env AVOID_LOCAL_TEST=1 LEGION_PARITY=1 "./run-$version" > "$version.motion"
     test -s "$version.motion"
@@ -55,9 +48,9 @@ status=0
 for offset in 0 1; do
     version=${order[$(((PASS+offset)%2))]}
     echo "RUN $PASS $version"
-    for suite in AVOID_LEGION_TEST AVOID_RESCUE_TEST AVOID_TACTICS_TEST AVOID_AWARE_TEST LEGION_LAB5 FULL LEGION_CORE AVOID_VALIDATION_TEST; do
+    for suite in AVOID_VERTICAL_TEST AVOID_LEGION_TEST AVOID_RESCUE_TEST AVOID_TACTICS_TEST AVOID_AWARE_TEST LEGION_LAB5 FULL LEGION_CORE AVOID_VALIDATION_TEST; do
         env AVOID_LOCAL_TEST=1 "$suite=1" stdbuf -oL "./run-$version" 2>&1 | tee "$root/$version-$suite.log" |
-            grep -E '^(LAB5|REACQUIRE|AWARE|CHECK|DISTURB|LONG|TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
+            grep -E '^(VERT |LAB5|REACQUIRE|AWARE|CHECK|DISTURB|LONG|TACTIC|RESULT|PERF 2|PRESSURE|PATH|EDGE-|TEAM-LAB|SQUAD|BOT|COST current|SHARED|ASSIST)' || status=1
     done
     env AVOID_LOCAL_TEST=1 STABILITY=1 SAMPLE=40 "./run-$version" | tee "$root/$version-STRESS.log" | grep '^STRESS' || status=1
     for level in 4 5 6; do

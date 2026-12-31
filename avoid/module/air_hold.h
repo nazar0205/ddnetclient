@@ -18,16 +18,21 @@ class CAirHold
 	avoid::Action m_Action{};
 	bool m_Active=false,m_Valid=false;
 	vec2 m_SourcePos{},m_SourceVel{};
-	int m_SourceHook=-1;
+	vec2 m_SourceAnchor{},m_SourceDirection{};
+	int m_SourceHook=-1,m_SourceJump=-1,m_SourceRopeTick=-1;
 	const char *m_Status="HOLD OFF";
 	static bool Hazard(CCollision &map,vec2 pos)
 	{
-		for(float x:{-13.f,13.f})for(float y:{-13.f,13.f})
-		{
-			const int idx=map.GetPureMapIndex(pos+vec2(x,y));
-			for(int tile:{map.GetTileIndex(idx),map.GetFrontTileIndex(idx)})
-				if(tile==TILE_FREEZE||tile==TILE_DFREEZE||tile==TILE_LFREEZE||tile==TILE_DEATH)return true;
-		}
+		// Normal/deep/live freeze uses the center tile. Only death
+		// uses four offset probes. Keep the actual swept tile handling
+		// in the detached world and guard its final deferred position.
+		const int idx=map.GetPureMapIndex(pos);
+		for(int tile:{map.GetTileIndex(idx),map.GetFrontTileIndex(idx)})
+			if(tile==TILE_FREEZE || tile==TILE_DFREEZE || tile==TILE_LFREEZE || tile==TILE_DEATH)return true;
+		const float r=CCharacterCore::PhysicalSize()/3.f;
+		for(float x:{-r,r})for(float y:{-r,r})
+			if(map.GetCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH ||
+				map.GetFrontCollisionAt(pos.x+x,pos.y+y)==TILE_DEATH)return true;
 		return false;
 	}
 	static bool Clear(CCollision &map,vec2 pos)
@@ -64,7 +69,7 @@ class CAirHold
 	static void Write(CNetObj_PlayerInput &in,avoid::Action a)
 	{
 		in.m_Direction=a.dir;in.m_Jump=a.jump;in.m_Hook=a.hook;
-		in.m_TargetX=a.x;in.m_TargetY=a.y;
+		if(a.hook){in.m_TargetX=a.x;in.m_TargetY=a.y;}
 	}
 	bool Trial(CGameWorld &world,int id,CNetObj_PlayerInput in,const avoid::Candidate &plan,
 		int horizon,Clock::time_point deadline,float &score,float bound)
@@ -116,8 +121,9 @@ class CAirHold
 			{
 				// Penalize momentum carrying us farther from the requested point.
 				const vec2 offset=k->m_Pos-m_Goal;
-				if(length(offset)>tol)
-					total+=std::max(0.f,dot(offset,k->m_Vel))/std::max(1.f,length(offset));
+				const float offsetLength=length(offset);
+				if(offsetLength>tol)
+					total+=std::max(0.f,dot(offset,k->m_Vel))/std::max(1.f,offsetLength);
 			}
 			if(t==horizon-1)
 				total+=yerr*3.f+xerr*1.1f+std::abs(k->m_Vel.y)*2.f+vxerr;
@@ -155,8 +161,9 @@ public:
 		if(support<0)return false;
 		CAiBudget::Scope scope(budget,CAiBudget::Hold,world.GameTick(),frame);
 		const auto end=std::min(scope.Deadline(),Clock::now()+std::chrono::microseconds(frame>.019f?320:600));
-		const auto d=world.GetCharacterById(support)->GetPos()-self->GetPos();
-		const float drift=d.x-2.f*self->Core()->m_Vel.x;
+		auto *supportActor=world.GetCharacterById(support);
+		const auto d=supportActor->GetPos()-self->GetPos();
+		const float drift=d.x+2.f*(supportActor->Core()->m_Vel.x-self->Core()->m_Vel.x);
 		const int side=drift<0?-1:1;
 		float best=1e20f;
 		auto selected=in;
@@ -208,8 +215,9 @@ public:
 				const vec2 ray=normalize(vec2(aim,-400));
 				const auto pos=self->GetPos();
 				const float reach=self->Core()->m_Tuning.m_HookLength;
-				if(reach<=42.f || world.Collision()->IntersectLineTeleHook(pos+ray*42.f,pos+ray*reach,nullptr,nullptr)!=TILE_SOLID)continue;
-				const int arrival=std::max(1,int(std::ceil((reach-42.f)/std::max(1.f,float(self->Core()->m_Tuning.m_HookFireSpeed)))));
+				vec2 hit;
+				if(reach<=42.f || world.Collision()->IntersectLineTeleHook(pos+ray*42.f,pos+ray*reach,&hit,nullptr)!=TILE_SOLID)continue;
+				const int arrival=std::max(1,int(std::ceil((distance(hit,pos)-42.f)/std::max(1.f,float(self->Core()->m_Tuning.m_HookFireSpeed)))));
 				test(0,arrival,aim);
 				test(side,arrival+1,aim);
 			}
@@ -244,12 +252,17 @@ public:
 			m_Tick=-1;
 		}
 		if(tick==m_Tick && manualDir==m_ManualDir && m_SourcePos==k->m_Pos &&
-			m_SourceVel==k->m_Vel && m_SourceHook==k->m_HookState)
+			m_SourceVel==k->m_Vel && m_SourceHook==k->m_HookState &&
+			m_SourceAnchor==k->m_HookPos && m_SourceDirection==k->m_HookDir &&
+			m_SourceRopeTick==k->m_HookTick && m_SourceJump==k->m_Jumped &&
+			k->HookedPlayer()<0 && k->m_AttachedPlayers.empty())
 		{
 			if(m_Valid)Write(in,m_Action);
 			return m_Valid;
 		}
 		const auto pos=k->m_Pos;
+		m_SourceAnchor=k->m_HookPos;m_SourceDirection=k->m_HookDir;
+		m_SourceRopeTick=k->m_HookTick;m_SourceJump=k->m_Jumped;
 		m_SourcePos=k->m_Pos;m_SourceVel=k->m_Vel;m_SourceHook=k->m_HookState;
 		const int previousDir=m_ManualDir;
 		m_ManualDir=manualDir;
@@ -359,7 +372,8 @@ public:
 			evaluate(flight);
 			if(!manualDir)for(int drop:{1,2,3,4}){flight.drop=drop;flight.turn=1;evaluate(flight);}
 		}
-		if(m_ClimbDir)
+		if(m_ClimbDir || (!m_Valid && !manualDir && !p->IsGrounded() && !(k->m_Jumped&3) &&
+			k->m_Vel.y>=0.f && g_Config.m_ClAvoidAutoJump && g_Config.m_ClAvoidSmartDoubleJump))
 		{
 			avoid::Candidate jump{{steer,1,0,in.m_TargetX,in.m_TargetY}};
 			jump.release=1;

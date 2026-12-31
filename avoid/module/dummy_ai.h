@@ -68,6 +68,14 @@ private:
 		{
 			if(tick==now)return;
 			if(now<tick || now-tick>150)*this={};
+			// A stale jump or an interrupted observation must not block a
+			// grounded crossing for the rest of the session.
+			if(lastJump>=0 && now-lastJump>64 && p.IsGrounded()){lastJump=-1;period=0;}
+			if(tick>=0 && now-tick>3)
+			{
+				hookStart=-1;hookPeriod=hookLength=period=0;
+				hooking=false;
+			}
 			const auto input=p.AvoidInput();
 			if(input.m_Direction || input.m_Hook || input.m_Jump)groundLane=false;
 			else if(p.IsGrounded() && length(p.Core()->m_Vel)<1.f)groundLane=true;
@@ -1189,7 +1197,7 @@ private:
 	{
 		const int lag=m_Inputs.Delay();
 		if(!lag || lag>5 || (fire&1) || m_LastFireTick==world.GameTick() ||
-			m_PeerCount || Clock::now()>=deadline)return false;
+			Clock::now()>=deadline)return false;
 		m_Sim.CopyWorldAvoid(&world);
 		m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=id;
 		m_Sim.m_AvoidStrikeTarget=ally;
@@ -1197,6 +1205,7 @@ private:
 		cfg.m_PredictEvents=false;
 		cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
 		cfg.m_PredictFreeze=1;
+		if(m_PeerCount)ApplyPeers();
 		for(int j=-lag;j<8;++j)
 		{
 			if(Clock::now()>=deadline)return false;
@@ -1355,7 +1364,7 @@ private:
 			if(plan.id<0)return false;
 		}
 		if(lag && (plan.anchor || plan.evade || plan.side!=-input.m_Direction))return false;
-		plan.reserve=lag?4.f+lag*1.5f:4.f;
+		plan.reserve=lag?4.f+lag:4.f;
 		if(plan.evade && tick-plan.start>18)return false;
 		// Yield to the joint threat search when another opponent can
 		// interrupt the crossing or is already pulling us.
@@ -1376,7 +1385,8 @@ private:
 		// Once the runner passes, compare pull distances on the actual
 		// geometry, including the low ceiling and our own braking arc.
 		// Reserve time for the independent short safety check below.
-		if(!plan.evade && !turned && !plan.planned && tick>=plan.retry && plan.side*delta.x<0.f && !plan.anchor && !jumper)
+		if(!plan.evade && !turned && !plan.planned && tick>=plan.retry && plan.side*delta.x<0.f && !plan.anchor &&
+			(!jumper || (plan.low && m_Profiles[id].period)))
 		{
 			// One bounded retry after a cut-off. Never reuse a partially
 			// evaluated controller or repeatedly exhaust a slow frame.
@@ -1390,16 +1400,21 @@ private:
 				auto route=plan;
 				route.boost=variant%2!=0;
 				route.draw=variant<2?0.f:variant<4?.39f:.68f;
+				if(lag && variant>=2)route.draw=variant<4?.47f:.62f;
 				m_Sim.CopyWorldAvoid(&world);
 				m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=local;
-				m_Sim.m_WorldConfig.m_PredictEvents=false;
+				auto &future=m_Sim.m_WorldConfig;
+				future.m_PredictEvents=false;
+				future.m_PredictTiles=future.m_PredictDDRace=future.m_PredictWeapons=true;
+				future.m_PredictFreeze=1;
+				if(m_PeerCount)ApplyPeers();
 				for(int j=-lag;j<depth && Clock::now()<limit;++j)
 				{
 					auto *a=m_Sim.GetCharacterById(local),*b=m_Sim.GetCharacterById(id);
 					if(!a || !b)break;
 					auto cmd=j<0?m_Inputs.Behind(-j-1):Input(m_Sim,*a,b,InterceptMove(route,*a,*b,jumper,false),j?a->AvoidFire():fire,false,owner);
 					a->OnDirectInput(&cmd);
-					if(j>=0 && forecast)React(*b,*a,Forecast,j);
+					if(forecast && !Frozen(*b))React(*b,*a,Forecast,j+lag);
 					++m_Sim.m_GameTick;
 					a->OnPredictedInput(&cmd);
 					m_Sim.Tick();
@@ -1432,6 +1447,7 @@ private:
 		cfg.m_PredictEvents=false;
 		cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
 		cfg.m_PredictFreeze=1;
+		if(m_PeerCount)ApplyPeers();
 		// Only reconstruct packets we actually issued. Evaluate the new
 		// direction and aim at their expected application time. A delayed
 		// crossing never schedules a speculative hammer edge.
@@ -1585,7 +1601,12 @@ private:
 			state={id,tick,tick,0,-1,pos,goal};
 		state.tick=tick;
 		state.goal=goal;
-		if(distance(pos,state.origin)>24.f){state.origin=pos;state.since=tick;}
+		if(distance(pos,state.origin)>24.f)
+		{
+			if(distance(pos,goal)<distance(state.origin,goal)-12.f)
+			{state.failed=0;state.until=-1;}
+			state.origin=pos;state.since=tick;
+		}
 		else if(tick-state.since>=12)
 		{
 			state.failed=m_Command.m_Direction;
@@ -3600,8 +3621,12 @@ public:
 		if(ownerId>=0 && ownerId<MAX_CLIENTS)m_Allies[ownerId]=true;
 		const float range=g_Config.m_ClAvoidDummyRange;
 		const int tick=world.GameTick();
-		if(tick<m_CombatTick)
+		if(tick<m_CombatTick || tick<m_CommandTick || (m_CommandId>=0 && selfId!=m_CommandId))
 		{
+			m_CombatTick=m_ProgressTick=m_RouteTick=-1;
+			m_Travel={};m_Detour={};m_Crossing={};m_Objective={};m_Shocks={};
+			m_Puller=m_PullTick=m_HardPull=-1;m_Air.id=m_Air.swingId=-1;
+			m_Defense.Reset();
 			m_RescueId=m_SafeSince=m_ObserveTick=m_LastFireTick=-1;
 			m_Profiles={};
 			m_Intercept={};
@@ -4082,8 +4107,8 @@ public:
 				}
 			}
 		}
-		// Beyond three unacknowledged ticks an opponent can cross our
-		// braking line before the next correction reaches the world.
+		// Reserve a short queue for solo pursuits. Longer queues and
+		// competing pulls keep the conservative recovery controller.
 		const int queued=m_Inputs.Delay();
 		const bool canIntercept=queued?(field.count==1 && !field.pulls && queued<=3):tick>=m_RecoveryUntil;
 		if(!guard && canIntercept && task==dummy_ai::Aggressive && target && !Frozen(*target) && threat==targetId &&

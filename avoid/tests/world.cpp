@@ -1546,6 +1546,95 @@ static void RescuePaths()
 #include "aggressive.inc"
 #include "legion5.inc"
 
+// Scripted inputs use only the public controller APIs. A trajectory
+// crossing a freeze center is a loss even on the last deferred movement.
+static void VerticalLab()
+{
+#include "defaults.h"
+	g_Config.m_ClAvoid=1;
+	std::printf("VERT memory avoid=%zu hold=%zu bot=%zu\n",sizeof(CAvoid),sizeof(CAirHold),sizeof(CDummyAI));
+	const char *names[]={"rise","fall","swing","balance","hold","pinch"};
+	for(int mode=0;mode<6;++mode)
+	{
+		int lost=0,close=0,active=0,errors=0,near=0,checked=0,miss=0,stable=0;
+		const int runs=24;
+		for(int j=0;j<runs;++j)
+		{
+			AvoidFixture f(16);
+			const int side=j%2?1:-1;
+			const bool up=mode==0 || mode==2;
+			const int row=up?10:mode==3?17:15;
+			const int boundary=32*(row+int(up));
+			f.Row(6,TILE_SOLID);
+			for(int i=1;i<f.W-1;++i)
+				(j%4<2?f.front:f.tiles)[row*f.W+i].m_Index=TILE_FREEZE;
+			delete f.w.GetCharacterById(0);
+			const int start=up?boundary+132+j*3:mode==3?532:mode==4?boundary-2-j%12:boundary-110-j*3;
+			auto *p=f.Spawn(0,496,start,0,0);
+			auto k=p->GetCore();
+			k.m_Vel=vec2(mode==2?side*(2+j%5):0,mode==1?2+j%6:0);
+			if(up){k.m_HookState=HOOK_GRABBED;k.m_HookPos=vec2(496+(mode==2?side*88:0),224);}
+			p->SetCore(k);p->m_Pos=k.m_Pos;
+			if(mode==3)
+			{
+				auto *base=f.Spawn(1,496+side*(j%9),561,0,0);
+				base->m_FreezeTime=180;
+			}
+			if(mode==5)
+			{
+				f.Column(15+side*4,TILE_FREEZE);
+				for(int other=1;other<=2;++other)
+				{
+					auto *peer=f.Spawn(other,496+side*(other==1?170:-158),start-(other-1)*32,0,0,true);
+					auto grab=f.manual;
+					grab.m_Hook=1;
+					peer->OnDirectInput(&grab);peer->OnPredictedInput(&grab);
+				}
+			}
+			f.w.m_AvoidTargetId=0;
+			CAvoid planner;CAirHold hold;
+			int gap=1000;
+			bool failed=false,engaged=false;
+			for(int t=0;t<42;++t)
+			{
+				auto in=f.manual;
+				if(up){in.m_Hook=1;in.m_TargetX=mode==2?side*88:0;in.m_TargetY=-300;}
+				if(mode==3 && t==10)p->AddVelocity(vec2(side*(1+j%3),0));
+				if(mode==5 && t==7)p->AddVelocity(vec2(side*(4+j%5),-2));
+				if(mode==5 && t==12)
+				{
+					auto release=f.manual;
+					auto *peer=f.w.GetCharacterById(j%2+1);
+					peer->OnDirectInput(&release);peer->OnPredictedInput(&release);
+				}
+				const auto before=in;
+				const bool assist=mode==3?hold.Balance(f.w,0,in,true):
+					mode==4?hold.Apply(f.w,0,in,true,true):planner.Override(f.w,0,in,j%3);
+				engaged|=assist;
+				errors+=in.m_Fire!=before.m_Fire || in.m_WantedWeapon!=before.m_WantedWeapon;
+				p->OnDirectInput(&in);++f.w.m_GameTick;
+				p->OnPredictedInput(&in);f.w.Tick();
+				if(mode!=3 && mode!=4)miss+=f.Mismatch(planner,*p,checked);
+				const int d=int(up?p->GetPos().y-boundary:boundary-p->GetPos().y);
+				gap=std::min(gap,d);
+				const int at=f.map.GetPureMapIndex(p->GetPos());
+				if(f.Lost() || f.map.GetTileIndex(at)==TILE_FREEZE || f.map.GetFrontTileIndex(at)==TILE_FREEZE)
+				{failed=true;break;}
+			}
+			lost+=failed;active+=engaged;
+			if(!failed)
+			{
+				close+=gap<=8;
+				near+=std::max(0,gap);
+				stable+=std::abs(p->GetPos().y-start)<=16.f;
+			}
+		}
+		std::printf("VERT %s n=%d lost=%d close8=%d gapSum=%d stable=%d active=%d errors=%d mismatch=%d checked=%d\n",
+			names[mode],runs,lost,close,near,stable,active,errors,miss,checked);
+		Require(!errors,"vertical recovery changed weapon or fire");
+	}
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
@@ -1553,6 +1642,7 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("AVOID_VERTICAL_TEST")){VerticalLab();return 0;}
 	if(std::getenv("LEGION_EDGE_ONLY")){PressureRecovery();return 0;}
 	if(std::getenv("LEGION_PARITY")){MotionParity();return 0;}
 	if(std::getenv("LEGION_LAB5"))
