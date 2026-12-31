@@ -68,8 +68,9 @@ public:
 			if(safeHit(manual,t)) chosen=manual;
 			else
 			{
-				const auto aim=Toward(t.x,t.y);
-				if(!safeHit(aim,t)) continue;
+				auto aim=Toward(t.x,t.y);
+				if(!safeHit(aim,t) && (!protectedCount || !SideSwing(t.x,t.y,
+					[&](Aim candidate){return safeHit(candidate,t);},aim)))continue;
 				chosen=aim;
 			}
 			best=t.dist2;

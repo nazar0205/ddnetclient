@@ -100,6 +100,7 @@ bool CGameClient::LegionSelect(int Slot)
 		m_Controls.m_aLastData[s].m_Hook=0;
 	}
 	for(auto &Aim:m_Controls.m_aHookAim)Aim.Reset();
+	for(auto &Hammer:m_Controls.m_aAutoHammer)Hammer.Reset();
 	m_Controls.m_Avoid.Reset();
 	m_Controls.m_AirHold.Reset();
 	g_Config.m_ClAvoidAirHold=0;
@@ -115,6 +116,7 @@ void CGameClient::LegionStop()
 	for(int i=0;i<dummy_ai::Slots;++i)
 		m_aLegionRelease[i]=m_aLegionRelease[i] || m_aLegionOwned[i] || (i>=2 && m_Controls.m_LegionManualSlot==i);
 	m_Controls.ClearLegionManual();
+	for(int &Cost:m_aLegionCpuUs)Cost=0;
 	g_Config.m_ClAvoidMainMode=0;
 	g_Config.m_ClAvoidDummyMode=0;
 	g_Config.m_ClLegionMode2=g_Config.m_ClLegionMode3=0;
@@ -302,6 +304,8 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 ''')
     # Preserve per-character modes through stock camera switching. Reset only
     # the selected-character Avoid cache, not the two independent AI planners.
+    replace(cc,'Playing && g_Config.m_ClAvoidHookAim && !ManualWeapon', 'Playing && GameClient()->m_LegionView<2 && g_Config.m_ClAvoidHookAim && !ManualWeapon')
+    replace(cc,'Playing && g_Config.m_ClAvoidAutoHammer &&', 'Playing && GameClient()->m_LegionView<2 && g_Config.m_ClAvoidAutoHammer &&')
     replace(gc,'void CGameClient::OnDummySwap()\n{','void CGameClient::OnDummySwap()\n{\n\tm_Controls.m_Avoid.Reset();\n\tm_Controls.ClearLegionManual();m_LegionView=0;')
     for fn in ('OnConnected','OnReset'):
         anchor=f'void CGameClient::{fn}()\n{{'
@@ -317,6 +321,20 @@ int CGameClient::LegionSnap(int Slot,int *pData)
 	},this,"Select a connected Legion character (0-3); Off uses manual controls");''')
     hud='src/game/client/components/hud.cpp'
     anchor='\t\t\tif(g_Config.m_ClShowhudHealthAmmo)'
-    replace(hud,anchor,'''\t\t\tif((g_Config.m_ClAvoidDummyMode || g_Config.m_ClAvoidMainMode) && Client()->State()==IClient::STATE_ONLINE)
-				TextRender()->Text(5.0f,107.0f,6.0f,g_Config.m_ClAvoidMainMode?GameClient()->m_MainAI.Status():GameClient()->m_DummyAI.Status(),-1.0f);
+    replace(hud,anchor,'''			if(Client()->State()==IClient::STATE_ONLINE)
+			{
+				auto *pGC=GameClient();
+				const int Selected=dummy_ai::SelectedSlot(g_Config.m_ClDummy,pGC->m_LegionView);
+				const int Slot=dummy_ai::StatusSlot(Selected,{pGC->LegionMode(0),pGC->LegionMode(1),pGC->LegionMode(2),pGC->LegionMode(3)});
+				if(Slot>=0)
+				{
+					const auto &Controller=Slot==0?pGC->m_MainAI:Slot==1?pGC->m_DummyAI:pGC->m_aExtraAI[Slot-2];
+					char aLegionStatus[128];
+					if(g_Config.m_ClAvoidPerformanceHud)
+						str_format(aLegionStatus,sizeof(aLegionStatus),"P%d  %s  %.2f ms",Slot+1,Controller.Status(),pGC->m_aLegionCpuUs[Slot]/1000.0);
+					else
+						str_format(aLegionStatus,sizeof(aLegionStatus),"P%d  %s",Slot+1,Controller.Status());
+					TextRender()->Text(5.0f,107.0f,6.0f,aLegionStatus,-1.0f);
+				}
+			}
 ''' + anchor)

@@ -308,7 +308,7 @@ public:
 		constexpr int horizon=14;
 		// Only skip an identical input stream on this snapshot. Compare
 		// the complete horizon, including release and re-fire frames.
-		std::array<avoid::Candidate,12> seen;
+		std::array<avoid::Candidate,32> seen;
 		int recorded=0;
 		auto evaluate=[&](avoid::Candidate plan)
 		{
@@ -430,7 +430,7 @@ public:
 				if(!steer)break;
 			}
 		}
-		m_Sim.Clear();
+		// Retain the detached actors for CopyWorldAvoid. Reset clears them.
 		m_Status=m_Valid?(m_ClimbDir?"HOLD: climb":manualDir?"HOLD: glide":"HOLD: stabilizing"):"HOLD: no safe plan";
 		if(m_Valid)Write(in,m_Action);
 		return m_Valid;

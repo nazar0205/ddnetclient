@@ -1,6 +1,16 @@
 """Generate isolated prediction from the pinned upstream entity copier."""
 
 def install(get, replace, changes):
+    # TileExists reads only the map at an index. Retain the upstream
+    # sample coordinates, initial LastIndex=0, cap, and traversal order.
+    collision = 'src/game/collision.cpp'
+    anchor = '\t\tint LastIndex = 0;\n\t\tfor(int i = 0; i < End; i++)'
+    replace(collision, anchor, '\t\tint PreviousProbe = -1;\n' + anchor)
+    replace(collision, '\t\t\tif(TileExists(Index) && LastIndex != Index)', """
+			if(Index == PreviousProbe)
+				continue;
+			PreviousProbe = Index;
+			if(LastIndex != Index && TileExists(Index))""".lstrip('\n'))
     # Bound the swept center by maximum travel, with two world units
     # for interpolation rounding. Keep the original inner loop, order and
     # endpoint handling for every possible collision (including overlap).

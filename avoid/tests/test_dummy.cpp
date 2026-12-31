@@ -5,7 +5,51 @@
 int main()
 {
 	using namespace dummy_ai;
+	struct Packet
+	{
+		int m_Direction=0,m_Jump=0,m_Hook=0,m_TargetX=0,m_TargetY=0,m_Fire=0;
+	};
+	auto packet=[](int t){return Packet{t%3-1,t%5==1,t%7==0,100+t,1-t,t%64};};
+	for(int lag:{0,1,2,3,5,8,11})
+	{
+		InputHistory<Packet> h;
+		for(int t=0;t<42;++t)
+		{
+			if(t)
+			{
+				const auto actual=t<=lag?Packet{}:packet(t-lag-1);
+				h.Observe(t,actual);
+				h.Observe(t,actual);
+				assert(h.Delay()==(t>lag?lag:0));
+				for(int j=0;j<h.Delay();++j)
+					assert(h.Equal(h.Behind(j),packet(t-j-1)));
+			}
+			h.Record(t,Packet{});
+			h.Record(t,packet(t));
+			assert(h.count==std::min(t+1,h.Capacity));
+		}
+		h.Observe(42,Packet{});
+		assert(!h.Delay());
+		h.Record(45,packet(45));
+		assert(h.count==1 && !h.Delay());
+		h.Observe(41,packet(40));
+		assert(!h.count && !h.Delay());
+	}
+	InputHistory<Packet> held;
+	for(int t=10;t<40;++t)
+	{
+		if(t>10)held.Observe(t,packet(1));
+		held.Record(t,packet(1));
+		assert(!held.Delay());
+	}
+	held.Record(40,packet(2));
+	held.Observe(41,packet(1));
+	assert(!held.Delay());
 	static_assert(Slots==4);
+	assert(StatusSlot(0,{0,0,0,0})==-1);
+	assert(StatusSlot(2,{1,0,2,1})==2);
+	assert(StatusSlot(1,{0,0,0,3})==3);
+	assert(StatusSlot(-1,{0,2,0,0})==1);
 	CAiBudget ledger;
 	assert(ledger.Slice(1,.016f,4,0,false)==850);
 	assert(ledger.Slice(1,.016f,4,0,false)==850);

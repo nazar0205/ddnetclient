@@ -10,6 +10,13 @@ int main()
 		const Point d={std::cos(angle),std::sin(angle)};
 		assert(InFov({1,0},d,360));
 		assert(InFov(d,Wire(d),1));
+		for(int side:{-1,1})
+		{
+			const auto flank=Unit(Flank(d,240.f,30.f,side));
+			assert(Hit(flank*42.f,flank*300.f,d*240.f,30.f));
+			assert(!InFov(d,flank,5));
+			assert(side*(d.x*flank.y-d.y*flank.x)>0.f);
+		}
 		assert(Hit({0,0},d*100.f,d*50.f,30.f));
 		assert(!Hit({0,0},d*100.f,d*150.f,30.f));
 	}

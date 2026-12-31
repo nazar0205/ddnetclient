@@ -678,6 +678,18 @@ public:
 			}
 		}
 		if(base==n || (!repeat && !launch))return false;
+		// An air jump replaces vertical speed. Only spend it when it
+		// actually brakes a launch, and only after checking both futures.
+		const auto *body=self.Core();
+		const bool capRise=launch && g_Config.m_ClAvoidAutoJump && g_Config.m_ClAvoidSmartDoubleJump &&
+			!original.m_Jump && !self.IsGrounded() && !(body->m_Jumped&3) &&
+			body->m_Vel.y+float(body->m_Tuning.m_Gravity)<-float(body->m_Tuning.m_AirJumpImpulse);
+		if(capRise)
+		{
+			auto limit=brake;
+			limit.m_Jump=1;
+			check(limit,false);
+		}
 		if(!launch && original.m_Direction!=away)check(brake,false);
 		if(best<n && !launch && original.m_Direction && away) {auto stop=original;stop.m_Direction=0;check(stop,false);}
 		if(best<n && allowAim && self.Core()->HookedPlayer()<0 && g_Config.m_ClAvoidAutoHook &&
@@ -702,6 +714,12 @@ public:
 					catchFall.m_TargetX=x;
 					catchFall.m_TargetY=x?std::clamp(int(4.f*(self.GetProximityRadius()+std::abs(k->m_Vel.y))),60,300):400;
 					check(catchFall,true);
+					if(best<n && capRise)
+					{
+						auto limit=catchFall;
+						limit.m_Jump=1;
+						check(limit,true);
+					}
 					if(held)break;
 				}
 			}

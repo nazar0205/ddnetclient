@@ -1,5 +1,6 @@
 #pragma once
 #include <cmath>
+#include <initializer_list>
 
 namespace avoid_hammer
 {
@@ -44,6 +45,21 @@ inline bool Frozen(int freezeTime, bool deep, bool live)
 inline bool Protected(Point center, float dx, float dy, float radius)
 {
 	return InCircle(center,dx,dy,radius+0.25f);
+}
+
+// Only try alternate directions after both preferred swings fail.
+// The caller checks the quantized direction against every protected tee.
+template<class Safe>
+bool SideSwing(float dx,float dy,Safe safe,Aim &chosen)
+{
+	constexpr Point rotations[]={{.985f,.174f},{.94f,.342f},{.866f,.5f},{.707f,.707f},{.5f,.866f},{0.f,1.f}};
+	for(const auto r:rotations)
+		for(int sign:{1,-1})
+		{
+			const auto aim=Toward(dx*r.x-sign*dy*r.y,dy*r.x+sign*dx*r.y);
+			if(safe(aim)){chosen=aim;return true;}
+		}
+	return false;
 }
 
 // One shared cyclic fire counter in CControls, not an independent offset.

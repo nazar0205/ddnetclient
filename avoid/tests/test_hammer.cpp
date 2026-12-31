@@ -15,6 +15,12 @@ int main()
 		assert(Protected(center,40*x,40*y,42));
 		assert(!Protected(center,-62*x,-62*y,42));
 	}
+	Aim alternate{};
+	auto safe=[](Aim a){return Hits(a,57,0,28,28) && !Protected(Center(a,28),42,-35,42);};
+	assert(!safe(Toward(57,0)));
+	assert(SideSwing(57,0,safe,alternate) && safe(alternate));
+	assert(!SideSwing(50,0,[](Aim a){return Hits(a,50,0,28,28) &&
+		!Protected(Center(a,28),44,0,42);},alternate));
 	assert(Hits(Toward(0,0),0,0,28,28));
 	assert(Frozen(10,false,false) && Frozen(-1,false,false) && Frozen(0,true,false) && Frozen(0,false,true));
 	assert(!Frozen(0,false,false));

@@ -12,6 +12,7 @@ class CHookAim
 	using Point=hook_aim::Point;
 	struct Track { int id=-1; std::array<vec2,MaxTicks> pos{}; };
 	bool m_Held=false, m_Latched=false;
+	int m_Owner=-1,m_LastTick=-1,m_Target=-1;
 	vec2 m_Aim=vec2(0,-1);
 	static Point P(vec2 v){return {v.x,v.y};}
 	static vec2 V(Point p){return vec2(p.x,p.y);}
@@ -79,9 +80,13 @@ class CHookAim
 		return -1;
 	}
 public:
-	void Reset(){m_Held=m_Latched=false;}
+	void Reset(){m_Held=m_Latched=false;m_Owner=m_LastTick=m_Target=-1;}
 	bool Apply(CGameWorld &world,int id,CNetObj_PlayerInput &in,bool eligible,bool manualHook)
 	{
+		// Held input can survive a snapshot correction or a slot change.
+		// It must never replay the previous character's latched direction.
+		if(id!=m_Owner || world.GameTick()<m_LastTick)m_Latched=false;
+		m_Owner=id;m_LastTick=world.GameTick();
 		const bool pressed=manualHook&&!m_Held;
 		m_Held=manualHook;
 		if(!manualHook || !eligible){m_Latched=false;return false;}
@@ -91,7 +96,11 @@ public:
 			local->Core()->m_DeepFrozen){m_Latched=false;return false;}
 		if(!pressed)
 		{
-			if(!m_Latched)return false;
+			if(!m_Latched || !Hookable(world,local,world.GetCharacterById(m_Target)))
+			{
+				m_Latched=false;
+				return false;
+			}
 			in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
 			return true;
 		}
@@ -164,9 +173,28 @@ public:
 			const auto &c=candidates[i];
 			const int hit=Trace(world,tracks,count,self,V(Unit(c.aim)),reach,speed,ticks);
 			if(hit<0 || !c.targets.test(hit))continue;
-			m_Aim=V(c.aim);m_Latched=true;
+			m_Aim=V(c.aim);m_Latched=true;m_Target=hit;
 			in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
 			return true;
+		}
+		// A corner can hide the center while leaving one side reachable.
+		// Try at most eight additional rays. Enforce the manual cone and
+		// the same first-contact check used for direct shots.
+		for(int i=0;i<std::min(n,4);++i)
+		{
+			const auto &c=candidates[i];
+			const auto dir=Unit(c.aim);
+			const int near=dir.x*manual.y-dir.y*manual.x>=0?1:-1;
+			for(int side:{near,-near})
+			{
+				const Point wire=Flank(dir,std::sqrt(c.dist),radius,side);
+				if(fov<360 && Dot(manual,Unit(wire))<cutoff-1e-6f)continue;
+				const int hit=Trace(world,tracks,count,self,V(Unit(wire)),reach,speed,ticks);
+				if(hit<0 || !c.targets.test(hit))continue;
+				m_Aim=V(wire);m_Latched=true;m_Target=hit;
+				in.m_TargetX=(int)m_Aim.x;in.m_TargetY=(int)m_Aim.y;
+				return true;
+			}
 		}
 		return false;
 	}

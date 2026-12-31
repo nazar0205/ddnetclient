@@ -177,4 +177,21 @@ static void MotionParity()
 			fwrite(&o,sizeof o,1,stdout);fwrite(&c.m_Pos,sizeof(c.m_Pos),1,stdout);fwrite(&c.m_Vel,sizeof(c.m_Vel),1,stdout);
 		}
 	}
+	// Compare actual index vectors, not just the final character core.
+	AvoidFixture sweep(16);
+	for(int i=0;i<int(sweep.W*sweep.H);++i)
+	{
+		if(i%3==0)sweep.tiles[i].m_Index=TILE_FREEZE;
+		if(i%5==0)sweep.front[i].m_Index=TILE_DFREEZE;
+	}
+	for(int t=0;t<20000;++t)
+	{
+		const vec2 a=t%17==0?vec2(0,0):vec2(draw(1216)-96,draw(900)-96);
+		const vec2 b=t%11==0?a:a+vec2(draw(601)-300,draw(277)-138)*(t%3?.07f:1.f);
+		const auto cells=sweep.map.GetMapIndices(a,b,t%5);
+		const unsigned size=cells.size();
+		fwrite(&size,sizeof size,1,stdout);
+		if(size)fwrite(cells.data(),sizeof(int),size,stdout);
+	}
+
 }

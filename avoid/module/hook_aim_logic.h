@@ -15,6 +15,14 @@ inline Point Unit(Point a){const float d=std::sqrt(Len2(a));return d>0.0001f?a*(
 inline float CosHalf(int fov){return std::cos(std::clamp(fov,1,360)*Pi/360.f);}
 inline bool InFov(Point manual,Point aim,int fov){return fov>=360 || Dot(Unit(manual),Unit(aim))>=CosHalf(fov)-1e-6f;}
 inline Point Wire(Point dir){dir=Unit(dir);return {(float)std::lround(dir.x*1000.f),(float)std::lround(dir.y*1000.f)};}
+// Offset the ray within the hook hit circle. Leave margin for
+// direction quantization and movement between two physics samples.
+inline Point Flank(Point dir,float distance,float radius,int sign)
+{
+	const float s=std::min(.45f,.72f*radius/std::max(1.f,distance));
+	const Point normal{-dir.y,dir.x};
+	return Wire(dir*std::sqrt(1.f-s*s)+normal*(s*sign));
+}
 inline float SegmentDistance2(Point a,Point b,Point p)
 {
 	const Point d=b-a;

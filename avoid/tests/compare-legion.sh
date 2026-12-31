@@ -36,12 +36,19 @@ for version in control candidate; do
 }' "$version/game/client/avoid/$module.h"
     done
     objects=(obj/*.o)
+    if [[ $version == control ]]; then
+        # Build 124 used the upstream tile sweep. Keep its actual code
+        # in the control so a skipped tile fails the binary comparison.
+        git show HEAD:src/game/collision.cpp > control/collision.cpp
+        c++ $CXXFLAGS -Isrc/game -c control/collision.cpp -o control/collision.o
+        objects=("${objects[@]/obj\/collision.cpp.o/control\/collision.o}")
+    fi
     c++ -I"$version" $CXXFLAGS bench.cpp "${objects[@]}" -Wl,--gc-sections -o "run-$version"
     env AVOID_LOCAL_TEST=1 LEGION_PARITY=1 "./run-$version" > "$version.motion"
     test -s "$version.motion"
 done
 cmp control.motion candidate.motion
-echo 'MOTION 200000 control and candidate movements match' | tee "$root/candidate-parity.log"
+echo 'MOTION 200000 movements and 20000 tile sweeps match' | tee "$root/candidate-parity.log"
 # Rotate which binary runs first. Always run serially so they don't share CPU.
 order=(control candidate)
 status=0

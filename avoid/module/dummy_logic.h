@@ -7,6 +7,64 @@
 namespace dummy_ai
 {
 enum Mode { Off=0, Aggressive=1, Guardian=2, Hybrid=3 };
+// Estimate input lag from the actor's own observed packets. Repeated
+// inputs do not identify a delay. Keep a previously confirmed match
+// through an identical run, but never invent a longer queue from it.
+template<class Packet>
+struct InputHistory
+{
+	static constexpr int Capacity=12;
+	std::array<Packet,Capacity> packets{};
+	int last=-1, count=0, lag=0, evidence=0, observed=-1, silent=0;
+	static bool Equal(const Packet &a,const Packet &b)
+	{
+		return a.m_Direction==b.m_Direction && a.m_Jump==b.m_Jump &&
+			a.m_Hook==b.m_Hook && a.m_TargetX==b.m_TargetX &&
+			a.m_TargetY==b.m_TargetY && a.m_Fire==b.m_Fire;
+	}
+	void Record(int tick,const Packet &cmd)
+	{
+		if(tick<0)return;
+		if(last!=tick)
+		{
+			if(tick!=last+1)*this={};
+			count=std::min(count+1,Capacity);
+		}
+		packets[tick%Capacity]=cmd;
+		last=tick;
+	}
+	const Packet &Behind(int n) const {return packets[(last-n)%Capacity];}
+	int Delay()const{return evidence>=2?lag:0;}
+	void Observe(int tick,const Packet &actual)
+	{
+		if(observed==tick)return;
+		if(last<0 || tick!=last+1){*this={};return;}
+		observed=tick;
+		int first=-1,matches=0;
+		for(int d=0;d<count;++d)
+			if(Equal(actual,Behind(d))){if(first<0)first=d;++matches;}
+		if(first<0)
+		{
+			if(count<Capacity && silent==count-1)++silent;
+			lag=evidence=0;
+			return;
+		}
+		// At startup we can date the first command edge even when a
+		// steady run makes the subsequent packets indistinguishable.
+		if(silent && silent==count-1 && Equal(actual,Behind(silent)))
+		{
+			lag=silent;
+			evidence=2;
+			silent=0;
+			return;
+		}
+		silent=0;
+		if(matches>1 && lag<count && Equal(actual,Behind(lag)))return;
+		if(matches!=1){lag=evidence=0;return;}
+		evidence=first==lag?std::min(3,evidence+1):1;
+		lag=first;
+	}
+};
 // Only consecutive observed ticks count. Repeated input callbacks are not ticks.
 struct FreezeWatch
 {
@@ -128,6 +186,12 @@ inline int MainMode(int value){return value==1?Aggressive:value==2?Hybrid:Off;}
 inline int ConnectionSlot(int selected,bool background){return selected ^ int(background);}
 // Extra-slot cameras leave the native connection selector unchanged.
 inline int SelectedSlot(int native,int view){return view>=2 && view<Slots?view:native;}
+inline int StatusSlot(int selected,const std::array<int,Slots> &modes)
+{
+	if(selected>=0 && selected<Slots && modes[selected])return selected;
+	for(int i=0;i<Slots;++i)if(modes[i])return i;
+	return -1;
+}
 inline bool ManualSelected(int view,int initialized,int mode,bool owned,bool release)
 {
 	return view>=2 && view<Slots && view==initialized && mode==Off && !owned && !release;
