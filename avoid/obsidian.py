@@ -158,16 +158,49 @@ def legion_commands():
         yield (f'Connect dummy {slot}',f'legion_connect {slot}')
         yield (f'Disconnect dummy {slot}',f'legion_disconnect {slot}')
 
+# Only the settings carried by the OBSIDIAN1 format may be installed.
+# Never turn on a slot, replace user profile slots or run commands from text.
+PROFILE_EXCLUDED = {'', 'AirHold', 'DummyMode', 'MainMode', 'FollowMain', 'FormationSpacing'}
+
+def startup_profile(options, label):
+    raw = Path(__file__).with_name('obsidian_startup.txt').read_text(encoding='utf-8').strip()
+    fields = raw.split(';')
+    if len(raw) > 1950 or fields[0] != 'OBSIDIAN1' or fields[-1] != '':
+        raise ValueError('Invalid bundled OBSIDIAN1 profile')
+    schema = {command(n, label)[9:]: (n, lo, hi) for n, _, lo, hi, _ in options
+              if n not in PROFILE_EXCLUDED}
+    assignments = []
+    for field in fields[1:-1]:
+        key, _, value = field.partition('=')
+        if key not in schema or not 1 <= len(value) <= 8 or not value.isascii() or not value.isdecimal():
+            raise ValueError(f'Invalid or duplicate profile option: {key}')
+        name, lo, hi = schema.pop(key)
+        if not lo <= int(value) <= hi:
+            raise ValueError(f'Out of range profile option: {key}')
+        assignments.append(f'\t\tg_Config.m_ClAvoid{name} = {int(value)};')
+    if schema:
+        raise ValueError(f'Missing profile options: {sorted(schema)}')
+    return raw, '\n'.join(assignments)
+
 def install_menu(replace,changes,mc,options,label):
     assert set(DETAIL)=={n for n,*_ in options}, (set(DETAIL)^{n for n,*_ in options})
     assert len({command(n,label) for n,*_ in options})==len(options)
     assert {page(n) for n,*_ in options} <= {0,1,5,8,11,12}
     assert all(page(n)==1 for n in ('AutoJump','SmartDoubleJump','AntiFreeze','AntiDeepFreeze','AntiLiveFreeze','AntiDeath','DummyFreezeIntel','DummyCombo','DummyLearning'))
     # Native config serialization uses a 2048-byte line buffer.
-    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing')) < 1950
+    assert 10 + sum(len(command(n,label)[9:])+len(str(hi))+2 for n,d,lo,hi,t in options if n not in PROFILE_EXCLUDED) < 1950
     cfg='src/engine/shared/config_variables.h'
     anchor='MACRO_CONFIG_STR(ClAvoidDummyWhitelist, cl_avoid_dummy_whitelist, 256, "", CFGFLAG_CLIENT, "Shared ally exact names separated by commas")'
+    profile, assignments = startup_profile(options, label)
+    # Migrate after the saved config, before explicit autoexec / CLI overrides.
+    # Keep the stock defaults for factory reset and the offline test matrix.
+    start = '\t// execute autoexec file'
+    replace('src/engine/client/client.cpp', start,
+            '\t// Install the bundled Obsidian profile once per saved configuration.\n'
+            '\tif(g_Config.m_ClObsidianPresetRevision < 1)\n\t{\n' + assignments +
+            '\n\t\tg_Config.m_ClObsidianPresetRevision = 1;\n\t}\n\n' + start)
     extra=[
+      'MACRO_CONFIG_INT(ClObsidianPresetRevision, cl_obsidian_preset_revision, 0, 0, 0, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Last installed Obsidian preset revision")',
       'MACRO_CONFIG_INT(ClObsidianPage, cl_obsidian_page, 0, 0, 12, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian last page")',
       'MACRO_CONFIG_INT(ClObsidianAccent, cl_obsidian_accent, 0, 0, 3, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian accent")',
       'MACRO_CONFIG_INT(ClObsidianOpacity, cl_obsidian_opacity, 96, 65, 100, CFGFLAG_CLIENT | CFGFLAG_SAVE, "Obsidian opacity")',
@@ -184,7 +217,7 @@ def install_menu(replace,changes,mc,options,label):
     for n,d,lo,hi,t in options:
         en,ru=DETAIL[n]
         title='Multi-Threat AI' if n=='MultiThreat' else 'Avoid Protection' if not n else 'Manual Hook Priority (Players)' if n=='ManualHookPriority' else t if (hi>1 and n not in ('Mode','DummyMode','DummyPower','MainMode')) else label(n)
-        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in ('','AirHold','DummyMode','MainMode','FollowMain','FormationSpacing') else 'true'])+'}')
+        rows.append('{'+', '.join([q(title),q(command(n,label)),q(en),q(ru),'&g_Config.m_ClAvoid'+n,str(d),str(lo),str(hi),str(page(n)),'false' if n in PROFILE_EXCLUDED else 'true'])+'}')
     for slot,key,cmd,d,lo,hi,en,ru in legion_options():
         rows.append('{'+', '.join([q(f'Slot {slot} {key}'),q(f'cl_legion_{cmd}_{slot}'),q(en),q(ru),f'&g_Config.m_ClLegion{key}{slot}',str(d),str(lo),str(hi),'12','false'])+'}')
     binds=[]
@@ -201,7 +234,7 @@ def install_menu(replace,changes,mc,options,label):
     template=Path(__file__).with_name('obsidian_menu.inc').read_text(encoding='utf-8')
     build=os.environ.get('GITHUB_RUN_NUMBER','local')
     if not build.isdigit(): build='local'
-    changes[mc]+='\n'+template.replace('@ROWS@',',\n\t\t'.join(rows)).replace('@BINDS@',',\n\t\t'.join(binds)).replace('@BUILD@',build)
+    changes[mc]+='\n'+template.replace('@STARTUP_PROFILE@',q(profile)).replace('@ROWS@',',\n\t\t'.join(rows)).replace('@BINDS@',',\n\t\t'.join(binds)).replace('@BUILD@',build)
 def install_controls(replace,changes,get):
     cc='src/game/client/components/controls.cpp'
     anchor='void CControls::OnConsoleInit()\n{'

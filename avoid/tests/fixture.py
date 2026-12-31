@@ -52,6 +52,37 @@ patch(http, '#include <cstring>', '#include <cstdlib>\n#include <cstring>')
 patch(http, 'if(m_Shutdown || m_State == CHttpCurl::ERROR)\n\t{\n\t\tstr_copy(pRequestImpl->m_aErr, "Shutting down");',
       'if(const bool LocalTest = std::getenv("AVOID_LOCAL_TEST"); LocalTest || m_Shutdown || m_State == CHttpCurl::ERROR)\n\t{\n\t\tstr_copy(pRequestImpl->m_aErr, LocalTest ? "HTTP disabled for local-only fixture" : "Shutting down");')
 loopback = (Path(__file__).parent / 'loopback.inc').read_text()
+# Check the shipped client after settings load, independently of the
+# generator. Resolve names from the final DDNet config declarations.
+profile = (Path(__file__).resolve().parents[1] / 'obsidian_startup.txt').read_text().strip()
+keys = dict(part.split('=') for part in profile.split(';')[1:-1])
+ids = {key: name for name, key in re.findall(r'MACRO_CONFIG_INT\((ClAvoid\w+), cl_avoid_(\w+),',
+       (root / 'src/engine/shared/config_variables.h').read_text())}
+assert len(keys) == 93 and keys.keys() <= ids.keys()
+checks = ['g_Config.m_ClObsidianPresetRevision == 1']
+for key, value in keys.items():
+    # The controller test changes the FOV to 71 and saves it on exit.
+    expected = f'(Reload ? 71 : {value})' if key == 'hook_aim_fov' else value
+    checks.append(f'g_Config.m_{ids[key]} == {expected}')
+condition = ' &&\n\t\t\t'.join(checks)
+loopback = r"""
+if(std::getenv("AVOID_LOCAL_TEST"))
+{
+	static bool CheckedProfile = false;
+	if(!CheckedProfile)
+	{
+		CheckedProfile = true;
+		const bool Reload = std::getenv("AVOID_CHECK_RELOAD") != nullptr;
+		const bool Matches = @CHECK_PROFILE@;
+		log_info("test", "LOOPBACK profile %s %s", Reload ? "restart" : "initial", Matches ? "PASS" : "FAIL");
+		if(Reload || !Matches)
+		{
+			Client()->Quit();
+			return;
+		}
+	}
+}
+""".replace('@CHECK_PROFILE@', condition) + loopback
 patch('src/game/client/gameclient.cpp', '#include "gameclient.h"', '#include "gameclient.h"\n#include <cstdlib>')
 patch('src/game/client/gameclient.cpp', 'void CGameClient::OnUpdate()\n{', 'void CGameClient::OnUpdate()\n{\n' + loopback)
 

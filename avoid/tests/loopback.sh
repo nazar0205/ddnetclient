@@ -21,6 +21,7 @@ if ! timeout 75 ./DDNet "cl_show_welcome 0" "cl_skip_start_menu 1" "cl_download_
   exit 1
 fi
 grep 'LOOPBACK ' client.log
+grep -q 'LOOPBACK profile initial PASS' client.log
 
 settings="$(find "$HOME" -name settings_ddnet.cfg -print -quit)"
 test -n "$settings"
@@ -31,3 +32,9 @@ if grep -Eq '^cl_(avoid_(dummy_mode|main_mode|dummy_whitelist)|legion_mode_[23])
   exit 1
 fi
 echo 'LOOPBACK PASS preferences saved, no session-only modes or whitelist'
+
+# Use the same temporary HOME to verify the persisted marker and the user's
+# new FOV. No server connection or second join is needed on this launch.
+grep -Eq '^cl_obsidian_preset_revision 1' "$settings"
+AVOID_CHECK_RELOAD=1 timeout 45 ./DDNet "cl_show_welcome 0" "snd_enable 0" >profile-restart.log 2>&1
+grep 'LOOPBACK profile restart PASS' profile-restart.log

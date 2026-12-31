@@ -669,6 +669,15 @@ void CMenus::RenderSettingsAvoid(CUIRect MainView)
 			if(Row(30.f,R))Ui()->DoScrollbarOption(&s_aId[19],&g_Config.m_ClObsidianTouchOpacity,&R,Tr("Touch opacity %","Прозрачность кнопок %"),10,100);
 			Heading(Tr("Profiles / clipboard","Профили / буфер"));
 			Line(Tr("Profiles exclude active modes, whitelist and key bindings.","Профили не включают активные режимы, список союзников и бинды."));
+			if(SingleButton(107,s_ProfileConfirm==4?Tr("Confirm built-in profile","Подтвердить загрузку"):Tr("Load built-in profile","Загрузить встроенный профиль")))
+			{
+				if(s_ProfileConfirm==4)
+				{
+					Notice(Decode(@STARTUP_PROFILE@)?Tr("Profile loaded","Профиль загружен"):Tr("Invalid profile","Неверный профиль"));
+					s_ProfileConfirm=0;
+				}
+				else s_ProfileConfirm=4;
+			}
 			if(SingleButton(20,Tr("Export settings to clipboard","Экспорт настроек в буфер"))){const auto Text=Encode();Input()->SetClipboardText(Text.c_str());Notice(Tr("Exported","Экспортировано"));}
 			if(SingleButton(21,s_ProfileConfirm==3?Tr("Confirm clipboard import","Подтвердить импорт"):Tr("Import settings from clipboard","Импорт настроек из буфера")))
 			{
