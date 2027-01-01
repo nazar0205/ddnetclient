@@ -1716,6 +1716,114 @@ static void VerticalLab()
 	}
 }
 
+// Additional local worlds. Keep the withheld delay and target actions
+// out of the planner. Rotate the actor and mirror each family of maps.
+static void AdverseLab()
+{
+#include "defaults.h"
+#include "profile.h"
+	g_Config.m_SvFreezeDelay=3;
+	g_Config.m_SvTeam=0;
+	const unsigned pass=std::getenv("PASS")?std::max(1,std::atoi(std::getenv("PASS"))):1;
+	const char *names[]={"roofJump","roofAnchor","reversal","queue5","jitter","twoAttackers","guardianWall","guardianPressure"};
+	for(int mode=0;mode<8;mode++)
+	{
+		unsigned seed=0x971acdfu+mode*0x14235u+(pass-1)*129973u;
+		int survived=0,won=0,held=0,contacts=0,count=0;
+		double elapsed=0;
+		auto sample=[&](unsigned n){seed^=seed<<13;seed^=seed>>17;seed^=seed<<5;return int(seed%n);};
+		for(int j=0;j<80;j++)
+		{
+			const bool rescue=mode>=6;
+			int side=(j/4+j%4)%2?1:-1,id=1+j%4;
+			int col=14+sample(4),cx=col*32+16;
+			int x=cx-side*(206+sample(55)),gap=55+sample(120);
+			const int roof=11+sample(3),period=12+sample(12),phase=sample(8),bias=sample(50);
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *owner=f.w.GetCharacterById(0);
+			auto core=owner->GetCore();
+			core.m_Pos=vec2(rescue?cx+side*(76+sample(53)):cx-side*386,561);
+			owner->SetCore(core);owner->m_Pos=core.m_Pos;
+			++f.w.m_GameTick;
+			f.w.Tick();
+			if(rescue)
+			{
+				owner->m_FreezeTime=190;
+				for(int row=16-sample(3);row<18;row++) f.tiles[row*f.W+col].m_Index=TILE_SOLID;
+				f.Row(6+sample(2),TILE_SOLID);
+			}
+			else
+			{
+				f.Column(col,TILE_FREEZE);
+				f.Row(mode<2?roof:5+sample(6),TILE_SOLID);
+			}
+			auto *p=f.Spawn(id,x,561,side*(sample(7)-3),0);
+			auto *q=rescue?owner:f.Spawn(6,x+side*gap,561,side*(sample(7)-3),0);
+			auto *r=(mode==5 || mode==7)?f.Spawn(7,x-side*(67+sample(37)),561,side*2,0):nullptr;
+			f.w.m_AvoidTargetId=f.w.m_LocalClientId=id;
+			f.w.m_AvoidStrikeTarget=q->GetCid();
+			p->m_IsLocal=true;
+			CDummyAI ai;
+			std::array<bool,MAX_CLIENTS> allies{};allies[0]=true;
+			auto in=f.manual,opp=f.manual,flank=f.manual;
+			std::array<CNetObj_PlayerInput,160> history{};
+			int safe=1,success=0,steady=0,hooked=0,stable=0,steps=0;
+			double us=0;
+			for(int t=0;t<(rescue?140:78);t++)
+			{
+				auto begin=std::chrono::steady_clock::now();
+				in=ai.Step(f.w,id,0,rescue?dummy_ai::Guardian:dummy_ai::Aggressive,allies,in,.016f,nullptr,false,mode>=5?850:1500);
+				us+=std::chrono::duration<double,std::micro>(std::chrono::steady_clock::now()-begin).count();++steps;
+				history[t]=in;
+				// Switch between three and five ticks. Each change may
+				// replay or skip a packet without reversing the stream.
+				const int delay=mode==3?5:mode==4?3+std::min(2,std::min((t%32)/4,(31-t%32)/4)):0;
+				auto sent=t<delay?f.manual:history[t-delay];
+				auto attack=[&](CCharacter *who,CNetObj_PlayerInput &cmd,int skew){
+					const auto d=p->GetPos()-who->GetPos();
+					cmd.m_TargetX=int(10*d.x);cmd.m_TargetY=int(10*d.y);
+					cmd.m_Direction=d.x>0?1:-1;
+					cmd.m_Hook=(t+skew)%period<period-4;
+					if(length(d)<63 && (t+skew)%4==0)cmd.m_Fire=(cmd.m_Fire+2)&INPUT_STATE_MASK;
+					who->OnDirectInput(&cmd);
+				};
+				if(r)attack(r,flank,phase+6);
+				if(mode==5)attack(q,opp,phase);
+				else if(!rescue)
+				{
+					opp.m_Direction=(mode==2 && (t+phase)%(period*2)>=period)?side:-side;
+					opp.m_Jump=mode==0 && (t+phase)%period==0;
+					opp.m_Hook=mode==1 && (t+phase)%period<period-4;
+					opp.m_TargetX=-side*(240+bias);opp.m_TargetY=-210-bias;
+					q->OnDirectInput(&opp);
+				}
+				p->OnDirectInput(&sent);++f.w.m_GameTick;
+				p->OnPredictedInput(&sent);
+				if(!rescue)q->OnPredictedInput(&opp);
+				if(r)r->OnPredictedInput(&flank);
+				f.w.Tick();
+				hooked|=p->Core()->HookedPlayer()==q->GetCid();
+				if(p->m_FreezeTime || p->GameLayerClipped(p->GetPos())){safe=0;break;}
+				if(rescue)
+				{
+					steady=q->m_FreezeTime?0:steady+1;
+					if(steady>=15){success=1;break;}
+				}
+			}
+			if(!rescue && safe)
+			{
+				success=(q->m_FreezeTime>0 || (r && r->m_FreezeTime>0));
+				if(success && !r)stable=RemainsFrozen(f,*p,*q,in);
+			}
+			survived+=safe;won+=success;held+=stable;contacts+=hooked;
+			elapsed+=us;count+=steps;
+		}
+		std::printf("ADVERSE %s n=80 safe=%d won=%d held180=%d hook=%d mean_us=%.2f\n",
+			names[mode],survived,won,held,contacts,elapsed/count);
+	}
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
@@ -1723,6 +1831,7 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_ADVERSE")){AdverseLab();return 0;}
 	if(std::getenv("LEGION_AUDIT"))
 	{
 #include "defaults.h"

@@ -60,6 +60,18 @@ int main()
 		assert(Tapped(i,Fire(i,true,63))==!(i&1));
 		assert(!Tapped(i,Fire(i,false,63)));
 	}
+	InputHistory<Packet> jitter;
+	for(int t=0;t<=45;++t)
+	{
+		if(t)jitter.Observe(t,t<=3?Packet{}:packet(t-(t<10?4:6)));
+		if(t==9)assert(jitter.Delay()==3 && !jitter.Settling(t));
+		if(t==10)assert(!jitter.Delay() && jitter.Settling(t));
+		if(t==11)assert(jitter.Delay()==5 && jitter.Settling(t));
+		if(t==43)assert(jitter.Delay()==5 && !jitter.Settling(t));
+		jitter.Record(t,packet(t));
+	}
+	jitter.Record(51,packet(0));
+	assert(!jitter.Delay() && !jitter.Settling(51));
 	static_assert(Slots==4);
 	assert(StatusSlot(0,{0,0,0,0})==-1);
 	assert(StatusSlot(2,{1,0,2,1})==2);

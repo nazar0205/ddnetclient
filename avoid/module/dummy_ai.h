@@ -4199,7 +4199,8 @@ public:
 		// Reconstruct at most eight queued ticks for solo pursuits.
 		// Keep competing pulls on the joint recovery controller.
 		const int queued=m_Inputs.PursuitDelay();
-		const bool canIntercept=queued?(field.count==1 && !field.pulls && queued<=8):tick>=m_RecoveryUntil;
+		const bool canIntercept=!m_Inputs.Settling(tick) &&
+			(queued?(field.count==1 && !field.pulls && queued<=8):tick>=m_RecoveryUntil);
 		if(!guard && canIntercept && task==dummy_ai::Aggressive && target && !Frozen(*target) && threat==targetId &&
 			g_Config.m_ClAvoidDummyCombatPredict && g_Config.m_ClAvoidDummyCounter &&
 			g_Config.m_ClAvoidDummyLearning && g_Config.m_ClAvoidDummyFreezeIntel &&

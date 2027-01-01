@@ -16,6 +16,7 @@ struct InputHistory
 	static constexpr int Capacity=12;
 	std::array<Packet,Capacity> packets{};
 	int last=-1, count=0, lag=0, evidence=0, observed=-1, silent=0;
+	int confirmed=0,shift=-1;
 	static bool Equal(const Packet &a,const Packet &b)
 	{
 		return a.m_Direction==b.m_Direction && a.m_Jump==b.m_Jump &&
@@ -41,11 +42,22 @@ struct InputHistory
 	// During startup the unanswered prefix is only a lower bound.
 	// Use it for a reversible pursuit, never to authorize a rescue hit.
 	int PursuitDelay()const{return Delay()?Delay():(silent<=8?silent:0);}
+	// A skipped or repeated input can invalidate a braking line even
+	// when the next two packets agree on a new delay. Give the recovery
+	// controller a full braking window before restarting the pursuit.
+	bool Settling(int tick)const{return shift>=0 && tick>=shift && tick-shift<32;}
 	void Observe(int tick,const Packet &actual)
 	{
 		if(observed==tick)return;
 		if(last<0 || tick!=last+1){*this={};return;}
 		observed=tick;
+		Match(actual);
+		if(confirmed && lag!=confirmed)shift=tick;
+		if(Delay() || (lag==0 && Equal(actual,Behind(0))))confirmed=Delay();
+	}
+private:
+	void Match(const Packet &actual)
+	{
 		// Normal local prediction echoes the latest input. Skip scanning
 		// older packets unless we are resolving an outstanding delay.
 		if(!lag && !silent && Equal(actual,Behind(0)))
