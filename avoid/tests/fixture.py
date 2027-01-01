@@ -59,6 +59,10 @@ keys = dict(part.split('=') for part in profile.split(';')[1:-1])
 ids = {key: name for name, key in re.findall(r'MACRO_CONFIG_INT\((ClAvoid\w+), cl_avoid_(\w+),',
        (root / 'src/engine/shared/config_variables.h').read_text())}
 assert len(keys) == 93 and keys.keys() <= ids.keys()
+# Only the explicit profile suite uses the shipped settings. Keep
+# the historical benchmarks on their original controller defaults.
+assert all(value.isdigit() for value in keys.values())
+(root / 'profile.h').write_text(''.join(f'g_Config.m_{ids[key]} = {value};\n' for key, value in keys.items()))
 checks = ['g_Config.m_ClObsidianPresetRevision == 1']
 for key, value in keys.items():
     # The controller test changes the FOV to 71 and saves it on exit.

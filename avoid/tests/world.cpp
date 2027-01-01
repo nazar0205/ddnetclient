@@ -174,6 +174,82 @@ public:
 		caster->SetCore(core);
 		Require(!bot.SafeHook(w,*caster,target,action,false,false),"ally blocks in-flight hook");
 	}
+	// Each test builds its own isolated world. Exercise the same predicted
+	// tick twice, as when a snapshot is corrected before the next packet.
+	void AuditSlot(int slot)
+	{
+		hammer=true;
+		CDummyAI bot;
+		CDummyAI::Squad squad;
+		std::array<bool,MAX_CLIENTS> allies{};
+		dummy_ai::Roster ids{};
+		for(int i=0;i<dummy_ai::Slots;++i)
+		{
+			ids[i]=i+1;
+			allies[i+1]=true;
+			Spawn(i+1,420+i*64,561,0,0);
+		}
+		allies[0]=true;
+		const int id=ids[slot],other=(slot+1)%dummy_ai::Slots;
+		auto *owner=w.GetCharacterById(0);
+		auto *actor=w.GetCharacterById(id);
+		owner->m_FreezeTime=120;
+		const int mask=1<<slot;
+		auto assigned=[&](){return CDummyAI::AssignRescue(w,squad,ids,mask,allies)[slot];};
+		Require(assigned()==0,"single eligible rescuer");
+		actor->m_FreezeTime=90;
+		Require(assigned()<0,"same-tick rescuer frozen");
+		actor->m_FreezeTime=0;
+		Require(assigned()==0,"same-tick rescuer restored");
+		owner->m_FreezeTime=0;
+		Require(assigned()<0,"same-tick victim thawed");
+
+		auto previous=manual;
+		previous.m_Fire=63;
+		previous.m_NextWeapon=7;
+		previous.m_PrevWeapon=4;
+		auto stop=[&](int mode){
+			squad.orders[slot]={id,w.GameTick(),6,dummy_ai::Role::Attack};
+			auto output=bot.Step(w,id,0,mode,allies,previous,.016f,nullptr,false,850,true,300,&squad,ids,mask,slot);
+			Require(!squad.orders[slot].Current(id,w.GameTick()),"stale order after early return");
+			Require(!output.m_Fire && !output.m_Direction && !output.m_Jump && !output.m_Hook &&
+				output.m_NextWeapon==7 && output.m_PrevWeapon==4,"neutral release counters");
+		};
+		bot.m_CommandId=ids[other];bot.m_CommandTick=w.GameTick();
+		bot.m_ObserveId=bot.m_LastTarget=6;bot.m_CombatTick=w.GameTick();
+		bot.m_LastMode=dummy_ai::Aggressive;bot.m_ObservedKind=1;
+		bot.m_Travel.id=ids[other];bot.m_TrailSize=1;
+		actor->m_FreezeTime=100;
+		stop(dummy_ai::Aggressive);
+		Require(bot.m_Learned[6][1]==0.f && bot.m_Travel.id<0 && !bot.m_TrailSize,"identity isolation");
+		actor->m_FreezeTime=0;
+		stop(dummy_ai::Off);
+		Require(bot.m_CommandId<0 && !bot.m_Inputs.count && !bot.m_PeerCount,"disabled controller reset");
+		auto *left=Spawn(6,740,561,0,0);
+		auto *right=Spawn(7,784,546,0,0);
+		auto *second=Spawn(8,780,518,0,0);
+		auto &profile=bot.m_Profiles[7];
+		profile.tick=500;profile.lastJump=499;profile.hookStart=490;profile.turnPeriod=8;
+		profile.Update(*right,509);
+		Require(profile.lastJump<0 && !profile.turnPeriod && profile.hookStart<0,"interrupted observations");
+		// A single quantized hammer packet can hit both characters.
+		// Marking either one friendly must veto exactly the same aim.
+		const vec2 aim(44,-30);
+		Require(bot.CanSwing(w,*left,*right,aim,false,0) && bot.CanSwing(w,*left,*second,aim,false,0),"dual reach");
+		bot.m_Allies[8]=true;
+		Require(!bot.CanSwing(w,*left,*right,aim,false,0),"dual strike ally protection");
+		bot.m_Allies[8]=false;
+		auto before=manual;
+		before.m_Fire=62;
+		left->OnDirectInput(&before);
+		left->OnDirectInput(&before);
+		auto swing=manual;
+		swing.m_TargetX=44;swing.m_TargetY=-30;
+		swing.m_Fire=dummy_ai::Fire(before.m_Fire,true,INPUT_STATE_MASK);
+		w.m_AvoidTargetId=6;w.m_AvoidStrikeTarget=7;
+		left->OnDirectInput(&swing);
+		Require(swing.m_Fire==0 && w.m_AvoidStrikeConnected && length(second->Core()->m_Vel)>0.f,"wrapped double hit");
+	}
 	void AddSwitchColumn(int x, int type, int delay, bool active)
 	{
 		map.m_pSwitch = switches;
@@ -1647,6 +1723,22 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_AUDIT"))
+	{
+#include "defaults.h"
+#include "profile.h"
+		for(int i=0;i<dummy_ai::Slots;++i)AvoidFixture(16).AuditSlot(i);
+		std::puts("AUDIT PASS 4 slots, reassignment, packet ownership, identity, cadence, hammer wrap and ally protection");
+		return 0;
+	}
+	if(std::getenv("LEGION_PROFILE"))
+	{
+#include "defaults.h"
+#include "profile.h"
+		MovingBench<CDummyAI>("obsidian");
+		MovingBench<CDummyAI>("obsidian-low",true);
+		return 0;
+	}
 	if(std::getenv("AVOID_VERTICAL_TEST")){VerticalLab();return 0;}
 	if(std::getenv("LEGION_EDGE_ONLY")){PressureRecovery();return 0;}
 	if(std::getenv("LEGION_PARITY")){MotionParity();return 0;}

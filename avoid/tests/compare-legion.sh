@@ -57,6 +57,7 @@ for offset in 0 1; do
         env AVOID_LOCAL_TEST=1 STABILITY=1 SAMPLE=100 ONLY="$mode" VARY_IMPACTS=1 "./run-$version" |
             tee "$root/$version-CADENCE-$mode.log" | grep '^STRESS' | sed 's/^STRESS/CADENCE/' || status=1
     done
+    env AVOID_LOCAL_TEST=1 LEGION_PROFILE=1 "./run-$version" | tee "$root/$version-OBSIDIAN.log" || status=1
     for level in 4 5 6; do
         env AVOID_LOCAL_TEST=1 AGG4="$level" TRIALS=40 MULTI=1 "./run-$version" | tee "$root/$version-MULTI-$level.log" || status=1
     done

@@ -26,6 +26,8 @@ int main()
 			}
 			h.Record(t,Packet{});
 			h.Record(t,packet(t));
+			for(int j=0;j<h.Delay();++j)
+				assert(h.Equal(h.Pending(t,j),packet(t-j-1)));
 			assert(h.count==std::min(t+1,h.Capacity));
 		}
 		h.Observe(42,Packet{});
@@ -45,6 +47,19 @@ int main()
 	held.Record(40,packet(2));
 	held.Observe(41,packet(1));
 	assert(!held.Delay());
+	InputHistory<Packet> interrupted;
+	interrupted.Record(0,packet(4));
+	interrupted.Observe(1,Packet{});
+	assert(interrupted.PursuitDelay()==1 && !interrupted.Delay());
+	interrupted.Record(1,packet(5));
+	assert(interrupted.PursuitDelay()==1 && interrupted.Equal(interrupted.Pending(1,0),packet(4)));
+	interrupted.Observe(2,packet(8));
+	assert(!interrupted.PursuitDelay() && !interrupted.Delay());
+	for(int i=0;i<64;++i)
+	{
+		assert(Tapped(i,Fire(i,true,63))==!(i&1));
+		assert(!Tapped(i,Fire(i,false,63)));
+	}
 	static_assert(Slots==4);
 	assert(StatusSlot(0,{0,0,0,0})==-1);
 	assert(StatusSlot(2,{1,0,2,1})==2);
@@ -62,7 +77,16 @@ int main()
 	for(int i=0;i<3;++i)turn.Observe(0,1);
 	assert(!turn.heading && !turn.turnPeriod);
 	turn.Observe(1,1);turn.Observe(-1,12);
-	assert(!turn.turnPeriod);
+	assert(!turn.turnPeriod && turn.run==1);
+	turn.Observe(1,1);
+	for(int i=0;i<12;++i)turn.Observe(1,1);
+	assert(!turn.turnPeriod && turn.run==13);
+	turn.Observe(0,3);
+	assert(!turn.heading && !turn.run);
+	for(int i=0;i<6;++i)turn.Observe((i/3)%2?-1:1,2);
+	assert(turn.turnPeriod==6 && turn.run==6);
+	turn.Observe(1,1);
+	assert(turn.turnPeriod==6 && turn.heading==1);
 	Orders orders{};
 	for(int i=0;i<Slots;++i)
 	{

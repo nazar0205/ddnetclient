@@ -137,6 +137,8 @@ void CGameClient::LegionDrop(int Slot)
 int CGameClient::LegionSnap(int Slot,int *pData)
 {
 	if(Slot<0 || Slot>=dummy_ai::Slots)return 0;
+	// An unavailable or manually controlled slot issues no AI order.
+	m_LegionSquad.orders[Slot]={};
 	const bool Extra=Slot>=2;
 	m_aLegionCpuUs[Slot]=0;
 	const bool Dummy=!Extra && Slot!=g_Config.m_ClDummy;

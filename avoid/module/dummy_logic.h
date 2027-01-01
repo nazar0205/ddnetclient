@@ -34,7 +34,13 @@ struct InputHistory
 		last=tick;
 	}
 	const Packet &Behind(int n) const {return packets[(last-n)%Capacity];}
+	// A replacement callback has already recorded the current tick.
+	// Replay only the older, in-flight packets in the same order.
+	const Packet &Pending(int tick,int n) const {return Behind(n+(last==tick));}
 	int Delay()const{return evidence>=2?lag:0;}
+	// During startup the unanswered prefix is only a lower bound.
+	// Use it for a reversible pursuit, never to authorize a rescue hit.
+	int PursuitDelay()const{return Delay()?Delay():(silent<=8?silent:0);}
 	void Observe(int tick,const Packet &actual)
 	{
 		if(observed==tick)return;
@@ -52,7 +58,9 @@ struct InputHistory
 			if(Equal(actual,Behind(d))){if(first<0)first=d;++matches;}
 		if(first<0)
 		{
-			if(count<Capacity && silent==count-1)++silent;
+			if(count<Capacity && silent==count-1 && !actual.m_Direction && !actual.m_Jump && !actual.m_Hook && !(actual.m_Fire&1))
+				++silent;
+			else silent=0;
 			lag=evidence=0;
 			return;
 		}
@@ -114,10 +122,11 @@ struct Turn
 	int heading=0,run=0,turnPeriod=0,pause=0;
 	void Observe(int dir,int elapsed)
 	{
-		if(elapsed>3 || elapsed<1)*this={};
+		if(elapsed>3 || elapsed<1){*this={};elapsed=1;}
 		if(!dir)
 		{
-			if(++pause>2)*this={};
+			pause+=elapsed;
+			if(pause>2)*this={};
 			return;
 		}
 		if(dir!=heading)
@@ -128,7 +137,10 @@ struct Turn
 		}
 		else run+=pause;
 		pause=0;
-		run=std::min(150,run+std::clamp(elapsed,1,3));
+		run=std::min(150,run+elapsed);
+		// A single reversal is not a permanent ban on direct pursuits.
+		// Allow timing jitter, then discard a missed reversal.
+		if(turnPeriod && (run>=150 || run>turnPeriod+std::max(3,turnPeriod/2)))turnPeriod=0;
 	}
 };
 
@@ -310,6 +322,9 @@ template<int N> int Waypoint(const std::array<bool,N*N>&freeCells,int start,int 
 {
 	return FindWaypoint<N>([&](int i){return freeCells[i];},start,gx,gy);
 }
+// AI commands either release a held button (+1), leave the counter
+// alone, or send a complete tap (+2). The counter wraps at the mask.
+inline bool Tapped(int before,int after){return !(before&1) && before!=after;}
 inline int Fire(int counter,bool press,int mask)
 {
 	counter &= mask;

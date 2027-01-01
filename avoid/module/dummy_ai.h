@@ -73,8 +73,9 @@ private:
 			if(lastJump>=0 && now-lastJump>64 && p.IsGrounded()){lastJump=-1;period=0;}
 			if(tick>=0 && now-tick>3)
 			{
-				hookStart=-1;hookPeriod=hookLength=period=0;
-				hooking=false;
+				hookStart=lastJump=reverse=-1;
+				hookPeriod=hookLength=period=0;
+				hooking=groundLane=false;
 			}
 			const auto input=p.AvoidInput();
 			if(input.m_Direction || input.m_Hook || input.m_Jump)groundLane=false;
@@ -316,7 +317,12 @@ private:
 			}
 			if(group)
 			{
-				if(g_Config.m_ClAvoidDummyLearning)m_Profiles[i].Update(*p,now);
+				if(g_Config.m_ClAvoidDummyLearning)
+				{
+					auto &model=m_Profiles[i];
+					if(now<model.tick || now-model.tick>150)m_Learned[i]={};
+					model.Update(*p,now);
+				}
 				const float closing=std::clamp(d-contact,-40.f,40.f);
 				const bool melee=p->AvoidHammerReady() && !p->HammerHitDisabled() && std::min(d,contact)<75.f;
 				const bool exposed=(attached || incoming || melee) && Vulnerability(world,self,*p).ticks;
@@ -1162,7 +1168,7 @@ private:
 		float edge=0.f;
 		bool evade=false,low=false,anchor=false;
 		float ground=0.f,draw=0.f;
-		bool boost=false,planned=false;
+		bool boost=false,planned=false,queued=false;
 		int retry=-1;
 		float reserve=4.f;
 	};
@@ -1206,12 +1212,13 @@ private:
 		cfg.m_PredictTiles=cfg.m_PredictDDRace=cfg.m_PredictWeapons=true;
 		cfg.m_PredictFreeze=1;
 		if(m_PeerCount)ApplyPeers();
+		CNetObj_PlayerInput selected{};
 		for(int j=-lag;j<8;++j)
 		{
 			if(Clock::now()>=deadline)return false;
 			auto *a=m_Sim.GetCharacterById(id),*b=m_Sim.GetCharacterById(ally);
 			if(!a || !b || (j<=0 && !Frozen(*b)))return false;
-			auto cmd=j<0?m_Inputs.Behind(-j-1):out;
+			auto cmd=j<0?m_Inputs.Pending(world.GameTick(),-j-1):selected;
 			if(!j)
 			{
 				if(!a->AvoidHammerReady() || length(b->GetPos()-a->GetPos())>64.f ||
@@ -1220,12 +1227,12 @@ private:
 				const Action hit{vx>1.f?-1:vx<-1.f?1:0,0,0,true,b->GetPos()-a->GetPos()};
 				cmd=Input(m_Sim,*a,b,hit,fire,true,owner,true);
 				if(cmd.m_Fire==fire)return false;
-				out=cmd;
+				selected=cmd;
 			}
 			else if(j>0)
 			{
 				cmd.m_Direction=0;
-				cmd.m_Fire=dummy_ai::Fire(out.m_Fire,false,INPUT_STATE_MASK);
+				cmd.m_Fire=dummy_ai::Fire(selected.m_Fire,false,INPUT_STATE_MASK);
 			}
 			a->OnDirectInput(&cmd);
 			if(!j && (!m_Sim.m_AvoidStrikeConnected || b->m_FreezeTime))return false;
@@ -1236,6 +1243,7 @@ private:
 			if(!a || !b || Frozen(*a) || (j>=0 && Frozen(*b)) || m_Sim.m_AvoidTeleport ||
 				m_Sim.m_AvoidAmbiguous || a->GameLayerClipped(a->GetPos()) || b->GameLayerClipped(b->GetPos()))return false;
 		}
+		out=selected;
 		return true;
 	}
 	static Action InterceptMove(const Intercept &plan,CCharacter &self,CCharacter &peer,bool jumper,bool turned)
@@ -1251,6 +1259,17 @@ private:
 		int dir=rem>stop+speed+2.f?side:rem<stop+1.f?-side:0;
 		if(rem<10.f)dir=rem>speed*2.f+2.f?side:rem<speed*2.f-1.f?-side:0;
 		const float lead=-side*d.x;
+		// Track a stationary upward caster from the side. Match the
+		// rise early to keep the hammer horizontal and avoid passing under.
+		if(plan.anchor && !plan.evade && !turned && !jumper && lead<10.f && !peer.AvoidInput().m_Direction)
+		{
+			const float radius=peer.GetProximityRadius();
+			if(-lead<radius*.75f)dir=-side;
+			else if(-lead<radius)dir=0;
+			const bool rise=d.y<-3.f && (self.IsGrounded() || (k->m_Vel.y>=0.f && !(k->m_Jumped&2)));
+			const bool swing=lead<-10.f && self.AvoidHammerReady() && length(d)<60.f;
+			return {dir,rise,0,swing,d,true};
+		}
 		// With low headroom a terrain hook can cancel a long return
 		// pull. Stay behind the opponent, track their height and keep
 		// the hammer line clear until the next swing is available.
@@ -1269,7 +1288,7 @@ private:
 			return {dir,rise,0,false,d,true};
 		}
 		bool jump=self.IsGrounded() && (plan.evade?lead<100.f:jumper?
-			lead>64.f:(lead>-100.f && lead<0.f && d.y>-25.f && (speed>=8.f || lead>-50.f || peer.AvoidInput().m_Hook)));
+			lead>(plan.low?0.40f*t.m_HookLength:64.f):(lead>-100.f && lead<0.f && d.y>-25.f && (speed>=8.f || lead>-50.f || peer.AvoidInput().m_Hook)));
 		// Avoid pulling the runner vertically into our own path. Leave
 		// enough line for flight time and a possible direction change.
 		// A low terrain anchor lets the runner accelerate even in the air.
@@ -1283,7 +1302,7 @@ private:
 		}
 		// A shallow floor hook after passing the opponent lets us build
 		// horizontal speed before we need the hook for the return pull.
-		if((plan.boost || (plan.anchor && !jumper)) && !plan.evade && !turned && lead>10.f && lead<145.f && speed<10.f &&
+		if((plan.boost || (plan.anchor && !jumper)) && !plan.evade && !turned && lead>(plan.queued || (jumper && plan.low)?0.f:10.f) && lead<145.f && speed<10.f &&
 			rem>stop+92.f && plan.ground-pos.y>22.f && k->HookedPlayer()<0 &&
 			(k->m_HookState!=HOOK_GRABBED || side*(k->m_HookPos.x-pos.x)>48.f))
 		{
@@ -1293,7 +1312,11 @@ private:
 				return {side,0,1,false,ray,true};
 		}
 		const float draw=t.m_HookLength*(turned?0.26f:plan.draw>0.f?plan.draw:plan.anchor?.32f:jumper?(plan.low?0.44f:0.63f):0.575f);
-		const bool hook=!plan.evade && (lead>draw || k->HookedPlayer()==peer.GetCid() ||
+		// The hook button cannot switch a terrain attachment to a
+		// player. Release once before casting on the return line.
+		const bool terrain=(plan.queued || (plan.low && jumper)) &&
+			k->m_HookState==HOOK_GRABBED && k->HookedPlayer()<0;
+		const bool hook=!terrain && !plan.evade && (lead>draw || k->HookedPlayer()==peer.GetCid() ||
 			k->m_HookState==HOOK_FLYING);
 		// Clear the line again on the return swing, especially under
 		// low ceilings where the first jump ends before the pull.
@@ -1321,10 +1344,11 @@ private:
 		auto &plan=m_Intercept;
 		auto *map=world.Collision();
 		const auto input=peer.AvoidInput();
-		const int lag=m_Inputs.Delay();
-		if(lag && (m_Profiles[id].lastJump>=0 || HammerPressure(world,peer) || m_Profiles[id].turnPeriod || !input.m_Direction))
+		const int lag=m_Inputs.PursuitDelay();
+		if(lag && (input.m_Hook || m_Profiles[id].hook>0.06f || m_Profiles[id].lastJump>=0 ||
+			HammerPressure(world,peer) || m_Profiles[id].turnPeriod || !input.m_Direction))
 			return false;
-		if(plan.id!=id || tick<plan.last || tick-plan.last>1 || tick-plan.start>72 ||
+		if(plan.id!=id || plan.queued!=(lag!=0) || tick<plan.last || tick-plan.last>1 || tick-plan.start>72 ||
 			(!plan.evade && !input.m_Direction && !plan.anchor))plan={};
 		if(plan.id<0)
 		{
@@ -1335,11 +1359,13 @@ private:
 			const bool rush=input.m_Direction==-toward;
 			const bool close=peer.GetActiveWeapon()==WEAPON_HAMMER && std::abs(delta.x)<75.f &&
 				(rush || (length(peer.Core()->m_Vel)<1.f && !input.m_Hook && peer.IsGrounded() && self.AvoidReload()==0 && m_Profiles[id].lastJump<0));
-			if(!close && !rush)return false;
+			const bool anchored=!lag && !input.m_Direction && input.m_Hook &&
+				input.m_TargetY<0 && (toward>0?input.m_TargetX<0:input.m_TargetX>0);
+			if(!close && !rush && !anchored)return false;
 			for(int side:{-toward,toward})
 			{
 				const bool evade=side!=toward;
-				if(evade ? (lag || !close) : (!rush || m_Profiles[id].turnPeriod || HammerPressure(world,peer)))continue;
+				if(evade ? (lag || !close) : ((!rush && !anchored) || m_Profiles[id].turnPeriod || HammerPressure(world,peer)))continue;
 				const int row=int(p.y/32);
 				for(int j=1;j<=(evade?4:11);++j)
 				{
@@ -1350,13 +1376,16 @@ private:
 					if(!OnFreeze(*map,tile))continue;
 					const float edge=tile.x-16.f*side;
 					if(side*(edge-p.x)<20.f || (!evade && side*(edge-q.x)<12.f))break;
+					// An unconfirmed startup queue is insufficient evidence
+					// for close braking at a hazard.
+					if(lag && !m_Inputs.Delay() && side*(edge-p.x)<4.f*self.GetProximityRadius())break;
 					// Low headroom cuts the arc short. Start the pull
 					// sooner and keep the air jump for the return crossing.
 					const float impulse=self.Core()->m_Tuning.m_GroundJumpImpulse;
 					const float height=impulse*impulse/(2.f*std::max(0.1f,float(self.Core()->m_Tuning.m_Gravity)));
 					const bool low=map->IntersectLine(p,p-vec2(0,height),nullptr,nullptr)!=0;
+					if(anchored && !low)break;
 					plan={id,side,tick,tick,edge,evade,low,!lag && low && input.m_Hook!=0,p.y};
-					if(lag)plan.draw=.36f;
 					break;
 				}
 				if(plan.id>=0)break;
@@ -1364,7 +1393,13 @@ private:
 			if(plan.id<0)return false;
 		}
 		if(lag && (plan.anchor || plan.evade || plan.side!=-input.m_Direction))return false;
-		plan.reserve=lag?4.f+lag:4.f;
+		if(lag)
+		{
+			plan.queued=true;
+			plan.draw=lag<=3?.41f:.36f;
+			plan.boost=plan.planned=true;
+		}
+		plan.reserve=lag?(lag<=3?6.f:7.f):4.f;
 		if(plan.evade && tick-plan.start>18)return false;
 		// Yield to the joint threat search when another opponent can
 		// interrupt the crossing or is already pulling us.
@@ -1378,6 +1413,13 @@ private:
 		if(!lag && plan.low && input.m_Hook && peer.Core()->m_HookState==HOOK_GRABBED &&
 			peer.Core()->HookedPlayer()<0)plan.anchor=true;
 		const bool jumper=m_Profiles[id].lastJump>=plan.start;
+		// In a low corridor keep the body below the first crossing.
+		// Delay the return jump and build a longer horizontal pull.
+		if(jumper && plan.low && !plan.evade && !plan.anchor)
+		{
+			plan.draw=.60f;
+			plan.boost=plan.planned=true;
+		}
 		const bool turned=m_Profiles[id].turnPeriod!=0;
 		// Once the direction changes, switch back to forecasting the
 		// reversal on a clear striking line, before the next reload.
@@ -1385,8 +1427,8 @@ private:
 		// Once the runner passes, compare pull distances on the actual
 		// geometry, including the low ceiling and our own braking arc.
 		// Reserve time for the independent short safety check below.
-		if(!plan.evade && !turned && !plan.planned && tick>=plan.retry && plan.side*delta.x<0.f && !plan.anchor &&
-			(!jumper || (plan.low && m_Profiles[id].period)))
+		if(!plan.evade && !turned && !jumper && !plan.queued && !plan.planned &&
+			tick>=plan.retry && plan.side*delta.x<0.f && !plan.anchor)
 		{
 			// One bounded retry after a cut-off. Never reuse a partially
 			// evaluated controller or repeatedly exhaust a slow frame.
@@ -1400,7 +1442,6 @@ private:
 				auto route=plan;
 				route.boost=variant%2!=0;
 				route.draw=variant<2?0.f:variant<4?.39f:.68f;
-				if(lag && variant>=2)route.draw=variant<4?.47f:.62f;
 				m_Sim.CopyWorldAvoid(&world);
 				m_Sim.m_LocalClientId=m_Sim.m_AvoidTargetId=local;
 				auto &future=m_Sim.m_WorldConfig;
@@ -1408,13 +1449,13 @@ private:
 				future.m_PredictTiles=future.m_PredictDDRace=future.m_PredictWeapons=true;
 				future.m_PredictFreeze=1;
 				if(m_PeerCount)ApplyPeers();
-				for(int j=-lag;j<depth && Clock::now()<limit;++j)
+				for(int j=0;j<depth && Clock::now()<limit;++j)
 				{
 					auto *a=m_Sim.GetCharacterById(local),*b=m_Sim.GetCharacterById(id);
 					if(!a || !b)break;
-					auto cmd=j<0?m_Inputs.Behind(-j-1):Input(m_Sim,*a,b,InterceptMove(route,*a,*b,jumper,false),j?a->AvoidFire():fire,false,owner);
+					auto cmd=Input(m_Sim,*a,b,InterceptMove(route,*a,*b,jumper,false),j?a->AvoidFire():fire,false,owner);
 					a->OnDirectInput(&cmd);
-					if(forecast && !Frozen(*b))React(*b,*a,Forecast,j+lag);
+					if(forecast && !Frozen(*b))React(*b,*a,Forecast,j);
 					++m_Sim.m_GameTick;
 					a->OnPredictedInput(&cmd);
 					m_Sim.Tick();
@@ -1456,17 +1497,17 @@ private:
 			if(Clock::now()>=deadline)return false;
 			auto *a=m_Sim.GetCharacterById(local),*b=m_Sim.GetCharacterById(id);
 			if(!a || !b)return false;
-			auto in=t<0?m_Inputs.Behind(-t-1):out;
+			auto in=t<0?m_Inputs.Pending(tick,-t-1):out;
 			if(t>=0 && (t || lag))
 			{
 				auto step=InterceptMove(plan,*a,*b,jumper,turned);
 				if(lag)step.swing=false;
 				in=Input(m_Sim,*a,b,step,t?a->AvoidFire():fire,false,owner);
-				if(!t){out=in;move=step;}
+				if(!t)out=in;
 			}
 			a->OnDirectInput(&in);
 			if(turned && !plan.evade && !Frozen(*b))
-				React(*b,*a,Forecast,t);
+				React(*b,*a,Forecast,t+lag);
 			if(plan.evade && !Frozen(*b))
 			{
 				auto counter=b->AvoidInput();
@@ -1489,7 +1530,14 @@ private:
 		if(out.m_Fire!=fire)m_LastFireTick=tick;
 		plan.last=tick;
 		m_Status=lag?"ATTACK: queued intercept":plan.evade?"DEFEND: sidestep":"ATTACK: intercept";
-		m_LastTarget=id;m_LastMode=dummy_ai::Aggressive;m_ObservedKind=move.hook?1:3;
+		// Attribute the next transition to this target, even if we
+		// bypassed the main combat planner during a target switch.
+		m_LastTarget=m_ObserveId=id;
+		m_ObserveTick=tick;
+		m_ObserveDistance=length(delta);
+		m_ObserveHazard=FreezeDistance(*map,q);
+		m_LastMode=dummy_ai::Aggressive;m_LastRescue=false;
+		m_ObservedKind=out.m_Hook?1:3;
 		m_CombatTick=tick;m_CombatPower=-1;
 		return true;
 	}
@@ -1998,10 +2046,12 @@ private:
 						if(actor->Core()->HookedPlayer()==peer->GetCid())score+=40.f;
 						// Account for every opponent moved by the same impact,
 						// including those outside the selected target's lane.
-						if(!guardian && command.m_Fire!=fire && (command.m_Fire&1))
+						if(!guardian && dummy_ai::Tapped(fire,command.m_Fire))
 						{
 							auto *before=world.GetCharacterById(peer->GetCid());
-							if(before && distance(pos,before->GetPos())<64.f)
+							const auto center=avoid_hammer::Center({command.m_TargetX,command.m_TargetY},self.GetProximityRadius());
+							if(before && avoid_hammer::InCircle(center,before->GetPos().x-pos.x,before->GetPos().y-pos.y,
+								self.GetProximityRadius()*.5f+before->GetProximityRadius()))
 							{
 								const float oldRoom=FreezeDistance(*world.Collision(),before->GetPos());
 								const float newRoom=FreezeDistance(*world.Collision(),peer->GetPos());
@@ -2040,7 +2090,9 @@ private:
 				if(length(d)>=63.f)continue;
 				const Action repel{pressure?away:brake,0,0,true,d};
 				auto strike=Input(world,self,peer,repel,fire,false,ownerId);
-				if(strike.m_Fire==fire || !(strike.m_Fire&1))continue;
+				// Fire() sends press and release together (+2, including
+				// wraparound). Its final low bit is zero on a valid swing.
+				if(!dummy_ai::Tapped(fire,strike.m_Fire))continue;
 				check(strike,4,false);
 				// Sweep an overlapping pair with one safe aim. The final
 				// packet still passes the ally and frozen-target filters.
@@ -2168,7 +2220,7 @@ private:
 					!world.Collision()->IntersectLine(target->GetPos(),m_Objective.goal,nullptr,nullptr);
 			}
 		}
-		if(combatLearning && m_LastMode==task && tick!=m_ObserveTick && target && targetId==m_ObserveId &&
+		if(combatLearning && m_CombatTick>=0 && m_LastMode==task && tick!=m_ObserveTick && target && targetId==m_ObserveId &&
 			tick>=m_ObserveTick && tick-m_ObserveTick<=4)
 		{
 			const float dist=length(delta);
@@ -3392,6 +3444,8 @@ public:
 		int terrainTick=-1;
 		dummy_ai::Roster ids=dummy_ai::EmptyRoster, jobs=dummy_ai::EmptyRoster;
 		int tick=-1,mask=0;
+		const CCollision *assignmentMap=nullptr;
+		std::array<unsigned char,MAX_CLIENTS> availability{};
 		std::array<vec2,dummy_ai::Slots> origin{};
 		dummy_ai::Roster since=dummy_ai::EmptyRoster,failed=dummy_ai::EmptyRoster,until=dummy_ai::EmptyRoster;
 		std::array<bool,MAX_CLIENTS> allies{};
@@ -3401,11 +3455,23 @@ public:
 		int mask,const std::array<bool,MAX_CLIENTS> &allowed)
 	{
 		const int tick=world.GameTick();
-		if(team.tick==tick && team.ids==ids && team.mask==mask && team.allies==allowed)return team.jobs;
-		const bool continuous=team.tick>=0 && team.tick<=tick && tick-team.tick<=2 && team.ids==ids;
-		dummy_ai::RescueMatcher match;
-		if(!continuous || team.mask!=mask || team.allies!=allowed)team.failed=dummy_ai::EmptyRoster;
 		auto *map=world.Collision();
+		// Prediction can replace a snapshot without advancing its tick.
+		// Invalidate cached jobs on disappearance, freeze or thaw.
+		std::array<unsigned char,MAX_CLIENTS> availability{};
+		if(map && mask)
+			for(int id=0;id<MAX_CLIENTS;++id)
+			{
+				if(!allowed[id])continue;
+				if(auto *p=world.GetCharacterById(id))availability[id]=Frozen(*p)?2:1;
+			}
+		const bool same=team.assignmentMap==map && team.ids==ids && team.mask==mask && team.allies==allowed;
+		if(same && team.tick==tick && team.availability==availability)return team.jobs;
+		const bool continuous=same && team.tick>=0 && team.tick<=tick && tick-team.tick<=2;
+		dummy_ai::RescueMatcher match;
+		if(!continuous)team.failed=dummy_ai::EmptyRoster;
+		team.assignmentMap=map;
+		team.availability=availability;
 		if(map && mask)
 		{
 			std::array<CCharacter *,dummy_ai::Slots> rescuers{};
@@ -3496,6 +3562,7 @@ public:
 	void Identity(int id,const char *name)
 	{
 		if(id<0 || id>=MAX_CLIENTS || std::strcmp(m_Names[id].data(),name)==0)return;
+		if(id==m_CommandId && m_Names[id][0])Reset();
 		std::snprintf(m_Names[id].data(),m_Names[id].size(),"%s",name);
 		m_Watch[id]={};
 		m_Profiles[id]={};
@@ -3508,12 +3575,40 @@ public:
 		if(m_Crossing.id==id || m_Crossing.target==id)m_Crossing={};
 		if(m_Puller==id)m_Puller=m_PullTick=m_HardPull=-1;
 		if(m_LastTarget==id || m_LastThreat==id)m_CombatTick=m_ProgressTick=m_RouteTick=-1;
+		if(m_LastThreat==id)m_LastThreat=-1;
+		if(m_Travel.id==id)m_Travel={};
+		if(m_RouteTarget==id)m_RouteTick=m_RouteTarget=-1;
 		if(m_LastTarget==id)m_LastTarget=-1;
 		if(m_Owner==id){m_TrailSize=0;m_TrailTick=-1;}
 	}
 	int LastJump(int id)const{return id>=0 && id<MAX_CLIENTS?m_Profiles[id].lastJump:-1;}
 	bool Owned()const{return m_Owned;}
-	void Reset(){m_Travel={};m_Shared=nullptr;m_Inputs={};m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Detour={};m_Sim.Clear();m_LastTick=m_LastTarget=-1;m_LastMode=0;m_Action={};m_Status="Off";m_Owned=false;m_Combat={};m_Learned={};m_Profiles={};m_Names={};m_TrailTick=m_Owner=m_RouteTick=-1;m_TrailSize=m_TrailHead=0;m_ProgressTick=m_ProgressTarget=-1;m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=-1;m_CombatPower=-1;m_NextWeapon=m_PrevWeapon=0;m_ObservedKind=0;m_ObserveDistance=0.f;m_ObserveHazard=m_BestHazard=192.f;m_Watch={};m_Allies.fill(false);m_LastThreat=m_RescueId=m_SafeSince=-1;m_LastDanger=false;}
+private:
+	void StopAction()
+	{
+		m_Travel={};m_Detour={};m_Crossing={};m_Intercept={};m_Objective={};
+		m_Shared=nullptr;m_PeerCount=0;
+		m_Inputs={};m_Command={};m_CommandTick=m_RecoveryUntil=-1;
+		m_Shocks={};m_Air.id=m_Air.swingId=m_Air.tick=m_Air.swingTick=-1;
+		m_Puller=m_PullTick=m_HardPull=-1;
+		m_Defense.Reset();m_Watch={};
+		m_LastTick=m_LastTarget=m_LastThreat=m_RescueId=m_SafeSince=-1;
+		m_LastMode=0;m_LastRescue=m_LastDanger=m_LandingVerified=false;
+		m_Action={};m_Combat={};
+		m_RouteTick=m_RouteTarget=m_ProgressTick=m_ProgressTarget=-1;
+		m_CombatTick=m_ObserveTick=m_LastFireTick=m_ObserveId=m_CombatPower=-1;
+		m_ObservedKind=0;m_ObserveDistance=m_BestGap=0.f;
+		m_ObserveHazard=m_BestHazard=192.f;
+	}
+public:
+	void Reset()
+	{
+		StopAction();
+		m_Sim.Clear();m_CommandId=-1;m_Status="Off";m_Owned=false;
+		m_Learned={};m_Profiles={};m_Names={};m_Allies.fill(false);
+		m_TrailTick=m_Owner=-1;m_TrailSize=m_TrailHead=0;
+		m_NextWeapon=m_PrevWeapon=0;
+	}
 	static int Select(CGameWorld &world,int selfId,int ownerId,int mode,const std::array<bool,MAX_CLIENTS>&allowed,float range,int current=-1,int retry=-1,const dummy_ai::Orders *orders=nullptr,Terrain *terrain=nullptr)
 	{
 		auto *self=world.GetCharacterById(selfId);
@@ -3561,6 +3656,13 @@ public:
 		const std::array<bool,MAX_CLIENTS>&allowed,CNetObj_PlayerInput previous,float frame,CAiBudget *budget=nullptr,bool followMain=false,int maxUs=0,bool rescueEnabled=true,int follow=0,
 		Squad *team=nullptr,const dummy_ai::Roster &ids=dummy_ai::EmptyRoster,int mask=0,int slot=-1)
 	{
+		// Invalidate before reading the trail, assigning credit or taking a
+		// frozen/disabled early return. A new actor owns no queued input.
+		const int tick=world.GameTick();
+		if(tick<m_CombatTick || tick<m_CommandTick || (m_CommandId>=0 && selfId!=m_CommandId))Reset();
+		m_PeerCount=0;
+		const bool coordinated=team && slot>=0 && slot<dummy_ai::Slots && ids[slot]==selfId;
+		if(team && slot>=0 && slot<dummy_ai::Slots)team->orders[slot]={};
 		// Preserve packet counters in the trial, including wraparound after a camera switch.
 		m_NextWeapon=previous.m_NextWeapon;
 		m_PrevWeapon=previous.m_PrevWeapon;
@@ -3581,17 +3683,18 @@ public:
 			world.GameTick()-m_TrailTick<=world.GameTickSpeed() && selfId==m_CommandId;
 		if(!self || (!owner && !recover) || !world.Collision() || mode==dummy_ai::Off)
 		{
-			m_CombatTick=m_ObserveTick=m_RescueId=m_SafeSince=-1;
-			m_Inputs={};m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Sim.Clear();m_Watch={};m_LastTarget=-1;
+			Reset();
+			m_Owned=true;
 			m_Status="Waiting";
 			return neutral;
 		}
 		if(Frozen(*self))
 		{
-			if(m_CombatTick>=0 && m_LastMode==dummy_ai::Aggressive && m_ObserveId>=0 && g_Config.m_ClAvoidDummyLearning)
+			if(m_CombatTick>=0 && tick-m_CombatTick<=4 && m_LastMode==dummy_ai::Aggressive &&
+				m_ObserveId>=0 && m_ObserveId==m_LastTarget && g_Config.m_ClAvoidDummyLearning)
 				m_Learned[m_ObserveId][m_ObservedKind]=dummy_ai::Learn(m_Learned[m_ObserveId][m_ObservedKind],-120.f);
-			m_Watch={};m_RescueId=m_SafeSince=m_LastTarget=-1;
-			m_Inputs={};m_CommandTick=m_RecoveryUntil=-1;m_Shocks={};m_Air.id=m_Air.swingId=-1;m_Puller=m_PullTick=m_HardPull=-1;m_Crossing={};m_Intercept={};m_Objective={};m_Defense.Reset();m_Status="Frozen";m_LastTick=m_CombatTick=m_ObserveTick=-1;
+			StopAction();
+			m_Status="Frozen";
 			return neutral;
 		}
 		if(!recover && (m_Owner!=ownerId || world.GameTick()<m_TrailTick || world.GameTick()-m_TrailTick>20))
@@ -3620,29 +3723,15 @@ public:
 		m_Allies=allowed;
 		if(ownerId>=0 && ownerId<MAX_CLIENTS)m_Allies[ownerId]=true;
 		const float range=g_Config.m_ClAvoidDummyRange;
-		const int tick=world.GameTick();
-		if(tick<m_CombatTick || tick<m_CommandTick || (m_CommandId>=0 && selfId!=m_CommandId))
-		{
-			m_CombatTick=m_ProgressTick=m_RouteTick=-1;
-			m_Travel={};m_Detour={};m_Crossing={};m_Objective={};m_Shocks={};
-			m_Puller=m_PullTick=m_HardPull=-1;m_Air.id=m_Air.swingId=-1;
-			m_Defense.Reset();
-			m_RescueId=m_SafeSince=m_ObserveTick=m_LastFireTick=-1;
-			m_Profiles={};
-			m_Intercept={};
-			m_Watch={};
-			m_Learned={};
-		}
-		m_PeerCount=0;
-		const bool coordinated=team && slot>=0 && slot<dummy_ai::Slots && ids[slot]==selfId;
 		if(coordinated)
 		{
-			team->orders[slot]={};
 			for(int s=0;s<dummy_ai::Slots;++s)
 			{
-				const auto &p=team->orders[s];
-				if(p.Current(ids[s],tick) && p.id!=selfId && Allied(p.id))
-					m_Peers[m_PeerCount++]=p;
+				auto &p=team->orders[s];
+				if(!p.Current(ids[s],tick) || p.id==selfId || !Allied(p.id)){p={};continue;}
+				auto *ally=world.GetCharacterById(p.id);
+				if(!ally || Frozen(*ally)){p={};continue;}
+				m_Peers[m_PeerCount++]=p;
 			}
 		}
 		int assigned=-2;
@@ -3881,7 +3970,7 @@ public:
 				{command.m_Direction,command.m_Jump,1,false,vec2(command.m_TargetX,command.m_TargetY)},
 				task==dummy_ai::Guardian,rescue&&!verify))
 				command.m_Hook=0;
-			if(task==dummy_ai::Aggressive && command.m_Fire!=previous.m_Fire && !(previous.m_Fire&1))
+			if(task==dummy_ai::Aggressive && dummy_ai::Tapped(previous.m_Fire,command.m_Fire))
 			{
 				// Guard or Avoid may replace the original command. Verify
 				// the final wire packet, including collateral timer hits.
@@ -4107,10 +4196,10 @@ public:
 				}
 			}
 		}
-		// Reserve a short queue for solo pursuits. Longer queues and
-		// competing pulls keep the conservative recovery controller.
-		const int queued=m_Inputs.Delay();
-		const bool canIntercept=queued?(field.count==1 && !field.pulls && queued<=3):tick>=m_RecoveryUntil;
+		// Reconstruct at most eight queued ticks for solo pursuits.
+		// Keep competing pulls on the joint recovery controller.
+		const int queued=m_Inputs.PursuitDelay();
+		const bool canIntercept=queued?(field.count==1 && !field.pulls && queued<=8):tick>=m_RecoveryUntil;
 		if(!guard && canIntercept && task==dummy_ai::Aggressive && target && !Frozen(*target) && threat==targetId &&
 			g_Config.m_ClAvoidDummyCombatPredict && g_Config.m_ClAvoidDummyCounter &&
 			g_Config.m_ClAvoidDummyLearning && g_Config.m_ClAvoidDummyFreezeIntel &&
