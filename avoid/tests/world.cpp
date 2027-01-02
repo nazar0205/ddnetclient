@@ -1824,6 +1824,111 @@ static void AdverseLab()
 	}
 }
 
+// Mirrored, isolated combat worlds. A timer hit is not a capture.
+// After the time limit let the opponent keep trying to escape with no
+// further help from the attacker, including after the normal thaw time.
+static void ResistanceLab()
+{
+#include "defaults.h"
+#include "profile.h"
+	g_Config.m_SvFreezeDelay=3;
+	g_Config.m_SvTeam=0;
+	const unsigned pass=std::getenv("PASS")?std::max(1,std::atoi(std::getenv("PASS"))):1;
+	const char *names[]={"retreat","duelist","counterHook","sidestep","wide","shallow","breakout"};
+	for(int mode=0;mode<7;++mode)
+	{
+		unsigned rng=0x61360bdu+mode*26908u+pass*69491u;
+		auto draw=[&](unsigned n){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return int(rng%n);};
+		int safe=0,win=0,secured=0,hooks=0,miss=0,swings=0,hits=0,inside=0,spared=0,steps=0,pulled=0;
+		const int runs=32;
+		for(int trial=0;trial<runs;++trial)
+		{
+			const int side=(trial+trial/4)%2?-1:1,id=1+trial%4;
+			const int col=14+draw(4),center=col*32+16;
+			const int width=mode==4?2:1,roof=7+draw(6);
+			const int period=14+draw(11),phase=draw(9);
+			const bool across=mode==0 || mode>=4;
+			const int start=across?-90-draw(94):62+draw(79);
+			const int goal=across?58+draw(93):start+49+draw(93);
+			const int vx=draw(5)-2,enemyVx=draw(5)-2;
+			AvoidFixture f(16);
+			f.hammer=true;
+			auto *owner=f.w.GetCharacterById(0);
+			auto core=owner->GetCore();
+			core.m_Pos=vec2(center-side*395,561);
+			owner->SetCore(core);owner->m_Pos=core.m_Pos;
+			++f.w.m_GameTick;
+			f.w.Tick();
+			// Leave the floor intact even under a one-tile column.
+			f.Row(roof,TILE_SOLID);
+			for(int i=0;i<width;++i)
+			{
+				if(mode==5)f.front[17*f.W+col].m_Index=TILE_FREEZE;
+				else for(int y=roof+1;y<18;++y)f.tiles[y*f.W+col-side*i].m_Index=TILE_FREEZE;
+			}
+			auto *p=f.Spawn(id,center+side*start,561,side*vx,0);
+			auto *q=f.Spawn(6,center+side*goal,561,side*enemyVx,0);
+			f.w.m_AvoidTargetId=f.w.m_LocalClientId=id;
+			f.w.m_AvoidStrikeTarget=6;
+			p->m_IsLocal=true;
+			CDummyAI ai;
+			std::array<bool,MAX_CLIENTS> allies{};
+			allies[0]=true;
+			auto cmd=f.manual,enemy=f.manual;
+			bool lost=false,won=false,stay=true,shot=false,attached=false,arrived=false,towed=false;
+			for(int t=0;t<300;++t)
+			{
+				const auto d=p->GetPos()-q->GetPos();
+				const auto before=cmd;
+				if(t<120)
+				{
+					cmd=ai.Step(f.w,id,0,dummy_ai::Aggressive,allies,cmd,.016f);
+					++steps;
+					if(cmd.m_Hook && !before.m_Hook){++hooks;shot=true;attached=false;}
+					if(!cmd.m_Hook && shot){miss+=!attached;shot=false;}
+					if(cmd.m_Fire!=before.m_Fire && !(before.m_Fire&1))++swings;
+					if(!cmd.m_Hook && cmd.m_Fire==before.m_Fire && q->m_FreezeTime>0)++spared;
+				}
+				else
+				{
+					cmd.m_Direction=cmd.m_Jump=cmd.m_Hook=0;
+					cmd.m_Fire=dummy_ai::Fire(cmd.m_Fire,false,INPUT_STATE_MASK);
+				}
+				const int toward=d.x>0?1:-1;
+				enemy.m_Direction=across?side:toward;
+				if(mode==3)enemy.m_Direction=(t+phase)%(period*2)<period?toward:-toward;
+				if(t>=120)enemy.m_Direction=q->GetPos().x>center?1:-1;
+				const bool escape=mode==3 || mode==4 || (mode==6 && p->Core()->HookedPlayer()==6) || t>=120;
+				enemy.m_Jump=escape && (t+phase)%period==0;
+				enemy.m_Hook=(mode==2 || escape) && (t+phase)%period<period-4;
+				enemy.m_TargetX=across || t>=120?enemy.m_Direction*270:int(d.x*10);
+				enemy.m_TargetY=across || t>=120?-230:int(d.y*10);
+				if(length(d)<63.f && (t+phase)%3==0)enemy.m_Fire=(enemy.m_Fire+2)&INPUT_STATE_MASK;
+				q->OnDirectInput(&enemy);
+				f.w.m_AvoidStrikeConnected=false;
+				p->OnDirectInput(&cmd);
+				if(t<120)hits+=f.w.m_AvoidStrikeConnected;
+				++f.w.m_GameTick;
+				p->OnPredictedInput(&cmd);
+				q->OnPredictedInput(&enemy);
+				f.w.Tick();
+				attached|=p->Core()->m_HookState==HOOK_GRABBED;
+				const int cell=f.map.GetPureMapIndex(q->GetPos());
+				const bool on=q->m_FreezeTime>0 && (f.map.GetTileIndex(cell)==TILE_FREEZE || f.map.GetFrontTileIndex(cell)==TILE_FREEZE);
+				if(!arrived && t<120 && p->Core()->HookedPlayer()==6)towed=true;
+				arrived|=on;
+				if(p->m_FreezeTime || p->GameLayerClipped(p->GetPos())){if(t<120)lost=true;stay=false;break;}
+				if(t==119)won=q->m_FreezeTime>0;
+				if(t>=119 && !on){stay=false;break;}
+			}
+			if(shot)miss+=!attached;
+			safe+=!lost;win+=won;secured+=won && stay;inside+=arrived;pulled+=won && stay && towed;
+		}
+		std::printf("RESIST %s n=%d safe=%d frozen=%d held180=%d entered=%d casts=%d missed=%d swings=%d hits=%d quiet=%d steps=%d pulled=%d\n",
+			names[mode],runs,safe,win,secured,inside,hooks,miss,swings,hits,spared,steps,pulled);
+	}
+}
+
 int AvoidBench()
 {
 	const char *names[] = {"fall","speed","corridor","surrounded","jumps","ceiling","pull","multi","hammer","push","death","speedup","teleport","tuning","lead10","drop3","long","manual","deep","live","parallel","release","edgePull","edgeWalk","heldCeiling","drag150","releaseDrag","hitEarly","hitLate","hitStagger","edgeLeft","aimJitter","gap8","gap12","releaseInput","coastRight","coastLeft","pullRelease","returnHome","cancelReturn","returnOff","splitPull","splitStrong","reversePair","sameTick","spread","latePair","pullHit","pushLeft","pinch","noHazard","mirrorPair","mirrorEarly","mirrorLate","mirrorStagger","slot","slotLeft","slotRight","swingRight","swingLeft","between","safeHook","fastRight","fastLeft"};
@@ -1831,6 +1936,7 @@ int AvoidBench()
 	g_Config.m_SvTeam = 0;
 	// Standalone replays also produce scores if a different suite fails.
 	// Keep the full benchmark below intact, including all safety gates.
+	if(std::getenv("LEGION_RESIST")){ResistanceLab();return 0;}
 	if(std::getenv("LEGION_ADVERSE")){AdverseLab();return 0;}
 	if(std::getenv("LEGION_AUDIT"))
 	{

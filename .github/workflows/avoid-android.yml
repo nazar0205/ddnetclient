@@ -207,7 +207,7 @@ jobs:
         persist-credentials: false
     - uses: actions/checkout@v5
       with:
-        ref: 24648d7aac41ce57b4204649f7e5affbbe1448f8
+        ref: ad70e83b55ae05088b10ee957681ac7d01300130
         path: control
         persist-credentials: false
 
