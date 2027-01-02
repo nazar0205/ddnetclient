@@ -1834,8 +1834,8 @@ static void ResistanceLab()
 	g_Config.m_SvFreezeDelay=3;
 	g_Config.m_SvTeam=0;
 	const unsigned pass=std::getenv("PASS")?std::max(1,std::atoi(std::getenv("PASS"))):1;
-	const char *names[]={"retreat","duelist","counterHook","sidestep","wide","shallow","breakout"};
-	for(int mode=0;mode<7;++mode)
+	const char *names[]={"retreat","duelist","counterHook","sidestep","wide","shallow","breakout","boxed"};
+	for(int mode=0;mode<8;++mode)
 	{
 		unsigned rng=0x61360bdu+mode*26908u+pass*69491u;
 		auto draw=[&](unsigned n){rng^=rng<<13;rng^=rng>>17;rng^=rng<<5;return int(rng%n);};
@@ -1847,7 +1847,7 @@ static void ResistanceLab()
 			const int col=14+draw(4),center=col*32+16;
 			const int width=mode==4?2:1,roof=7+draw(6);
 			const int period=14+draw(11),phase=draw(9);
-			const bool across=mode==0 || mode>=4;
+			const bool across=mode==0 || (mode>=4 && mode<=6);
 			const int start=across?-90-draw(94):62+draw(79);
 			const int goal=across?58+draw(93):start+49+draw(93);
 			const int vx=draw(5)-2,enemyVx=draw(5)-2;
@@ -1866,6 +1866,8 @@ static void ResistanceLab()
 				if(mode==5)f.front[17*f.W+col].m_Index=TILE_FREEZE;
 				else for(int y=roof+1;y<18;++y)f.tiles[y*f.W+col-side*i].m_Index=TILE_FREEZE;
 			}
+			if(mode==7)
+				for(int y=roof+1;y<18;++y)f.tiles[y*f.W+col+side*10].m_Index=TILE_FREEZE;
 			auto *p=f.Spawn(id,center+side*start,561,side*vx,0);
 			auto *q=f.Spawn(6,center+side*goal,561,side*enemyVx,0);
 			f.w.m_AvoidTargetId=f.w.m_LocalClientId=id;
@@ -1897,10 +1899,20 @@ static void ResistanceLab()
 				const int toward=d.x>0?1:-1;
 				enemy.m_Direction=across?side:toward;
 				if(mode==3)enemy.m_Direction=(t+phase)%(period*2)<period?toward:-toward;
-				if(t>=120)enemy.m_Direction=q->GetPos().x>center?1:-1;
-				const bool escape=mode==3 || mode==4 || (mode==6 && p->Core()->HookedPlayer()==6) || t>=120;
+				// Between two banks, brake ahead of the nearer strip.
+				// The defender may also stop short and punish a jump.
+				const float offset=side*(q->GetPos().x-center);
+				const bool boxed=mode==7;
+				const int away=boxed?(offset>160.f?-side:side):(q->GetPos().x>center?1:-1);
+				if(boxed)
+				{
+					if(offset<55.f || offset>265.f)enemy.m_Direction=away;
+					else if((t+phase)%period<4)enemy.m_Direction=0;
+				}
+				if(t>=120)enemy.m_Direction=away;
+				const bool escape=mode==3 || mode==4 || (boxed && length(d)<84.f) || (mode==6 && p->Core()->HookedPlayer()==6) || t>=120;
 				enemy.m_Jump=escape && (t+phase)%period==0;
-				enemy.m_Hook=(mode==2 || escape) && (t+phase)%period<period-4;
+				enemy.m_Hook=(mode==2 || boxed || escape) && (t+phase)%period<period-4;
 				enemy.m_TargetX=across || t>=120?enemy.m_Direction*270:int(d.x*10);
 				enemy.m_TargetY=across || t>=120?-230:int(d.y*10);
 				if(length(d)<63.f && (t+phase)%3==0)enemy.m_Fire=(enemy.m_Fire+2)&INPUT_STATE_MASK;

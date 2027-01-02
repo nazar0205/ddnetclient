@@ -1509,8 +1509,24 @@ private:
 			// A newly acquired hammer can swing before the next snapshot.
 			// Start outside its reach, but require pursuit to continue.
 			const bool opening=m_ObserveId!=id && !input.m_Direction && !input.m_Hook && std::abs(delta.x)<110.f;
-			const bool chase=solo && !lag && (rush || opening) && peer.IsGrounded() &&
+			bool chase=solo && !lag && (rush || opening) && peer.IsGrounded() &&
 				peer.GetActiveWeapon()==WEAPON_HAMMER && std::abs(delta.x)<210.f;
+			// A second reachable strip behind the opponent changes the
+			// fight. Keep the central hammer line and the short defensive
+			// dodge instead of conceding the bank to a feint.
+			if(chase)
+			{
+				for(int j=1;j<=9;++j)
+				{
+					const vec2 point=q+vec2(toward*32.f*j,0.f);
+					if(point.x<0.f || point.x>=map->GetWidth()*32.f || map->CheckPoint(point))break;
+					if(OnFreeze(*map,point))
+					{
+						chase=false;
+						break;
+					}
+				}
+			}
 			const bool close=peer.GetActiveWeapon()==WEAPON_HAMMER && std::abs(delta.x)<75.f &&
 				(rush || (length(peer.Core()->m_Vel)<1.f && !input.m_Hook && peer.IsGrounded() && self.AvoidReload()==0 && m_Profiles[id].lastJump<0));
 			const bool anchored=!lag && !input.m_Direction && input.m_Hook &&
